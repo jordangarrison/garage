@@ -4,15 +4,20 @@ Import `inputs.garage.nixosModules.hub`. The same module is
 `inputs.garage.nixosModules.default`.
 
 The service listens on `127.0.0.1:3000` unless you set `host` and `port`.
-It runs `bun <appDir>/server/main.ts`. `appDir` defaults to `package`.
+It runs `bun <appDir>/apps/hub/server/src/main.ts`. `appDir` defaults to
+`package`. Set `appDir` to a repo checkout to run that source entry.
+
+Set `webDist` to the built `apps/hub/web/dist` directory to serve the PWA.
+The service exports that path as `HUB_WEB_DIST`. Leave `webDist` unset to
+serve the API only.
 
 Do not put secrets in the NixOS configuration. Pass an environment file from
 sops-nix or agenix. That file holds `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
 `ENCRYPTION_KEY`, and optional `EXECUTOR_URL`.
 
 `apps/hub` is not packaged yet. The default `package` is a placeholder that
-exits. Set `package` or `appDir` to a built hub before you rely on the service.
-The built directory must contain `server/main.ts`.
+exits. Set `appDir` to a repo checkout before you rely on the service.
+The checkout must contain `apps/hub/server/src/main.ts`.
 
 ## sops-nix
 
@@ -27,7 +32,8 @@ The built directory must contain `server/main.ts`.
         ({ config, ... }: {
           services.garage-hub = {
             enable = true;
-            # Set package or appDir to the built hub once apps/hub/server exists.
+            # appDir = /path/to/garage; # repo checkout
+            # webDist = /path/to/garage/apps/hub/web/dist;
             environmentFile = config.sops.secrets.garage-hub-env.path;
           };
 

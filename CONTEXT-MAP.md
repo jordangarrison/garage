@@ -6,6 +6,8 @@ row before editing.
 | Context | Owned paths | Instructions | Domain context | Context ADRs | Relevant policy | Responsibility |
 | --- | --- | --- | --- | --- | --- | --- |
 | Repository Engineering | Root repository/tooling files, `.github/**`, `.vscode/**`, `.zed/**`, `docs/**`, `rules/**`, `rule-tests/**`, `scripts/**`, `tools/**` | `docs/repository-engineering/AGENTS.md` | `docs/repository-engineering/CONTEXT.md` | System-wide `docs/adr/` | `CONTRIBUTING.md`, `docs/reference/conventions.md`, `docs/guardrails/` | Own the shared harness: validation, static policy, builds, Nix, CI, and contributor/agent documentation. |
+| Calendar | `packages/calendar/**` | `packages/calendar/AGENTS.md` | `packages/calendar/CONTEXT.md` | — | `CONTRIBUTING.md` | Own calendar sources, events, members, and day notes, including the SQLite repository and Google sync provider. |
+| Hub | `apps/hub/**` | `apps/hub/AGENTS.md` | `apps/hub/CONTEXT.md` | — | `CONTRIBUTING.md` | Own hub runtime configuration, storage, provider selection, HTTP routing, and the web app. |
 
 `README.md` and `VISION.md` describe Garage's repository-wide purpose; they do
 not create an additional bounded context. Generated output, dependency

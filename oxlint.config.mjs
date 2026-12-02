@@ -94,6 +94,7 @@ export default defineConfig({
       // Real entry points where Effect programs may be executed.
       files: [
         'apps/*/src/main.ts',
+        'apps/*/server/src/main.ts',
         'apps/*/src/worker.ts',
         'apps/*/server/src/worker.ts',
         'apps/*/web/src/worker.ts',
