@@ -37,13 +37,14 @@ const boardRange = (todayIso: string) => {
 }
 
 const upcomingGridClass = (columns: number): string => {
+  const shrink = 'grid min-w-0 gap-3 *:min-w-0'
   if (columns === 3) {
-    return 'grid grid-cols-1 gap-3 sm:grid-cols-3'
+    return `${shrink} grid-cols-1 sm:grid-cols-3`
   }
   if (columns === 2) {
-    return 'grid grid-cols-1 gap-3 sm:grid-cols-2'
+    return `${shrink} grid-cols-1 sm:grid-cols-2`
   }
-  return 'grid grid-cols-1 gap-3'
+  return `${shrink} grid-cols-1`
 }
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
@@ -116,7 +117,7 @@ export const BoardPage = Html.component({
       return h.div
         .key(dateIso)
         .class(
-          'eink-card flex flex-col gap-2.5 rounded-xl border p-4',
+          'eink-card flex min-w-0 flex-col gap-2.5 overflow-hidden rounded-xl border p-4',
           highContrast
             ? 'border-[#000000] bg-[#FFFFFF]'
             : onWeekend
@@ -142,19 +143,21 @@ export const BoardPage = Html.component({
                   const accent = primaryAccentForEvent({ event, members })
                   return h.li
                     .key(event.id)
-                    .class('flex items-start justify-between gap-3 text-lg leading-snug')
+                    .class('flex min-w-0 flex-col gap-0.5')
                     .children(
                       h.span
-                        .class('flex items-center gap-2 font-medium')
+                        .class(
+                          'flex min-w-0 items-start gap-2 break-words text-base font-medium leading-snug lg:text-lg'
+                        )
                         .children(
                           h.span
-                            .class('h-3 w-3 shrink-0 rounded-full')
+                            .class('mt-1.5 h-3 w-3 shrink-0 rounded-full')
                             .style({ backgroundColor: highContrast ? '#000000' : accent.dotHex }),
-                          event.title
+                          h.span.class('min-w-0 break-words').children(event.title)
                         ),
                       h.span
                         .class(
-                          'eink-muted shrink-0 font-mono-tabular text-sm lg:text-base',
+                          'eink-muted min-w-0 break-words pl-5 font-mono-tabular text-xs lg:text-sm',
                           highContrast ? 'text-[#000000]' : 'text-[#52525B]'
                         )
                         .children(formatTimeRange({ event, offsetMinutes }))
@@ -234,7 +237,7 @@ export const BoardPage = Html.component({
                         return h.li
                           .key(event.id)
                           .class(
-                            'eink-card flex flex-col gap-1 rounded-xl border p-4',
+                            'eink-card flex min-w-0 flex-col gap-1 overflow-hidden rounded-xl border p-4',
                             highContrast ? 'border-[#000000] bg-[#FFFFFF]' : 'border-[#E7E2D8] bg-[#FAF8F5]'
                           )
                           .style(
@@ -244,9 +247,11 @@ export const BoardPage = Html.component({
                           )
                           .children(
                             h.div
-                              .class('flex items-baseline justify-between gap-3')
+                              .class('flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1')
                               .children(
-                                h.span.class('text-xl font-semibold leading-snug lg:text-2xl').children(event.title),
+                                h.span
+                                  .class('min-w-0 break-words text-xl font-semibold leading-snug lg:text-2xl')
+                                  .children(event.title),
                                 h.span
                                   .class(
                                     'eink-muted shrink-0 font-mono-tabular text-base font-medium lg:text-lg',
