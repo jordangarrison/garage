@@ -69,9 +69,14 @@
   min-width: 44px;
 }
 
-.ink-canvas {
+.ink-scene {
   display: block;
   width: 100%;
+  height: auto;
+  aspect-ratio: 720 / 320;
+}
+
+.ink-canvas {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;

@@ -145,6 +145,69 @@ export const nextDaysIso = (input: { readonly startDateIso: string; readonly cou
     ? Arr.makeBy(input.count, (index) => addDaysIso({ dateIso: input.startDateIso, deltaDays: index }))
     : []
 
+export type BoardDayKind = 'weekday' | 'weekend'
+
+export interface UpcomingBoardDaySegment {
+  readonly kind: BoardDayKind
+  readonly dates: ReadonlyArray<string>
+  readonly columns: number
+}
+
+interface BoardDayRun {
+  readonly kind: BoardDayKind
+  readonly dates: ReadonlyArray<string>
+}
+
+const emptyBoardRuns: ReadonlyArray<BoardDayRun> = []
+
+const boardDayKind = (dateIso: string): BoardDayKind =>
+  parseDateIso(dateIso).pipe(
+    Option.map((dt) => {
+      const weekDay = DateTime.toPartsUtc(dt).weekDay
+      return weekDay === 0 || weekDay === 6 ? 'weekend' : 'weekday'
+    }),
+    Option.getOrElse((): BoardDayKind => 'weekday')
+  )
+
+/** Column count that never leaves one card alone on the last row. 5 days use 3 columns (3 + 2). */
+const columnsForBoardDays = (count: number): number => {
+  if (count <= 1) {
+    return 1
+  }
+  if (count === 2 || count === 4) {
+    return 2
+  }
+  if (count === 3 || count === 5) {
+    return 3
+  }
+  if (count % 3 !== 1) {
+    return 3
+  }
+  if (count % 2 !== 1) {
+    return 2
+  }
+  return count
+}
+
+const appendBoardDay = (runs: ReadonlyArray<BoardDayRun>, dateIso: string): ReadonlyArray<BoardDayRun> => {
+  const kind = boardDayKind(dateIso)
+  const last = Arr.last(runs)
+  if (Option.isNone(last) || last.value.kind !== kind) {
+    return Arr.append(runs, { kind, dates: [dateIso] })
+  }
+  return Arr.append(Arr.dropRight(runs, 1), {
+    kind,
+    dates: Arr.append(last.value.dates, dateIso),
+  })
+}
+
+export const groupUpcomingBoardDays = (dates: ReadonlyArray<string>): ReadonlyArray<UpcomingBoardDaySegment> =>
+  Arr.map(Arr.reduce(dates, emptyBoardRuns, appendBoardDay), (run) => ({
+    kind: run.kind,
+    dates: run.dates,
+    columns: columnsForBoardDays(Arr.length(run.dates)),
+  }))
+
 export const monthGridDays = (input: {
   readonly anchorDateIso: string
   readonly todayIso: string

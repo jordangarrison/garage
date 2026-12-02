@@ -6,11 +6,14 @@ import * as Schema from 'effect/Schema'
 import { describe } from 'vitest'
 
 import {
+  INK_SCENE_ASPECT_RATIO,
   INK_SCENE_HEIGHT,
   INK_SCENE_WIDTH,
   appendInkPoint,
   commitInkStroke,
   denormalizeInkPoint,
+  inkCanvasLayoutStyle,
+  inkPointFromScenePointer,
   normalizeInkPoint,
   shouldAcceptPointer,
   strokesToCanvasShapes,
@@ -20,6 +23,16 @@ import {
 
 describe('ink scratchpad normalization and rendering', () => {
   it('clamps and normalizes canvas points to [0, 1] and denormalizes cleanly', () => {
+    assert.strictEqual(INK_SCENE_WIDTH / INK_SCENE_HEIGHT, 9 / 4)
+    assert.strictEqual(INK_SCENE_ASPECT_RATIO, '720 / 320')
+    assert.deepStrictEqual(inkCanvasLayoutStyle, {
+      display: 'block',
+      width: '100%',
+      height: 'auto',
+      aspectRatio: '720 / 320',
+    })
+    assert.deepStrictEqual(inkPointFromScenePointer({ x: 360, y: 160 }), { x: 0.5, y: 0.5 })
+    assert.deepStrictEqual(inkPointFromScenePointer({ x: 0, y: 320 }), { x: 0, y: 1 })
     assert.deepStrictEqual(normalizeInkPoint({ x: 360, y: 160, width: INK_SCENE_WIDTH, height: INK_SCENE_HEIGHT }), {
       x: 0.5,
       y: 0.5,

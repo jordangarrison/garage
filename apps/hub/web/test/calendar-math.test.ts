@@ -17,14 +17,18 @@ import {
   eventsForDate,
   formatClock12h,
   formatDayLong,
+  formatDayShort,
   formatTimeRange,
   formatWeekRangeTitle,
+  groupUpcomingBoardDays,
   localDateTimeToEpochMs,
   monthGridDays,
+  nextDaysIso,
   startOfWeekIso,
   utcMidnightMs,
   weekDaysIso,
 } from '../src/calendar-math.js'
+import type { UpcomingBoardDaySegment } from '../src/calendar-math.js'
 
 describe('calendar-math', () => {
   it('computes Sunday-start 7-day weeks and month grids', () => {
@@ -189,4 +193,91 @@ describe('calendar-math', () => {
       assert.isFalse(badEnd.ok)
     })
   )
+})
+
+const isWeekendLabel = (dateIso: string): boolean => {
+  const weekday = formatDayShort(dateIso).weekday
+  return weekday === 'Sat' || weekday === 'Sun'
+}
+
+const assertBalancedWindow = (startDateIso: string): ReadonlyArray<UpcomingBoardDaySegment> => {
+  const dates = nextDaysIso({ startDateIso, count: 7 })
+  const segments = groupUpcomingBoardDays(dates)
+  assert.deepStrictEqual(
+    Arr.flatMap(segments, (segment) => segment.dates),
+    dates
+  )
+  Arr.forEach(segments, (segment) => {
+    const count = Arr.length(segment.dates)
+    assert.strictEqual(count > 0, true)
+    assert.strictEqual(count > 1 && count % segment.columns === 1, false)
+    assert.strictEqual(segment.columns <= count, true)
+    Arr.forEach(segment.dates, (dateIso) => {
+      assert.strictEqual(isWeekendLabel(dateIso), segment.kind === 'weekend')
+    })
+  })
+  return segments
+}
+
+describe('groupUpcomingBoardDays', () => {
+  it('splits a Thursday start into weekday, weekend, and weekday runs', () => {
+    const segments = assertBalancedWindow('2026-12-03')
+    assert.deepStrictEqual(
+      Arr.map(segments, (segment) => ({ kind: segment.kind, dates: segment.dates, columns: segment.columns })),
+      [
+        { kind: 'weekday', dates: ['2026-12-03', '2026-12-04'], columns: 2 },
+        { kind: 'weekend', dates: ['2026-12-05', '2026-12-06'], columns: 2 },
+        { kind: 'weekday', dates: ['2026-12-07', '2026-12-08', '2026-12-09'], columns: 3 },
+      ]
+    )
+  })
+
+  it('keeps order and avoids orphan cards from Saturday, Sunday, and Monday starts', () => {
+    const emptySegment: UpcomingBoardDaySegment = { kind: 'weekday', dates: [], columns: 0 }
+    const saturday = assertBalancedWindow('2026-12-05')
+    const saturdayFirst = Option.getOrElse(Arr.head(saturday), () => emptySegment)
+    const saturdayLast = Option.getOrElse(Arr.last(saturday), () => emptySegment)
+    assert.deepStrictEqual(
+      Arr.map(saturday, (segment) => segment.kind),
+      ['weekend', 'weekday']
+    )
+    assert.strictEqual(Arr.length(saturdayFirst.dates), 2)
+    assert.strictEqual(saturdayFirst.columns, 2)
+    assert.strictEqual(Arr.length(saturdayLast.dates), 5)
+    assert.strictEqual(saturdayLast.columns, 3)
+
+    const sunday = assertBalancedWindow('2026-12-06')
+    assert.deepStrictEqual(
+      Arr.map(sunday, (segment) => ({
+        kind: segment.kind,
+        columns: segment.columns,
+        count: Arr.length(segment.dates),
+      })),
+      [
+        { kind: 'weekend', columns: 1, count: 1 },
+        { kind: 'weekday', columns: 3, count: 5 },
+        { kind: 'weekend', columns: 1, count: 1 },
+      ]
+    )
+
+    const monday = assertBalancedWindow('2026-12-07')
+    assert.deepStrictEqual(
+      Arr.map(monday, (segment) => ({
+        kind: segment.kind,
+        columns: segment.columns,
+        count: Arr.length(segment.dates),
+      })),
+      [
+        { kind: 'weekday', columns: 3, count: 5 },
+        { kind: 'weekend', columns: 2, count: 2 },
+      ]
+    )
+  })
+
+  it('has zero orphans for every 7-day start in the week', () => {
+    Arr.forEach(nextDaysIso({ startDateIso: '2026-12-03', count: 7 }), (startDateIso) => {
+      assertBalancedWindow(startDateIso)
+    })
+    assert.deepStrictEqual(groupUpcomingBoardDays([]), [])
+  })
 })

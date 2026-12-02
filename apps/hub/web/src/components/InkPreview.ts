@@ -6,7 +6,7 @@ import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
 import { GetDayNote } from '../api.js'
-import { INK_SCENE_HEIGHT, INK_SCENE_WIDTH, strokesToCanvasShapes } from '../ink.js'
+import { INK_SCENE_HEIGHT, INK_SCENE_WIDTH, inkCanvasLayoutStyle, strokesToCanvasShapes } from '../ink.js'
 
 // @effect/ui component callable returned by Html.component().make() has a fixed two-argument signature.
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
@@ -74,7 +74,8 @@ export const InkPreview = Html.component({
                   pixelRatio: 'auto',
                   shapes,
                 })
-                  .style({ width: '100%', height: '190px' })
+                  .class('ink-scene')
+                  .style(inkCanvasLayoutStyle)
                   .attr('aria-label', `Pinned ink note for ${h.props.dateIso}`)
                   .children('Handwritten day note')
               ),

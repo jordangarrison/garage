@@ -6,6 +6,7 @@ import * as Str from 'effect/String'
 
 export const INK_SCENE_WIDTH = 720
 export const INK_SCENE_HEIGHT = 320
+export const INK_SCENE_ASPECT_RATIO = `${INK_SCENE_WIDTH} / ${INK_SCENE_HEIGHT}`
 export const MAX_INK_STROKES = 256
 export const MAX_INK_POINTS_PER_STROKE = 4096
 export const MAX_NOTE_TEXT_LENGTH = 65_536
@@ -29,6 +30,22 @@ export const normalizeInkPoint = (input: {
     x: round4(clamp(input.x / safeWidth, 0, 1)),
     y: round4(clamp(input.y / safeHeight, 0, 1)),
   }
+}
+
+/** Canvas.view already maps the rendered box into scene units. Keep that scale so a stroke lands under the pointer. */
+export const inkPointFromScenePointer = (point: { readonly x: number; readonly y: number }): InkPointValue =>
+  normalizeInkPoint({
+    x: point.x,
+    y: point.y,
+    width: INK_SCENE_WIDTH,
+    height: INK_SCENE_HEIGHT,
+  })
+
+export const inkCanvasLayoutStyle = {
+  display: 'block',
+  width: '100%',
+  height: 'auto',
+  aspectRatio: INK_SCENE_ASPECT_RATIO,
 }
 
 export const denormalizeInkPoint = (input: {

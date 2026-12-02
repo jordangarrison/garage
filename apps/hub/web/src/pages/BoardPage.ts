@@ -19,6 +19,7 @@ import {
   formatDayLong,
   formatDayShort,
   formatTimeRange,
+  groupUpcomingBoardDays,
   nextDaysIso,
   utcMidnightMs,
 } from '../calendar-math.js'
@@ -33,6 +34,16 @@ export const BoardPageMessage = UiSchema.TaggedEnum({
 const boardRange = (todayIso: string) => {
   const startAtMs = Option.getOrElse(utcMidnightMs(addDaysIso({ dateIso: todayIso, deltaDays: -1 })), () => 0)
   return { startAtMs, endAtMs: startAtMs + 10 * MILLIS_PER_DAY }
+}
+
+const upcomingGridClass = (columns: number): string => {
+  if (columns === 3) {
+    return 'grid grid-cols-1 gap-3 sm:grid-cols-3'
+  }
+  if (columns === 2) {
+    return 'grid grid-cols-1 gap-3 sm:grid-cols-2'
+  }
+  return 'grid grid-cols-1 gap-3'
 }
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
@@ -97,6 +108,61 @@ export const BoardPage = Html.component({
 
     const todayEvents = eventsForDate({ events, dateIso: todayIso, offsetMinutes })
     const upcomingDates = nextDaysIso({ startDateIso: addDaysIso({ dateIso: todayIso, deltaDays: 1 }), count: 7 })
+    const upcomingSegments = groupUpcomingBoardDays(upcomingDates)
+
+    const renderUpcomingDay = (dateIso: string, onWeekend: boolean) => {
+      const parts = formatDayShort(dateIso)
+      const dayEvents = eventsForDate({ events, dateIso, offsetMinutes })
+      return h.div
+        .key(dateIso)
+        .class(
+          'eink-card flex flex-col gap-2.5 rounded-xl border p-4',
+          highContrast
+            ? 'border-[#000000] bg-[#FFFFFF]'
+            : onWeekend
+              ? 'border-[#E7E2D8] bg-[#FFFFFF]'
+              : 'border-[#E7E2D8] bg-[#FAF8F5]'
+        )
+        .children(
+          h.div
+            .class(
+              'flex items-baseline justify-between border-b pb-2',
+              highContrast ? 'border-[#000000]' : 'border-[#E7E2D8]'
+            )
+            .children(
+              h.span.class('text-xl font-bold').children(`${parts.weekday}, ${parts.month} ${parts.day}`),
+              h.span
+                .class('eink-muted font-mono-tabular text-sm text-[#71717A]')
+                .children(`${String(Arr.length(dayEvents))}`)
+            ),
+          Arr.length(dayEvents) === 0
+            ? h.span.class('eink-muted text-lg text-[#71717A]').children('Open')
+            : h.ul.class('flex flex-col gap-2').children(
+                Arr.map(Arr.take(dayEvents, 4), (event) => {
+                  const accent = primaryAccentForEvent({ event, members })
+                  return h.li
+                    .key(event.id)
+                    .class('flex items-start justify-between gap-3 text-lg leading-snug')
+                    .children(
+                      h.span
+                        .class('flex items-center gap-2 font-medium')
+                        .children(
+                          h.span
+                            .class('h-3 w-3 shrink-0 rounded-full')
+                            .style({ backgroundColor: highContrast ? '#000000' : accent.dotHex }),
+                          event.title
+                        ),
+                      h.span
+                        .class(
+                          'eink-muted shrink-0 font-mono-tabular text-sm lg:text-base',
+                          highContrast ? 'text-[#000000]' : 'text-[#52525B]'
+                        )
+                        .children(formatTimeRange({ event, offsetMinutes }))
+                    )
+                })
+              )
+        )
+    }
 
     return h.div
       .attr('data-eink', highContrast ? 'true' : 'false')
@@ -227,54 +293,31 @@ export const BoardPage = Html.component({
             .attr('aria-label', 'Next 7 days')
             .children(
               h.h2.class('text-2xl font-bold tracking-tight').children('Next 7 Days'),
-              h.div.class('grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2').children(
-                Arr.map(upcomingDates, (dateIso) => {
-                  const parts = formatDayShort(dateIso)
-                  const dayEvents = eventsForDate({ events, dateIso, offsetMinutes })
+              h.div.class('flex flex-1 flex-col gap-4').children(
+                Arr.map(upcomingSegments, (segment) => {
+                  const anchor = Option.getOrElse(Arr.head(segment.dates), () => segment.kind)
+                  const onWeekend = segment.kind === 'weekend'
+                  const grid = h.div
+                    .class(upcomingGridClass(segment.columns))
+                    .children(Arr.map(segment.dates, (dateIso) => renderUpcomingDay(dateIso, onWeekend)))
+                  if (!onWeekend) {
+                    return h.div.key(`weekday-${anchor}`).children(grid)
+                  }
                   return h.div
-                    .key(dateIso)
+                    .key(`weekend-${anchor}`)
+                    .attr('aria-label', 'Weekend')
                     .class(
-                      'eink-card flex flex-col gap-2.5 rounded-xl border p-4',
-                      highContrast ? 'border-[#000000] bg-[#FFFFFF]' : 'border-[#E7E2D8] bg-[#FAF8F5]'
+                      'eink-card flex flex-col gap-3 rounded-xl border p-3 sm:p-4',
+                      highContrast ? 'border-2 border-[#000000] bg-[#FFFFFF]' : 'border-[#D6CEC0] bg-[#F4EFE6]'
                     )
                     .children(
-                      h.div
+                      h.h3
                         .class(
-                          'flex items-baseline justify-between border-b pb-2',
-                          highContrast ? 'border-[#000000]' : 'border-[#E7E2D8]'
+                          'text-lg font-bold uppercase tracking-widest',
+                          highContrast ? 'text-[#000000]' : 'text-[#18181B]'
                         )
-                        .children(
-                          h.span.class('text-xl font-bold').children(`${parts.weekday}, ${parts.month} ${parts.day}`),
-                          h.span
-                            .class('eink-muted font-mono-tabular text-sm text-[#71717A]')
-                            .children(`${String(Arr.length(dayEvents))}`)
-                        ),
-                      Arr.length(dayEvents) === 0
-                        ? h.span.class('eink-muted text-lg text-[#71717A]').children('Open')
-                        : h.ul.class('flex flex-col gap-2').children(
-                            Arr.map(Arr.take(dayEvents, 4), (event) => {
-                              const accent = primaryAccentForEvent({ event, members })
-                              return h.li
-                                .key(event.id)
-                                .class('flex items-start justify-between gap-3 text-lg leading-snug')
-                                .children(
-                                  h.span
-                                    .class('flex items-center gap-2 font-medium')
-                                    .children(
-                                      h.span
-                                        .class('h-3 w-3 shrink-0 rounded-full')
-                                        .style({ backgroundColor: highContrast ? '#000000' : accent.dotHex }),
-                                      event.title
-                                    ),
-                                  h.span
-                                    .class(
-                                      'eink-muted shrink-0 font-mono-tabular text-sm lg:text-base',
-                                      highContrast ? 'text-[#000000]' : 'text-[#52525B]'
-                                    )
-                                    .children(formatTimeRange({ event, offsetMinutes }))
-                                )
-                            })
-                          )
+                        .children('Weekend'),
+                      grid
                     )
                 })
               )

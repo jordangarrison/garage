@@ -63,6 +63,7 @@ it.effect('follows week, month, and day routes and shows an ink scratchpad only 
     assert.notInclude(month.html, '<canvas')
     assert.include(day.html, `Schedule for ${dateIso}`)
     assert.include(day.html, '<canvas')
+    assert.include(day.html, 'aspect-ratio:720 / 320')
   })
 )
 
@@ -72,6 +73,13 @@ it.effect('renders the wall board with its E-Ink control and pinned note', () =>
     assert.include(page.head, 'Wall Board')
     assert.include(page.html, 'E-Ink Mode')
     assert.include(page.html, 'Example pinned note')
+    assert.include(page.html, 'Weekend')
+    assert.include(page.html, 'bg-[#F4EFE6]')
+    assert.include(page.html, 'border-[#D6CEC0]')
+    // 2026-12-05 is Saturday. The next 7 days are a 1-day weekend, a 5-day weekday run, and a 1-day weekend.
+    assert.include(page.html, 'sm:grid-cols-3')
+    assert.notInclude(page.html, 'sm:grid-cols-2')
+    assert.notInclude(page.html, 'xl:grid-cols-2')
   })
 )
 

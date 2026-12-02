@@ -15,7 +15,8 @@ import {
   INK_SCENE_WIDTH,
   appendInkPoint,
   commitInkStroke,
-  normalizeInkPoint,
+  inkCanvasLayoutStyle,
+  inkPointFromScenePointer,
   shouldAcceptPointer,
   strokesToCanvasShapes,
   toDayNoteWrite,
@@ -130,7 +131,7 @@ export const InkScratchpad = Html.component({
           return $.model
         }
         const current = resolveDraft($.model, $.queries.note)
-        const point = normalizeInkPoint({ x, y, width: INK_SCENE_WIDTH, height: INK_SCENE_HEIGHT })
+        const point = inkPointFromScenePointer({ x, y })
         return $.evolve({
           text: current.text,
           strokes: current.strokes,
@@ -145,7 +146,7 @@ export const InkScratchpad = Html.component({
         if (!Option.contains($.model.activePointer, pointerType)) {
           return $.model
         }
-        const point = normalizeInkPoint({ x, y, width: INK_SCENE_WIDTH, height: INK_SCENE_HEIGHT })
+        const point = inkPointFromScenePointer({ x, y })
         return $.evolve({
           activeStroke: (stroke) => appendInkPoint({ stroke, point }),
         })
@@ -154,7 +155,7 @@ export const InkScratchpad = Html.component({
         if (!Option.contains($.model.activePointer, pointerType)) {
           return $.model
         }
-        const point = normalizeInkPoint({ x, y, width: INK_SCENE_WIDTH, height: INK_SCENE_HEIGHT })
+        const point = inkPointFromScenePointer({ x, y })
         const finished = appendInkPoint({ stroke: $.model.activeStroke, point, minDistance: 0.001 })
         return $.evolve({
           strokes: (strokes) => commitInkStroke({ strokes, activeStroke: finished }),
@@ -310,10 +311,9 @@ export const InkScratchpad = Html.component({
             onPointerMove: ({ pointerType, x, y }) => InkScratchpadMessage.PointerMove({ x, y, pointerType }),
             onPointerUp: ({ pointerType, x, y }) => InkScratchpadMessage.PointerUp({ x, y, pointerType }),
           })
-            .class('ink-canvas')
+            .class('ink-scene ink-canvas')
             .style({
-              width: '100%',
-              height: h.props.compact ? '210px' : '270px',
+              ...inkCanvasLayoutStyle,
               touchAction: 'none',
             })
             .attr('aria-label', `Ink scratchpad for ${h.props.dateIso}`)
