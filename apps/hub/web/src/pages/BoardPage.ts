@@ -185,7 +185,7 @@ export const BoardPage = Html.component({
                     'eink-muted font-mono-tabular text-sm font-semibold uppercase tracking-widest',
                     highContrast ? 'text-[#000000]' : 'text-[#71717A]'
                   )
-                  .children('Garage Hub · Wall Board'),
+                  .children('Hub · Wall Board'),
                 h.h1
                   .class('text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl')
                   .children(formatDayLong(todayIso))

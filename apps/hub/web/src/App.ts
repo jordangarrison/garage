@@ -35,7 +35,7 @@ export const App = Html.component({
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
   ],
-  head: () => [Head.titleTemplate((title) => `${title} · Garage Hub`), HtmlHead.lang('en')],
+  head: () => [Head.titleTemplate((title) => `${title} · Hub`), HtmlHead.lang('en')],
   view: (h, model) =>
     Match.valueTags(model.route, {
       Home: () =>
@@ -69,7 +69,7 @@ export const App = Html.component({
               .class('paper-card flex max-w-md flex-col items-start gap-4 p-6')
               .children(
                 h.h1.class('text-xl font-semibold text-[#18181B]').children('Page not found'),
-                h.p.class('text-sm text-[#52525B]').children('That route does not exist in Garage Hub.'),
+                h.p.class('text-sm text-[#52525B]').children('That route does not exist in Hub.'),
                 h.a
                   .attr('href', AppRoute.print(AppRoute.Home()))
                   .class(

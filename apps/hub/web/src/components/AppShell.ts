@@ -39,11 +39,11 @@ export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
                   'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E7E2D8] bg-[#FFFFFF] font-mono-tabular text-sm font-bold text-[#18181B]'
                 )
                 .attr('aria-hidden', 'true')
-                .children('GH'),
+                .children('H'),
               h.span
                 .class('flex flex-col')
                 .children(
-                  h.span.class('text-base font-semibold tracking-tight text-[#18181B]').children('Garage Hub'),
+                  h.span.class('text-base font-semibold tracking-tight text-[#18181B]').children('Hub'),
                   h.span.class('text-xs text-[#71717A]').children(subtitle)
                 )
             )

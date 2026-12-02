@@ -1,6 +1,6 @@
 {
-  "name": "Garage Hub",
-  "short_name": "Garage Hub",
+  "name": "Hub",
+  "short_name": "Hub",
   "description": "Household calendar, stylus ink scratchpad, and glanceable wall board.",
   "start_url": "/",
   "scope": "/",
