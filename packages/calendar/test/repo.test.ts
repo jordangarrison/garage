@@ -1,0 +1,94 @@
+import { assert, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+
+import {
+  CalendarNotFoundError,
+  CalendarRepo,
+  CalendarValidationError,
+  DayNoteWrite,
+  localSourceId,
+  seedDemoCalendar,
+} from '../src/index.js'
+import { event, repoLayer } from './fixtures.js'
+
+it.effect('creates, reads, changes, and removes local events using half-open overlap', () =>
+  Effect.gen(function* () {
+    const repo = yield* CalendarRepo
+    const created = yield* repo.createEvent(event)
+    const read = yield* repo.getEvent(created.id)
+    assert.deepStrictEqual(read, { ...event, id: created.id, sourceId: localSourceId, externalId: null })
+
+    const overlap = yield* repo.listEvents({ startAtMs: 199, endAtMs: 201 })
+    const before = yield* repo.listEvents({ startAtMs: 99, endAtMs: 100 })
+    const after = yield* repo.listEvents({ startAtMs: 200, endAtMs: 300 })
+    assert.deepStrictEqual(overlap, [created])
+    assert.deepStrictEqual(before, [])
+    assert.deepStrictEqual(after, [])
+
+    const changed = yield* repo.updateEvent(created.id, { ...event, title: 'Brunch', startAtMs: 500, endAtMs: 600 })
+    const oldRange = yield* repo.listEvents({ startAtMs: 0, endAtMs: 300 })
+    const newRange = yield* repo.listEvents({ startAtMs: 499, endAtMs: 601 })
+    assert.deepStrictEqual(oldRange, [])
+    assert.deepStrictEqual(newRange, [changed])
+    assert.strictEqual(changed.title, 'Brunch')
+
+    yield* repo.deleteEvent(created.id)
+    const failure = yield* Effect.flip(repo.getEvent(created.id))
+    assert.instanceOf(failure, CalendarNotFoundError)
+  }).pipe(Effect.provide(repoLayer))
+)
+
+it.effect('rejects invalid UTC all-day intervals and saves a day note with ink', () =>
+  Effect.gen(function* () {
+    const repo = yield* CalendarRepo
+    const dateIso = '2024-02-29'
+    const empty = yield* repo.getDayNote(dateIso)
+    assert.isTrue(Option.isNone(empty))
+
+    const note = {
+      text: 'Pack lunch',
+      strokes: [
+        [
+          { x: 0, y: 1 },
+          { x: 0.5, y: 4 },
+        ],
+      ],
+    }
+    const write = yield* Schema.decodeUnknownEffect(DayNoteWrite)(note)
+    const saved = yield* repo.upsertDayNote(dateIso, write)
+    const loaded = yield* repo.getDayNote(dateIso)
+    assert.deepStrictEqual(loaded, Option.some(saved))
+    assert.deepStrictEqual(saved.strokes, write.strokes)
+
+    const replacement = yield* repo.upsertDayNote(dateIso, { text: '', strokes: [] })
+    const latest = yield* repo.getDayNote(dateIso)
+    assert.deepStrictEqual(latest, Option.some(replacement))
+    assert.deepStrictEqual(replacement.strokes, [])
+
+    const invalidDate = yield* Effect.flip(repo.upsertDayNote('2023-02-29', write))
+    const invalidEvent = yield* Effect.flip(repo.createEvent({ ...event, allDay: true }))
+    assert.instanceOf(invalidDate, CalendarValidationError)
+    assert.instanceOf(invalidEvent, CalendarValidationError)
+  }).pipe(Effect.provide(repoLayer))
+)
+
+it.effect('seeds relative to the clock without adding duplicate demo events', () =>
+  Effect.gen(function* () {
+    const repo = yield* CalendarRepo
+    const now = yield* Clock.currentTimeMillis
+    const range = { startAtMs: now - 86_400_000, endAtMs: now + 3 * 86_400_000 }
+    yield* seedDemoCalendar()
+    const first = yield* repo.listEvents(range)
+    yield* seedDemoCalendar()
+    const second = yield* repo.listEvents(range)
+    assert.deepStrictEqual(
+      Arr.map(first, ({ title }) => title),
+      ['Family breakfast', 'Library visit', 'Game night']
+    )
+    assert.deepStrictEqual(second, first)
+  }).pipe(Effect.provide(repoLayer))
+)

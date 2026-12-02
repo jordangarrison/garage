@@ -1,0 +1,22 @@
+{
+  "name": "@garage/calendar",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "bun --bun vitest run",
+    "format": "oxfmt --config ../../oxfmt.config.mjs --check package.json tsconfig.json vitest.config.ts src test",
+    "format:fix": "oxfmt --config ../../oxfmt.config.mjs package.json tsconfig.json vitest.config.ts src test",
+    "build": "bun build ./src/index.ts --target=bun --packages=external --outdir=dist"
+  },
+  "dependencies": {
+    "@distilled.cloud/google-workspace": "1.0.0-rc.21",
+    "@effect/sql-sqlite-bun": "4.1.5",
+    "effect": "4.1.5"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.1.5",
+    "vitest": "5.1.0"
+  }
+}
