@@ -35,5 +35,9 @@
         NIX_RPATH = pkgs.lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.glibc ];
         FALLOW_SKIP_BINARY_VERIFY = "1";
       });
-    });
+    })
+    // {
+      nixosModules.hub = import ./nixos/hub-module.nix;
+      nixosModules.default = self.nixosModules.hub;
+    };
 }
