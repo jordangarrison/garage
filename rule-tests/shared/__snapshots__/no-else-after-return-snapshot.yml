@@ -1,0 +1,13 @@
+id: no-else-after-return
+snapshots:
+  "if (enabled) {\n  return true;\n} else {\n  return false;\n}\n":
+    labels:
+    - source: |-
+        if (enabled) {
+          return true;
+        } else {
+          return false;
+        }
+      style: primary
+      start: 0
+      end: 56

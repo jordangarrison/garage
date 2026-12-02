@@ -1,0 +1,8 @@
+id: no-dynamic-import
+snapshots:
+  "const mod = await import(\"./mod\");\n":
+    labels:
+    - source: import("./mod")
+      style: primary
+      start: 18
+      end: 33

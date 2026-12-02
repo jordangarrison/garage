@@ -1,0 +1,28 @@
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+**/coverage/
+.direnv/
+result
+
+# Local agent/session artifacts
+docs/superpowers/
+docs/plans/
+.scratch/
+.claude/*
+!.claude/settings.json
+.codex/
+.pi-subagents/
+.ralph/
+tmp/
+.lefthook-local.yml
+
+# Alchemy local state + app secrets
+.alchemy/
+**/.alchemy/
+.env
+**/.env
+.env.*
+**/.env.*

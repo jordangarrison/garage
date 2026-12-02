@@ -1,0 +1,18 @@
+id: no-expect-in-it-effect
+snapshots:
+  "it.effect(\"parses target\", () =>\n  Effect.gen(function* () {\n    const result = yield* parse(\"host:1234\");\n    expect(result).toEqual({ host: \"host\", port: 1234 });\n  }),\n);\n":
+    labels:
+    - source: expect(result)
+      style: primary
+      start: 111
+      end: 125
+    - source: |-
+        it.effect("parses target", () =>
+          Effect.gen(function* () {
+            const result = yield* parse("host:1234");
+            expect(result).toEqual({ host: "host", port: 1234 });
+          }),
+        )
+      style: secondary
+      start: 0
+      end: 172

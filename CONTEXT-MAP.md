@@ -1,0 +1,23 @@
+# Context Map
+
+This map defines bounded-context ownership across Garage. Read every affected
+row before editing.
+
+| Context | Owned paths | Instructions | Domain context | Context ADRs | Relevant policy | Responsibility |
+| --- | --- | --- | --- | --- | --- | --- |
+| Repository Engineering | Root repository/tooling files, `.github/**`, `.vscode/**`, `.zed/**`, `docs/**`, `rules/**`, `rule-tests/**`, `scripts/**`, `tools/**` | `docs/repository-engineering/AGENTS.md` | `docs/repository-engineering/CONTEXT.md` | System-wide `docs/adr/` | `CONTRIBUTING.md`, `docs/reference/conventions.md`, `docs/guardrails/` | Own the shared harness: validation, static policy, builds, Nix, CI, and contributor/agent documentation. |
+
+`README.md` and `VISION.md` describe Garage's repository-wide purpose; they do
+not create an additional bounded context. Generated output, dependency
+directories, and untracked build residue are not first-party contexts.
+
+## Changes spanning contexts
+
+- Read every affected row before editing; one context's vocabulary and
+  assumptions do not automatically apply to another.
+- Root dependency, lock, TypeScript, Bun, or Nix artifact changes can affect all
+  workspaces even though Repository Engineering owns those files.
+- Cross-context decisions belong under `docs/adr/`; context-specific decisions
+  belong near the owning context once needed.
+- When adding a new independently owned project, update this map in the same
+  change.

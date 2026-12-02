@@ -1,0 +1,28 @@
+id: no-null-return-in-gen
+snapshots:
+  "Effect.gen(function* () {\n  if (missing) {\n    return null;\n  }\n  return yield* load();\n});\n":
+    labels:
+    - source: return null;
+      style: primary
+      start: 47
+      end: 59
+    - source: |-
+        Effect.gen(function* () {
+          if (missing) {
+            return null;
+          }
+          return yield* load();
+        })
+      style: secondary
+      start: 0
+      end: 90
+    - source: |-
+        function* () {
+          if (missing) {
+            return null;
+          }
+          return yield* load();
+        }
+      style: secondary
+      start: 11
+      end: 89

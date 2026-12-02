@@ -1,0 +1,12 @@
+id: prefer-effect-fn-over-arrow-gen
+snapshots:
+  "const upsert = (client, record) =>\n  Effect.gen(function* () {\n    yield* client.put(record);\n  });\n":
+    labels:
+    - source: |-
+        const upsert = (client, record) =>
+          Effect.gen(function* () {
+            yield* client.put(record);
+          });
+      style: primary
+      start: 0
+      end: 99

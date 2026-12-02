@@ -1,0 +1,8 @@
+id: tagged-error-location
+snapshots:
+  "class SyncError extends Data.TaggedError(\"SyncError\")<{\n  readonly reason: string;\n}> {}\n":
+    labels:
+    - source: Data.TaggedError("SyncError")
+      style: primary
+      start: 24
+      end: 53

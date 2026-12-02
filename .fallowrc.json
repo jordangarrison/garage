@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "entry": [],
+  "dynamicallyLoaded": ["tools/oxlint/anti-slop/effect/index.ts"],
+  "rules": {
+    "boundary-violation": "error",
+    "policy-violation": "error"
+  },
+  "ignoreDependencies": ["@enfect/oxlint", "@oxlint/plugins", "oxlint-plugin-effect"],
+  "ignoreExports": [
+    {
+      "file": "**/*.config.{js,mjs,ts}",
+      "exports": ["default"]
+    },
+    {
+      "file": "tools/oxlint/anti-slop/effect/index.ts",
+      "exports": ["default"]
+    }
+  ]
+}

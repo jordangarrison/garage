@@ -1,0 +1,8 @@
+id: no-typed-boundary-assignment
+snapshots:
+  "const payload: ApiResponse = await response.json();\n":
+    labels:
+    - source: "const payload: ApiResponse = await response.json();"
+      style: primary
+      start: 0
+      end: 51
