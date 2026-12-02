@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Garage Hub">
+  <rect width="128" height="128" rx="28" fill="#FAF8F5" />
+  <rect x="10" y="10" width="108" height="108" rx="20" fill="#FFFFFF" stroke="#E7E2D8" stroke-width="4" />
+  <rect x="26" y="28" width="76" height="18" rx="6" fill="#18181B" />
+  <line x1="26" y1="62" x2="102" y2="62" stroke="#E7E2D8" stroke-width="3" />
+  <line x1="26" y1="82" x2="102" y2="82" stroke="#E7E2D8" stroke-width="3" />
+  <circle cx="42" cy="72" r="6" fill="#C25E3E" />
+  <circle cx="64" cy="72" r="6" fill="#4D7C5D" />
+  <circle cx="86" cy="72" r="6" fill="#47627E" />
+  <path d="M32 96 C46 90, 56 102, 72 95 C82 91, 90 94, 96 92" fill="none" stroke="#18181B" stroke-width="4" stroke-linecap="round" />
+</svg>

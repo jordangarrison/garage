@@ -1,0 +1,285 @@
+import { Head, Subscription, UiSchema } from '@effect/ui'
+import { Html } from '@effect/ui/html'
+import * as Arr from 'effect/Array'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import * as Str from 'effect/String'
+
+import { GetBootstrap, ListEvents } from '../api.js'
+import {
+  MILLIS_PER_DAY,
+  addDaysIso,
+  dateIsoFromEpochMs,
+  eventsForDate,
+  formatClock12h,
+  formatDayLong,
+  formatDayShort,
+  formatTimeRange,
+  nextDaysIso,
+  utcMidnightMs,
+} from '../calendar-math.js'
+import { InkPreview } from '../components/InkPreview.js'
+import { primaryAccentForEvent, resolveEventMembers } from '../view-helpers.js'
+
+export const BoardPageMessage = UiSchema.TaggedEnum({
+  ClockTicked: { nowMs: Schema.Finite },
+  ToggledHighContrast: {},
+})
+
+const boardRange = (todayIso: string) => {
+  const startAtMs = Option.getOrElse(utcMidnightMs(addDaysIso({ dateIso: todayIso, deltaDays: -1 })), () => 0)
+  return { startAtMs, endAtMs: startAtMs + 10 * MILLIS_PER_DAY }
+}
+
+// @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
+export const BoardPage = Html.component({
+  name: 'BoardPage',
+  props: Schema.Struct({
+    initialNowMs: Schema.Finite,
+    offsetMinutes: Schema.Finite,
+  }),
+  model: Schema.Struct({
+    nowMs: Schema.Finite,
+    highContrast: Schema.Boolean,
+  }),
+  message: BoardPageMessage,
+  queries: {
+    bootstrap: {
+      query: GetBootstrap,
+      args: () => ({}),
+    },
+    events: {
+      query: ListEvents,
+      args: ({ model, props }) =>
+        boardRange(dateIsoFromEpochMs({ epochMs: model.nowMs, offsetMinutes: props.offsetMinutes })),
+    },
+  },
+}).make({
+  init: ($) => ({
+    nowMs: $.props.initialNowMs,
+    highContrast: false,
+  }),
+  update: ($, message) =>
+    BoardPageMessage.match(message, {
+      ClockTicked: ({ nowMs }) => $.evolve({ nowMs }),
+      ToggledHighContrast: () => $.evolve({ highContrast: !$.model.highContrast }),
+    }),
+  subscriptions: () => [
+    Subscription.make(
+      'board-clock',
+      Stream.tick(Duration.seconds(15)).pipe(
+        Stream.mapEffect(() => Clock.currentTimeMillis),
+        Stream.map((nowMs) => BoardPageMessage.ClockTicked({ nowMs }))
+      )
+    ),
+  ],
+  head: () => [Head.title('Wall Board')],
+  view: (h, model) => {
+    const offsetMinutes = h.props.offsetMinutes
+    const todayIso = dateIsoFromEpochMs({ epochMs: model.nowMs, offsetMinutes })
+    const highContrast = model.highContrast
+
+    const members = Match.valueTags(h.queries.bootstrap, {
+      Initial: () => [],
+      Failure: () => [],
+      Success: ({ value }) => value.members,
+    })
+
+    const events = Match.valueTags(h.queries.events, {
+      Initial: () => [],
+      Failure: () => [],
+      Success: ({ value }) => value,
+    })
+
+    const todayEvents = eventsForDate({ events, dateIso: todayIso, offsetMinutes })
+    const upcomingDates = nextDaysIso({ startDateIso: addDaysIso({ dateIso: todayIso, deltaDays: 1 }), count: 7 })
+
+    return h.div
+      .attr('data-eink', highContrast ? 'true' : 'false')
+      .class(
+        'flex min-h-screen w-full flex-col gap-6 p-6 lg:p-8',
+        highContrast ? 'board-eink bg-[#FFFFFF] text-[#000000]' : 'bg-[#FAF8F5] text-[#18181B]'
+      )
+      .children(
+        h.header
+          .class(
+            'flex flex-wrap items-end justify-between gap-4 border-b pb-5',
+            highContrast ? 'border-b-2 border-[#000000]' : 'border-[#E7E2D8]'
+          )
+          .children(
+            h.div
+              .class('flex flex-col gap-1')
+              .children(
+                h.span
+                  .class(
+                    'eink-muted font-mono-tabular text-sm font-semibold uppercase tracking-widest',
+                    highContrast ? 'text-[#000000]' : 'text-[#71717A]'
+                  )
+                  .children('Garage Hub · Wall Board'),
+                h.h1
+                  .class('text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl')
+                  .children(formatDayLong(todayIso))
+              ),
+            h.div.class('flex flex-wrap items-center gap-4').children(
+              h.div
+                .class('font-mono-tabular text-4xl font-bold tracking-tight lg:text-6xl')
+                .attr('aria-label', 'Current time')
+                .children(formatClock12h({ epochMs: model.nowMs, offsetMinutes })),
+              h.button
+                .attr('type', 'button')
+                .attr('aria-pressed', highContrast ? 'true' : 'false')
+                .class(
+                  'touch-target inline-flex items-center justify-center rounded-xl border px-4 py-2.5 text-base font-semibold',
+                  highContrast
+                    ? 'eink-invert border-[#000000] bg-[#000000] text-[#FFFFFF]'
+                    : 'border-[#E7E2D8] bg-[#FFFFFF] text-[#18181B] hover:bg-[#F3EFE8]'
+                )
+                .on('click', BoardPageMessage.ToggledHighContrast())
+                .children(highContrast ? 'E-Ink: On' : 'E-Ink Mode')
+            )
+          ),
+        h.main.class('grid flex-1 grid-cols-1 gap-6 lg:grid-cols-12').children(
+          h.div.class('flex flex-col gap-6 lg:col-span-5').children(
+            h.section
+              .class('paper-card eink-card flex flex-1 flex-col gap-4 p-6')
+              .attr('aria-label', 'Today agenda')
+              .children(
+                h.div
+                  .class('flex items-center justify-between gap-2')
+                  .children(
+                    h.h2.class('text-2xl font-bold tracking-tight').children('Today'),
+                    h.span
+                      .class(
+                        'eink-muted font-mono-tabular text-lg font-medium',
+                        highContrast ? 'text-[#000000]' : 'text-[#52525B]'
+                      )
+                      .children(String(Arr.length(todayEvents)))
+                  ),
+                Arr.length(todayEvents) === 0
+                  ? h.p.class('eink-muted py-6 text-xl text-[#71717A]').children('No scheduled events today.')
+                  : h.ul.class('flex flex-col gap-3').children(
+                      Arr.map(todayEvents, (event) => {
+                        const accent = primaryAccentForEvent({ event, members })
+                        const eventMembers = resolveEventMembers({ event, members })
+                        return h.li
+                          .key(event.id)
+                          .class(
+                            'eink-card flex flex-col gap-1 rounded-xl border p-4',
+                            highContrast ? 'border-[#000000] bg-[#FFFFFF]' : 'border-[#E7E2D8] bg-[#FAF8F5]'
+                          )
+                          .style(
+                            highContrast
+                              ? { borderLeftWidth: '6px', borderLeftColor: '#000000' }
+                              : { borderLeftWidth: '6px', borderLeftColor: accent.dotHex }
+                          )
+                          .children(
+                            h.div
+                              .class('flex items-baseline justify-between gap-3')
+                              .children(
+                                h.span.class('text-xl font-semibold leading-snug lg:text-2xl').children(event.title),
+                                h.span
+                                  .class(
+                                    'eink-muted shrink-0 font-mono-tabular text-base font-medium lg:text-lg',
+                                    highContrast ? 'text-[#000000]' : 'text-[#52525B]'
+                                  )
+                                  .children(formatTimeRange({ event, offsetMinutes }))
+                              ),
+                            Str.isNonEmpty(event.location) &&
+                              h.span.class('eink-muted text-base text-[#71717A]').children(event.location),
+                            Arr.length(eventMembers) > 0 &&
+                              h.div.class('mt-1 flex flex-wrap gap-2').children(
+                                Arr.map(eventMembers, (member) =>
+                                  h.span
+                                    .key(member.id)
+                                    .class(
+                                      'rounded-full border px-3 py-0.5 text-sm font-semibold',
+                                      highContrast
+                                        ? 'border-[#000000] bg-[#FFFFFF] text-[#000000]'
+                                        : 'border-[#E7E2D8] bg-[#FFFFFF] text-[#18181B]'
+                                    )
+                                    .children(member.displayName)
+                                )
+                              )
+                          )
+                      })
+                    )
+              ),
+            h.section
+              .class('paper-card eink-card flex flex-col gap-3 p-6')
+              .attr('aria-label', 'Pinned ink note')
+              .children(
+                h.h2.class('text-2xl font-bold tracking-tight').children('Pinned Note'),
+                InkPreview(h, {
+                  key: `board-ink-${todayIso}`,
+                  props: {
+                    dateIso: todayIso,
+                    highContrast,
+                  },
+                })
+              )
+          ),
+          h.section
+            .class('paper-card eink-card flex flex-col gap-4 p-6 lg:col-span-7')
+            .attr('aria-label', 'Next 7 days')
+            .children(
+              h.h2.class('text-2xl font-bold tracking-tight').children('Next 7 Days'),
+              h.div.class('grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2').children(
+                Arr.map(upcomingDates, (dateIso) => {
+                  const parts = formatDayShort(dateIso)
+                  const dayEvents = eventsForDate({ events, dateIso, offsetMinutes })
+                  return h.div
+                    .key(dateIso)
+                    .class(
+                      'eink-card flex flex-col gap-2.5 rounded-xl border p-4',
+                      highContrast ? 'border-[#000000] bg-[#FFFFFF]' : 'border-[#E7E2D8] bg-[#FAF8F5]'
+                    )
+                    .children(
+                      h.div
+                        .class(
+                          'flex items-baseline justify-between border-b pb-2',
+                          highContrast ? 'border-[#000000]' : 'border-[#E7E2D8]'
+                        )
+                        .children(
+                          h.span.class('text-xl font-bold').children(`${parts.weekday}, ${parts.month} ${parts.day}`),
+                          h.span
+                            .class('eink-muted font-mono-tabular text-sm text-[#71717A]')
+                            .children(`${String(Arr.length(dayEvents))}`)
+                        ),
+                      Arr.length(dayEvents) === 0
+                        ? h.span.class('eink-muted text-lg text-[#71717A]').children('Open')
+                        : h.ul.class('flex flex-col gap-2').children(
+                            Arr.map(Arr.take(dayEvents, 4), (event) => {
+                              const accent = primaryAccentForEvent({ event, members })
+                              return h.li
+                                .key(event.id)
+                                .class('flex items-start justify-between gap-3 text-lg leading-snug')
+                                .children(
+                                  h.span
+                                    .class('flex items-center gap-2 font-medium')
+                                    .children(
+                                      h.span
+                                        .class('h-3 w-3 shrink-0 rounded-full')
+                                        .style({ backgroundColor: highContrast ? '#000000' : accent.dotHex }),
+                                      event.title
+                                    ),
+                                  h.span
+                                    .class(
+                                      'eink-muted shrink-0 font-mono-tabular text-sm lg:text-base',
+                                      highContrast ? 'text-[#000000]' : 'text-[#52525B]'
+                                    )
+                                    .children(formatTimeRange({ event, offsetMinutes }))
+                                )
+                            })
+                          )
+                    )
+                })
+              )
+            )
+        )
+      )
+  },
+})

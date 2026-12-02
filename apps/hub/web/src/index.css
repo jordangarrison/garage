@@ -1,0 +1,109 @@
+@import "tailwindcss";
+
+:root {
+  --hub-canvas: #faf8f5;
+  --hub-paper: #ffffff;
+  --hub-paper-muted: #f3efe8;
+  --hub-ink: #18181b;
+  --hub-ink-secondary: #52525b;
+  --hub-ink-muted: #71717a;
+  --hub-border: #e7e2d8;
+  --hub-border-strong: #d3cab9;
+  --hub-terracotta: #c25e3e;
+  --hub-sage: #4d7c5d;
+  --hub-slate: #47627e;
+  --hub-ochre: #a67c2e;
+  --hub-plum: #7b5172;
+  --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--hub-canvas);
+    color: var(--hub-ink);
+    font-family: var(--font-sans);
+    min-height: 100%;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--hub-ink);
+    outline-offset: 2px;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.paper-card {
+  background-color: var(--hub-paper);
+  border: 1px solid var(--hub-border);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+}
+
+.paper-inset {
+  background-color: var(--hub-paper-muted);
+  border: 1px solid var(--hub-border);
+  border-radius: 12px;
+}
+
+.touch-target {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.ink-canvas {
+  display: block;
+  width: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+
+.board-eink {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+
+.board-eink *,
+.board-eink *::before,
+.board-eink *::after {
+  animation: none !important;
+  transition: none !important;
+  box-shadow: none !important;
+}
+
+.board-eink .eink-card {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  border-radius: 6px !important;
+}
+
+.board-eink .eink-muted {
+  color: #000000 !important;
+}
+
+.board-eink .eink-invert {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+  border: 2px solid #000000 !important;
+}
