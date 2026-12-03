@@ -12,6 +12,15 @@ import {
   ListEventsResponse,
   seedDemoCalendar,
 } from '@garage/calendar'
+import {
+  Checklist,
+  ChecklistCheck,
+  ChecklistRepo,
+  ChecklistWrite,
+  ListChecklistsResponse,
+  seedDemoChecklists,
+  ToggleCheckWrite,
+} from '@garage/checklists'
 import * as Arr from 'effect/Array'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
@@ -27,7 +36,7 @@ import { HubBootstrap, HubHealth } from '../src/api.js'
 import { ExternalFeed, externalFeedDisabled } from '../src/feed.js'
 import { buildHubRouter } from '../src/server.js'
 
-const repo = CalendarRepo.layer.pipe(
+const repos = Layer.merge(CalendarRepo.layer, ChecklistRepo.layer).pipe(
   Layer.provide([SqliteClient.layer({ filename: ':memory:' }), SecureRandom.layerWebCrypto])
 )
 
@@ -40,9 +49,10 @@ const makeClient = Effect.fn('hub.test.makeClient')(function* ({
   webDist?: Option.Option<string>
   feed?: Layer.Layer<ExternalFeed>
 } = {}) {
-  const calendar = Layer.effectDiscard(demoMode ? seedDemoCalendar() : Effect.void).pipe(Layer.provideMerge(repo))
+  const seedDemo = Effect.andThen(seedDemoCalendar(), seedDemoChecklists())
+  const storage = Layer.effectDiscard(demoMode ? seedDemo : Effect.void).pipe(Layer.provideMerge(repos))
   const routes = buildHubRouter({ demoMode, webDist }).pipe(
-    Layer.provide([calendar, calendarSyncDisabled, feed, BunHttpServer.layerHttpServices])
+    Layer.provide([storage, calendarSyncDisabled, feed, BunHttpServer.layerHttpServices])
   )
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
@@ -96,6 +106,55 @@ it.effect('lists Calendar events seeded into the same database used by the serve
       Arr.map(events, (event) => event.id),
       ['demo-breakfast', 'demo-library', 'demo-game']
     )
+  })
+)
+
+it.effect('serves seeded checklists only in demo mode', () =>
+  Effect.gen(function* () {
+    const demo = yield* makeClient()
+    const response = yield* demo('/api/checklists')
+    assert.strictEqual(response.status, 200)
+    const checklists = yield* readJson(response, ListChecklistsResponse)
+    assert.deepStrictEqual(
+      Arr.map(checklists, ({ title }) => title),
+      ['Morning Routine']
+    )
+
+    const live = yield* makeClient({ demoMode: false })
+    const empty = yield* live('/api/checklists')
+    assert.strictEqual(empty.status, 200)
+    const liveChecklists = yield* readJson(empty, ListChecklistsResponse)
+    assert.deepStrictEqual(liveChecklists, [])
+  })
+)
+
+it.effect('creates a checklist and saves an item check through the Hub router', () =>
+  Effect.gen(function* () {
+    const send = yield* makeClient({ demoMode: false })
+    const draft: ChecklistWrite = {
+      title: 'Daily Tasks',
+      subtitle: '',
+      schedule: 'daily',
+      pinnedToBoard: true,
+      items: ['Put away supplies'],
+    }
+    const body = yield* Schema.encodeEffect(Schema.fromJsonString(ChecklistWrite))(draft)
+    const created = yield* send('/api/checklists', { method: 'POST', headers: jsonHeaders, body })
+    assert.strictEqual(created.status, 201)
+    const saved = yield* readJson(created, Checklist)
+    assert.strictEqual(saved.title, draft.title)
+    const item = yield* Effect.fromNullishOr(saved.items[0])
+
+    const toggle = { itemId: item.id, dateIso: '2024-02-26', checked: true }
+    const checkBody = yield* Schema.encodeEffect(Schema.fromJsonString(ToggleCheckWrite))(toggle)
+    const checked = yield* send(`/api/checklists/${saved.id}/checks`, {
+      method: 'PUT',
+      headers: jsonHeaders,
+      body: checkBody,
+    })
+    assert.strictEqual(checked.status, 200)
+    const check = yield* readJson(checked, ChecklistCheck)
+    assert.include(check, { ...toggle, checklistId: saved.id })
   })
 )
 

@@ -1,4 +1,5 @@
 import { CalendarApiGroup, CalendarMember } from '@garage/calendar'
+import { ChecklistApiGroup } from '@garage/checklists'
 import * as HttpApi from 'effect/http-api/HttpApi'
 import * as HttpApiEndpoint from 'effect/http-api/HttpApiEndpoint'
 import * as HttpApiGroup from 'effect/http-api/HttpApiGroup'
@@ -24,4 +25,4 @@ const HubMetaApiGroup = HttpApiGroup.make('hub')
   )
   .prefix('/api/hub')
 
-export const HubApi = HttpApi.make('hub').add(CalendarApiGroup, HubMetaApiGroup)
+export const HubApi = HttpApi.make('hub').add(CalendarApiGroup, ChecklistApiGroup, HubMetaApiGroup)

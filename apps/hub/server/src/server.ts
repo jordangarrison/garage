@@ -1,4 +1,5 @@
 import { calendarHandlers, demoMembers } from '@garage/calendar'
+import { checklistHandlers } from '@garage/checklists'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as HttpApiBuilder from 'effect/http-api/HttpApiBuilder'
@@ -96,6 +97,8 @@ const staticRoutes = (webDist: string) =>
   )
 
 export const buildHubRouter = ({ demoMode, webDist }: { demoMode: boolean; webDist: Option.Option<string> }) => {
-  const api = HttpApiBuilder.layer(HubApi).pipe(Layer.provide([calendarHandlers(HubApi), hubMetaHandlers(demoMode)]))
+  const api = HttpApiBuilder.layer(HubApi).pipe(
+    Layer.provide([calendarHandlers(HubApi), checklistHandlers(HubApi), hubMetaHandlers(demoMode)])
+  )
   return Option.isSome(webDist) ? Layer.merge(api, staticRoutes(webDist.value)) : api
 }

@@ -9,6 +9,7 @@ import {
   googleCalendarAccessTokenLayer,
   seedDemoCalendar,
 } from '@garage/calendar'
+import { ChecklistRepo, seedDemoChecklists } from '@garage/checklists'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
@@ -31,10 +32,11 @@ const app = Effect.gen(function* () {
     yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true })
   }
 
-  const repo = CalendarRepo.layer.pipe(
+  const repos = Layer.merge(CalendarRepo.layer, ChecklistRepo.layer).pipe(
     Layer.provide([SqliteClient.layer({ filename: databasePath }), SecureRandom.layerWebCrypto])
   )
-  const calendar = Layer.effectDiscard(demoMode ? seedDemoCalendar() : Effect.void).pipe(Layer.provideMerge(repo))
+  const seedDemo = Effect.andThen(seedDemoCalendar(), seedDemoChecklists())
+  const storage = Layer.effectDiscard(demoMode ? seedDemo : Effect.void).pipe(Layer.provideMerge(repos))
   const sync = Option.match(googleAccessToken, {
     onNone: () => calendarSyncDisabled,
     onSome: (accessToken) =>
@@ -44,7 +46,7 @@ const app = Effect.gen(function* () {
   })
   const routes = buildHubRouter({ demoMode, webDist })
   const server = HttpRouter.serve(routes, { disableListenLog: true }).pipe(
-    Layer.provide([calendar, sync, externalFeedDisabled, BunHttpServer.layer({ hostname: host, port })])
+    Layer.provide([storage, sync, externalFeedDisabled, BunHttpServer.layer({ hostname: host, port })])
   )
   const urlHost = Str.includes(':')(host) && !Str.startsWith('[')(host) ? `[${host}]` : host
   const startupLog = Effect.logInfo('Hub listening').pipe(Effect.annotateLogs({ url: `http://${urlHost}:${port}` }))

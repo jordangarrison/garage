@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@garage/calendar": "workspace:*",
+    "@garage/checklists": "workspace:*",
     "@effect/platform-bun": "4.1.5",
     "@effect/sql-sqlite-bun": "4.1.5",
     "effect": "4.1.5"
