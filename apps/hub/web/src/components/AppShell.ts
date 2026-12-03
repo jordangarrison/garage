@@ -5,6 +5,7 @@ import { AppRoute } from '../routes.js'
 
 const homeHref = AppRoute.print(AppRoute.Home())
 const calendarHref = AppRoute.print(AppRoute.Calendar())
+const remindersHref = AppRoute.print(AppRoute.Reminders())
 const boardHref = AppRoute.print(AppRoute.Board())
 
 const navLinkClass = (isActive: boolean): string =>
@@ -14,12 +15,12 @@ const navLinkClass = (isActive: boolean): string =>
 
 const mobileTabClass = (isActive: boolean): string =>
   isActive
-    ? 'touch-target flex flex-1 flex-col items-center justify-center rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-[#FAF8F5]'
-    : 'touch-target flex flex-1 flex-col items-center justify-center rounded-lg px-3 py-2 text-xs font-medium text-[#52525B] hover:bg-[#F3EFE8]'
+    ? 'touch-target flex flex-1 flex-col items-center justify-center rounded-lg bg-[#18181B] px-1 py-2 text-xs font-semibold text-[#FAF8F5]'
+    : 'touch-target flex flex-1 flex-col items-center justify-center rounded-lg px-1 py-2 text-xs font-medium text-[#52525B] hover:bg-[#F3EFE8]'
 
 export interface AppShellInput<Msg, R> {
   readonly h: Html.Tags<Msg>
-  readonly active: 'home' | 'calendar'
+  readonly active: 'home' | 'calendar' | 'reminders'
   readonly subtitle: string
   readonly content: View.Input<Msg, R>
 }
@@ -63,6 +64,11 @@ export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
               .class(navLinkClass(active === 'calendar'))
               .children('Calendar'),
             h.a
+              .attr('href', remindersHref)
+              .attr('aria-current', active === 'reminders' ? 'page' : undefined)
+              .class(navLinkClass(active === 'reminders'))
+              .children('Reminders'),
+            h.a
               .attr('href', boardHref)
               .class(
                 'touch-target inline-flex items-center justify-center rounded-lg border border-[#E7E2D8] bg-[#FFFFFF] px-4 py-2 text-sm font-medium text-[#18181B] hover:border-[#D3CAB9] hover:bg-[#F3EFE8]'
@@ -86,6 +92,11 @@ export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
           .attr('href', calendarHref)
           .class(mobileTabClass(active === 'calendar'))
           .children('Calendar'),
+        h.a
+          .attr('href', remindersHref)
+          .attr('aria-current', active === 'reminders' ? 'page' : undefined)
+          .class(mobileTabClass(active === 'reminders'))
+          .children('Reminders'),
         h.a.attr('href', boardHref).class(mobileTabClass(false)).children('Board')
       )
   )

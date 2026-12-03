@@ -33,6 +33,7 @@
         "@effect/platform-bun": "4.1.5",
         "@effect/sql-sqlite-bun": "4.1.5",
         "@garage/calendar": "workspace:*",
+        "@garage/checklists": "workspace:*",
         "effect": "4.1.5",
       },
       "devDependencies": {
@@ -45,6 +46,7 @@
       "dependencies": {
         "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
         "@garage/calendar": "workspace:*",
+        "@garage/checklists": "workspace:*",
         "effect": "4.1.5",
       },
       "devDependencies": {
@@ -59,6 +61,17 @@
       "name": "@garage/calendar",
       "dependencies": {
         "@distilled.cloud/google-workspace": "1.0.0-rc.21",
+        "@effect/sql-sqlite-bun": "4.1.5",
+        "effect": "4.1.5",
+      },
+      "devDependencies": {
+        "@effect/vitest": "4.1.5",
+        "vitest": "5.1.0",
+      },
+    },
+    "packages/checklists": {
+      "name": "@garage/checklists",
+      "dependencies": {
         "@effect/sql-sqlite-bun": "4.1.5",
         "effect": "4.1.5",
       },
@@ -209,6 +222,8 @@
     "@fallow-cli/win32-x64-msvc": ["@fallow-cli/win32-x64-msvc@3.38.1", "", { "os": "win32", "cpu": "x64" }, "sha512-27HnShKI58XPYMLUIwMstf2DDhOGQAorSIJk1kZy0HRrB3RBhTfee3Mh9nHKi7GCFjPp4XjQ2YtdTyifX0jHfg=="],
 
     "@garage/calendar": ["@garage/calendar@workspace:packages/calendar"],
+
+    "@garage/checklists": ["@garage/checklists@workspace:packages/checklists"],
 
     "@garage/hub-server": ["@garage/hub-server@workspace:apps/hub/server"],
 

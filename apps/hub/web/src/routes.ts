@@ -15,6 +15,7 @@ export const AppRoute = Route.union({
       date: Schema.optional(Schema.String),
     },
   }),
+  Reminders: Route.make('/reminders'),
   Board: Route.make('/board'),
   NotFound: Route.make('/*'),
 })

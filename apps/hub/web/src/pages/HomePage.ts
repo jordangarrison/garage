@@ -21,6 +21,7 @@ import {
 import { renderAppShell } from '../components/AppShell.js'
 import { EventModal, EventModalEvents } from '../components/EventModal.js'
 import { InkScratchpad } from '../components/InkScratchpad.js'
+import { PinnedChecklists } from '../components/PinnedChecklists.js'
 import { AppRoute } from '../routes.js'
 import { memberAccentForToken, primaryAccentForEvent, resolveEventMembers } from '../view-helpers.js'
 
@@ -337,6 +338,7 @@ export const HomePage = Html.component({
           })
         )
       ),
+      PinnedChecklists(h, { props: { todayIso, highContrast: false, showManageLink: true } }),
       modalNode
     )
 

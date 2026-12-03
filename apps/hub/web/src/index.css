@@ -69,6 +69,165 @@
   min-width: 44px;
 }
 
+.checklist-card {
+  --chart-paper: #ffffff;
+  --chart-ink: #18181b;
+  --chart-muted: #52525b;
+  --chart-rule: #d3cab9;
+  --chart-today: #eaf1f7;
+  --chart-mark: #2b425b;
+  min-width: 0;
+  border: 1px solid var(--chart-rule);
+  border-radius: 8px;
+  background: var(--chart-paper);
+  color: var(--chart-ink);
+}
+
+.checklist-card[data-high-contrast="true"] {
+  --chart-ink: #000000;
+  --chart-muted: #000000;
+  --chart-rule: #000000;
+  --chart-today: #ffffff;
+  --chart-mark: #000000;
+  border-width: 2px;
+  border-radius: 4px;
+}
+
+.checklist-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+}
+
+.checklist-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.checklist-subtitle,
+.checklist-status {
+  color: var(--chart-muted);
+  font-size: 0.875rem;
+}
+
+.checklist-subtitle {
+  margin-top: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.checklist-status {
+  border-top: 1px solid var(--chart-rule);
+  padding: 0.75rem 1rem;
+}
+
+.checklist-week {
+  border: 1px solid var(--chart-rule);
+  border-radius: 4px;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.checklist-scroll {
+  overflow-x: auto;
+  border-top: 2px solid var(--chart-rule);
+  border-radius: 0 0 7px 7px;
+}
+
+.checklist-grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.checklist-grid tr > * {
+  border-bottom: 1px solid var(--chart-rule);
+  border-inline-end: 1px solid var(--chart-rule);
+}
+
+.checklist-grid tr > :last-child {
+  border-inline-end: 0;
+}
+
+.checklist-grid tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.checklist-grid [data-today="true"] {
+  background: var(--chart-today);
+}
+
+.checklist-card[data-high-contrast="true"] th[data-today="true"] {
+  background: #000000;
+  color: #ffffff;
+}
+
+.checklist-item {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  min-width: 7rem;
+  width: 100%;
+  padding: 0.45rem 0.65rem;
+  background: var(--chart-paper);
+  text-align: start;
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.checklist-number {
+  margin-inline-end: 0.375rem;
+  color: var(--chart-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.checklist-day {
+  padding: 0.4rem 0;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.checklist-cell {
+  display: grid;
+  width: 100%;
+  place-items: center;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.checklist-cell:focus-visible {
+  outline-color: var(--chart-ink);
+  outline-offset: -3px;
+}
+
+.checklist-cell:disabled {
+  cursor: wait;
+}
+
+.checklist-mark {
+  display: grid;
+  width: 1.375rem;
+  height: 1.375rem;
+  place-items: center;
+  border: 1px solid var(--chart-mark);
+  border-radius: 3px;
+  color: var(--chart-mark);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.checklist-cell[aria-pressed="true"] .checklist-mark,
+.checklist-cell:not(:disabled):active .checklist-mark {
+  background: var(--chart-mark);
+  color: var(--chart-paper);
+}
+
 .ink-scene {
   display: block;
   width: 100%;

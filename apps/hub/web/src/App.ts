@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema'
 import { BoardPage } from './pages/BoardPage.js'
 import { CalendarPage } from './pages/CalendarPage.js'
 import { HomePage } from './pages/HomePage.js'
+import { RemindersPage } from './pages/RemindersPage.js'
 import { AppRoute } from './routes.js'
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -54,6 +55,7 @@ export const App = Html.component({
             dateParam: Option.fromNullishOr(search.date),
           },
         }),
+      Reminders: () => RemindersPage(h, { props: { todayIso: h.props.todayIso } }),
       Board: () =>
         BoardPage(h, {
           props: {

@@ -7,6 +7,7 @@ row before editing.
 | --- | --- | --- | --- | --- | --- | --- |
 | Repository Engineering | Root repository/tooling files, `.github/**`, `.vscode/**`, `.zed/**`, `docs/**`, `rules/**`, `rule-tests/**`, `scripts/**`, `tools/**` | `docs/repository-engineering/AGENTS.md` | `docs/repository-engineering/CONTEXT.md` | System-wide `docs/adr/` | `CONTRIBUTING.md`, `docs/reference/conventions.md`, `docs/guardrails/` | Own the shared harness: validation, static policy, builds, Nix, CI, and contributor/agent documentation. |
 | Calendar | `packages/calendar/**` | `packages/calendar/AGENTS.md` | `packages/calendar/CONTEXT.md` | — | `CONTRIBUTING.md` | Own calendar sources, events, members, and day notes, including the SQLite repository and Google sync provider. |
+| Checklists | `packages/checklists/**` | `packages/checklists/AGENTS.md` | `packages/checklists/CONTEXT.md` | — | `CONTRIBUTING.md` | Own recurring checklists, their ordered items, and saved checks by date. |
 | Hub | `apps/hub/**` | `apps/hub/AGENTS.md` | `apps/hub/CONTEXT.md` | — | `CONTRIBUTING.md` | Own hub runtime configuration, storage, provider selection, HTTP routing, and the web app. |
 
 `README.md` and `VISION.md` describe Garage's repository-wide purpose; they do

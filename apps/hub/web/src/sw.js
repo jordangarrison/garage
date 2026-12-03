@@ -35,7 +35,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  if (request.mode === 'navigate' && ['/', '/calendar', '/board'].includes(url.pathname)) {
+  if (request.mode === 'navigate' && ['/', '/calendar', '/reminders', '/board'].includes(url.pathname)) {
     event.respondWith(
       fetch(request)
         .then((response) => {

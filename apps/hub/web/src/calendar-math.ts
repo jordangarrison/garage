@@ -1,4 +1,5 @@
 import type { CalendarEvent, CalendarEventWrite, EventRange } from '@garage/calendar'
+import type { ChecklistSchedule } from '@garage/checklists'
 import * as Arr from 'effect/Array'
 import * as DateTime from 'effect/DateTime'
 import * as Option from 'effect/Option'
@@ -144,6 +145,13 @@ export const nextDaysIso = (input: { readonly startDateIso: string; readonly cou
   input.count > 0
     ? Arr.makeBy(input.count, (index) => addDaysIso({ dateIso: input.startDateIso, deltaDays: index }))
     : []
+
+export const mondayOfWeek = (dateIso: string): string =>
+  addDaysIso({ dateIso, deltaDays: -((weekdayIndexIso(dateIso) + 6) % 7) })
+
+// @effect-diagnostics-next-line missingPipeableSignature:off -- Both arguments describe one checklist week.
+export const checklistWeekDates = (weekStartIso: string, schedule: ChecklistSchedule): ReadonlyArray<string> =>
+  nextDaysIso({ startDateIso: weekStartIso, count: schedule === 'weekdays' ? 5 : 7 })
 
 export type BoardDayKind = 'weekday' | 'weekend'
 

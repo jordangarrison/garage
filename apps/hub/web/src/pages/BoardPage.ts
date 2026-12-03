@@ -24,6 +24,7 @@ import {
   utcMidnightMs,
 } from '../calendar-math.js'
 import { InkPreview } from '../components/InkPreview.js'
+import { PinnedChecklists } from '../components/PinnedChecklists.js'
 import { primaryAccentForEvent, resolveEventMembers } from '../view-helpers.js'
 
 export const BoardPageMessage = UiSchema.TaggedEnum({
@@ -293,40 +294,43 @@ export const BoardPage = Html.component({
                 })
               )
           ),
-          h.section
-            .class('paper-card eink-card flex flex-col gap-4 p-6 lg:col-span-7')
-            .attr('aria-label', 'Next 7 days')
-            .children(
-              h.h2.class('text-2xl font-bold tracking-tight').children('Next 7 Days'),
-              h.div.class('flex flex-1 flex-col gap-4').children(
-                Arr.map(upcomingSegments, (segment) => {
-                  const anchor = Option.getOrElse(Arr.head(segment.dates), () => segment.kind)
-                  const onWeekend = segment.kind === 'weekend'
-                  const grid = h.div
-                    .class(upcomingGridClass(segment.columns))
-                    .children(Arr.map(segment.dates, (dateIso) => renderUpcomingDay(dateIso, onWeekend)))
-                  if (!onWeekend) {
-                    return h.div.key(`weekday-${anchor}`).children(grid)
-                  }
-                  return h.div
-                    .key(`weekend-${anchor}`)
-                    .attr('aria-label', 'Weekend')
-                    .class(
-                      'eink-card flex flex-col gap-3 rounded-xl border p-3 sm:p-4',
-                      highContrast ? 'border-2 border-[#000000] bg-[#FFFFFF]' : 'border-[#D6CEC0] bg-[#F4EFE6]'
-                    )
-                    .children(
-                      h.h3
-                        .class(
-                          'text-lg font-bold uppercase tracking-widest',
-                          highContrast ? 'text-[#000000]' : 'text-[#18181B]'
-                        )
-                        .children('Weekend'),
-                      grid
-                    )
-                })
-              )
-            )
+          h.div.class('flex min-w-0 flex-col gap-6 lg:col-span-7').children(
+            h.section
+              .class('paper-card eink-card flex flex-1 flex-col gap-4 p-6')
+              .attr('aria-label', 'Next 7 days')
+              .children(
+                h.h2.class('text-2xl font-bold tracking-tight').children('Next 7 Days'),
+                h.div.class('flex flex-1 flex-col gap-4').children(
+                  Arr.map(upcomingSegments, (segment) => {
+                    const anchor = Option.getOrElse(Arr.head(segment.dates), () => segment.kind)
+                    const onWeekend = segment.kind === 'weekend'
+                    const grid = h.div
+                      .class(upcomingGridClass(segment.columns))
+                      .children(Arr.map(segment.dates, (dateIso) => renderUpcomingDay(dateIso, onWeekend)))
+                    if (!onWeekend) {
+                      return h.div.key(`weekday-${anchor}`).children(grid)
+                    }
+                    return h.div
+                      .key(`weekend-${anchor}`)
+                      .attr('aria-label', 'Weekend')
+                      .class(
+                        'eink-card flex flex-col gap-3 rounded-xl border p-3 sm:p-4',
+                        highContrast ? 'border-2 border-[#000000] bg-[#FFFFFF]' : 'border-[#D6CEC0] bg-[#F4EFE6]'
+                      )
+                      .children(
+                        h.h3
+                          .class(
+                            'text-lg font-bold uppercase tracking-widest',
+                            highContrast ? 'text-[#000000]' : 'text-[#18181B]'
+                          )
+                          .children('Weekend'),
+                        grid
+                      )
+                  })
+                )
+              ),
+            PinnedChecklists(h, { props: { todayIso, highContrast, showManageLink: false } })
+          )
         )
       )
   },

@@ -12,6 +12,7 @@ import {
   addDaysIso,
   addMonthsIso,
   buildEventWrite,
+  checklistWeekDates,
   dateRangeForView,
   draftFromEvent,
   eventsForDate,
@@ -22,6 +23,7 @@ import {
   formatWeekRangeTitle,
   groupUpcomingBoardDays,
   localDateTimeToEpochMs,
+  mondayOfWeek,
   monthGridDays,
   nextDaysIso,
   startOfWeekIso,
@@ -51,6 +53,32 @@ describe('calendar-math', () => {
     // August 2026 starts on Saturday (index 6) and has 31 days -> 37 cells -> 42-cell grid
     const aug2026 = monthGridDays({ anchorDateIso: '2026-08-15', todayIso: '2026-08-15' })
     assert.strictEqual(Arr.length(aug2026), 42)
+  })
+
+  it('finds the Monday of a checklist week without changing Sunday-start calendars', () => {
+    assert.strictEqual(mondayOfWeek('2027-01-03'), '2026-12-28')
+    assert.strictEqual(mondayOfWeek('2027-01-04'), '2027-01-04')
+    assert.strictEqual(mondayOfWeek('2027-01-05'), '2027-01-04')
+    assert.strictEqual(startOfWeekIso('2027-01-05'), '2027-01-03')
+  })
+
+  it('lists Monday through Friday or Sunday across a year boundary', () => {
+    assert.deepStrictEqual(checklistWeekDates('2026-12-28', 'weekdays'), [
+      '2026-12-28',
+      '2026-12-29',
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+    ])
+    assert.deepStrictEqual(checklistWeekDates('2026-12-28', 'daily'), [
+      '2026-12-28',
+      '2026-12-29',
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-02',
+      '2027-01-03',
+    ])
   })
 
   it('clamps end-of-month dates when stepping months', () => {
