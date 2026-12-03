@@ -1,8 +1,10 @@
 import { Router } from '@effect/ui'
 import { HtmlServer } from '@effect/ui/html'
 import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing'
-import { TestHost } from '@effect/ui/testing'
+import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
+import { localSourceId } from '@garage/calendar'
+import type { CalendarEvent, CalendarSourceSummary } from '@garage/calendar'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
@@ -102,13 +104,102 @@ it.effect('sends a new event to the selected active Google calendar', () =>
     }).pipe(Effect.provide(context))
     yield* play.click('+ Add Event')
     const calendar = HtmlLocator.role('combobox', { name: 'Calendar' })
-    yield* play.expect(HtmlLocator.role('option', { name: 'Local' })).toHaveCount(1)
+    yield* play.expect(HtmlLocator.role('option', { name: 'Google · Shared calendar' })).toHaveCount(1)
+    yield* play.expect(HtmlLocator.role('option', { name: 'Local · On this Hub' })).toHaveCount(1)
     yield* play.expect(HtmlLocator.role('option', { name: 'Paused calendar' })).toBeAbsent()
+    yield* play.expect(Locator.text('Syncs to Google Calendar', { exact: true })).toHaveCount(1)
     yield* play.change(calendar, google.id)
     const title = HtmlLocator.label('Title', { exact: true })
     yield* play.type(title, 'Example event')
     yield* play.submit(title)
     yield* play.expect(HtmlLocator.role('dialog', { name: 'New event' })).toBeAbsent()
+  })
+)
+
+const timedEvent = (sourceId: string): CalendarEvent => ({
+  id: 'example-event',
+  sourceId,
+  externalId: null,
+  title: 'Example synced dinner',
+  description: '',
+  location: '',
+  startAtMs: Date.UTC(2026, 11, 5, 15, 0),
+  endAtMs: Date.UTC(2026, 11, 5, 16, 0),
+  allDay: false,
+  memberIds: [],
+})
+
+const calendarSource = (fields: Pick<CalendarSourceSummary, 'id' | 'name' | 'provider'>): CalendarSourceSummary => ({
+  lastSyncAt: null,
+  isActive: true,
+  ownerMemberId: null,
+  ...fields,
+})
+
+it.effect('labels each event with its calendar when more than one source is connected', () =>
+  Effect.gen(function* () {
+    const family = calendarSource({ id: 'family', name: 'Family Calendar', provider: 'google' })
+    const api = hubTestApi(
+      Effect.succeed({
+        'calendar.listEvents': () => Effect.succeed([timedEvent(family.id)]),
+        'calendar.listSources': () =>
+          Effect.succeed([calendarSource({ id: localSourceId, name: 'Local', provider: 'local' }), family]),
+      })
+    )
+    const routeServices = AppServicesLayer.pipe(Layer.provideMerge(api))
+    const day = yield* renderRoute(`/calendar?view=day&date=${dateIso}`, routeServices)
+    const week = yield* renderRoute(`/calendar?date=${dateIso}`, routeServices)
+    const month = yield* renderRoute(`/calendar?view=month&date=${dateIso}`, routeServices)
+    assert.include(day.html, 'Google · Family Calendar')
+    assert.include(week.html, 'Google · Family Calendar')
+    assert.include(month.html, 'title="Google · Family Calendar"')
+  })
+)
+
+it.effect('hides calendar tags when the Hub has only one source', () =>
+  Effect.gen(function* () {
+    const api = hubTestApi(
+      Effect.succeed({
+        'calendar.listEvents': () => Effect.succeed([timedEvent(localSourceId)]),
+        'calendar.listSources': () =>
+          Effect.succeed([calendarSource({ id: localSourceId, name: 'Local', provider: 'local' })]),
+      })
+    )
+    const day = yield* renderRoute(`/calendar?view=day&date=${dateIso}`, AppServicesLayer.pipe(Layer.provideMerge(api)))
+    assert.include(day.html, 'Example synced dinner')
+    assert.notInclude(day.html, 'Local · On this Hub')
+    assert.notInclude(day.html, 'Google ·')
+  })
+)
+
+it.effect('shows the calendar an existing event lives on before editing', () =>
+  Effect.gen(function* () {
+    const family = calendarSource({ id: 'family', name: 'Family Calendar', provider: 'google' })
+    const api = hubTestApi(
+      Effect.succeed({
+        'calendar.listEvents': () => Effect.succeed([timedEvent(family.id)]),
+        'calendar.listSources': () =>
+          Effect.succeed([calendarSource({ id: localSourceId, name: 'Local', provider: 'local' }), family]),
+      })
+    )
+    const context = yield* Layer.build(
+      Layer.mergeAll(
+        Router.memory({ routes: AppRoute, url: '/' }),
+        TestHost.layer(),
+        AppServicesLayer.pipe(Layer.provideMerge(api))
+      )
+    )
+    const play = yield* HtmlPlay.make(App, {
+      route: AppRoute.Home(),
+      todayIso: dateIso,
+      initialNowMs,
+      offsetMinutes: 0,
+    }).pipe(Effect.provide(context))
+    yield* play.click(HtmlLocator.role('button', { name: /Example synced dinner/ }))
+    yield* play.expect(HtmlLocator.role('dialog', { name: 'Edit event' })).toHaveCount(1)
+    yield* play.expect(Locator.text('Google · Family Calendar (two-way sync)', { exact: true })).toHaveCount(1)
+    yield* play.expect(Locator.text('Syncs to Google Calendar', { exact: true })).toHaveCount(1)
+    yield* play.expect(HtmlLocator.role('combobox', { name: 'Calendar' })).toBeAbsent()
   })
 )
 

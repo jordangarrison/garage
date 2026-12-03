@@ -9,6 +9,13 @@ import * as Schema from 'effect/Schema'
 
 import { CalendarEventsTag, HubApi, ListSources } from '../api.js'
 import { buildEventWrite, defaultEventDraft, draftFromEvent } from '../calendar-math.js'
+import {
+  calendarSourceEditLabelForId,
+  calendarSourceOptionLabel,
+  calendarSourceSaveHint,
+  localCalendarLabel,
+  resolveTargetCalendarId,
+} from '../calendar-source.js'
 import { memberAccentForToken, toggleStringInList } from '../view-helpers.js'
 
 export const EventModalMessage = UiSchema.TaggedEnum({
@@ -110,7 +117,7 @@ export const EventModal = Html.component({
     members: Schema.Array(CalendarMember),
   }),
   model: Schema.Struct({
-    sourceId: Schema.String,
+    sourceId: Schema.Option(Schema.String),
     title: Schema.String,
     description: Schema.String,
     location: Schema.String,
@@ -141,14 +148,14 @@ export const EventModal = Html.component({
     })
     return {
       ...draft,
-      sourceId: localSourceId,
+      sourceId: Option.none(),
       confirmingDelete: false,
       errorText: Option.none(),
     }
   },
   update: ($, message) =>
     EventModalMessage.match(message, {
-      UpdatedSource: ({ value }) => $.evolve({ sourceId: value }),
+      UpdatedSource: ({ value }) => $.evolve({ sourceId: Option.some(value) }),
       UpdatedTitle: ({ value }) => $.evolve({ title: value, errorText: Option.none() }),
       UpdatedLocation: ({ value }) => $.evolve({ location: value }),
       UpdatedDescription: ({ value }) => $.evolve({ description: value }),
@@ -178,12 +185,13 @@ export const EventModal = Html.component({
         if (!result.ok) {
           return $.evolve({ errorText: Option.some(result.error) })
         }
+        const loadedSources = Predicate.isTagged($.queries.sources, 'Success') ? $.queries.sources.value : []
+        const sourceId = resolveTargetCalendarId({ selected: $.model.sourceId, sources: loadedSources })
         return Option.match($.props.event, {
           onNone: () =>
             $.evolve({ errorText: Option.none() }).run(
               CreateEventCommand.make({
-                payload:
-                  $.model.sourceId === localSourceId ? result.value : { ...result.value, sourceId: $.model.sourceId },
+                payload: sourceId === localSourceId ? result.value : { ...result.value, sourceId },
               })
             ),
           onSome: (existing) =>
@@ -201,10 +209,35 @@ export const EventModal = Html.component({
   view: (h, model) => {
     const isEditing = Option.isSome(h.props.event)
     const sources = h.queries.sources
-    const activeGoogle = Predicate.isTagged(sources, 'Success')
-      ? Arr.filter(sources.value, (source) => source.provider === 'google' && source.isActive)
-      : []
+    const loadedSources = Predicate.isTagged(sources, 'Success') ? sources.value : []
+    const activeGoogle = Arr.filter(loadedSources, (source) => source.provider === 'google' && source.isActive)
+    const targetSourceId = resolveTargetCalendarId({ selected: model.sourceId, sources: loadedSources })
+    const saveHint = calendarSourceSaveHint({ sourceId: targetSourceId, sources: loadedSources })
     const isBusy = h.isRunning(CreateEventCommand) || h.isRunning(UpdateEventCommand) || h.isRunning(DeleteEventCommand)
+    const existingCalendarLabel = (sourceId: string): string => {
+      if (Predicate.isTagged(sources, 'Success')) {
+        return calendarSourceEditLabelForId({ sourceId, sources: loadedSources })
+      }
+      if (Predicate.isTagged(sources, 'Failure')) {
+        return 'Could not load this calendar.'
+      }
+      return 'Loading calendar…'
+    }
+    const existingCalendar = Option.match(h.props.event, {
+      onNone: () => undefined,
+      onSome: (existing) => {
+        const hint = Predicate.isTagged(sources, 'Success')
+          ? calendarSourceSaveHint({ sourceId: existing.sourceId, sources: loadedSources })
+          : undefined
+        return h.div
+          .class('mb-4 rounded-xl border border-rule bg-canvas px-3.5 py-3')
+          .children(
+            h.p.class('text-xs font-medium text-secondary').children('Calendar'),
+            h.p.class('mt-1 text-sm font-semibold text-ink').children(existingCalendarLabel(existing.sourceId)),
+            hint !== undefined && h.p.class('mt-1 text-xs text-secondary').children(hint)
+          )
+      },
+    })
 
     const inputClass =
       'touch-target w-full rounded-xl border border-rule bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-action focus:bg-paper disabled:opacity-60'
@@ -233,6 +266,7 @@ export const EventModal = Html.component({
                   .on('click', EventModalMessage.ClickedCancel())
                   .children('Close')
               ),
+            existingCalendar,
             Option.match(model.errorText, {
               onNone: () => undefined,
               onSome: (err) =>
@@ -249,26 +283,30 @@ export const EventModal = Html.component({
               .on('submit', EventModalMessage.SubmittedForm(), { preventDefault: true })
               .children(
                 !isEditing &&
-                  Arr.isArrayNonEmpty(activeGoogle) &&
-                  h.label.class('grid gap-1.5').children(
-                    h.span.class('text-xs font-medium text-secondary').children('Calendar'),
-                    h.select
-                      .class(inputClass)
-                      .disabled(isBusy)
-                      .on('change', ({ value }) => EventModalMessage.UpdatedSource({ value }))
-                      .children(
-                        h.option
-                          .attr('value', localSourceId)
-                          .selected(model.sourceId === localSourceId)
-                          .children('Local'),
-                        Arr.map(activeGoogle, (source) =>
+                  h.div.class('grid gap-1.5 rounded-xl border border-rule bg-canvas p-3').children(
+                    h.label.class('grid gap-1.5').children(
+                      h.span.class('text-xs font-medium text-secondary').children('Calendar'),
+                      h.select
+                        .class(inputClass)
+                        .attr('aria-describedby', 'event-calendar-hint')
+                        .disabled(isBusy)
+                        .on('change', ({ value }) => EventModalMessage.UpdatedSource({ value }))
+                        .children(
+                          Arr.map(activeGoogle, (source) =>
+                            h.option
+                              .key(source.id)
+                              .attr('value', source.id)
+                              .selected(targetSourceId === source.id)
+                              .children(calendarSourceOptionLabel(source))
+                          ),
                           h.option
-                            .key(source.id)
-                            .attr('value', source.id)
-                            .selected(model.sourceId === source.id)
-                            .children(source.name)
+                            .key(localSourceId)
+                            .attr('value', localSourceId)
+                            .selected(targetSourceId === localSourceId)
+                            .children(localCalendarLabel)
                         )
-                      )
+                    ),
+                    h.p.id('event-calendar-hint').class('text-xs text-secondary').children(saveHint)
                   ),
                 h.div.class('flex flex-col gap-1.5').children(
                   h.label.attr('for', 'event-title').class('text-xs font-medium text-secondary').children('Title'),

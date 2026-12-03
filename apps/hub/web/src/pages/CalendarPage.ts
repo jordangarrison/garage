@@ -8,7 +8,7 @@ import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListEvents, TriggerSyncCommand } from '../api.js'
+import { GetBootstrap, ListEvents, ListSources, TriggerSyncCommand } from '../api.js'
 import {
   addDaysIso,
   addMonthsIso,
@@ -23,6 +23,7 @@ import {
   parseDateIso,
   weekDaysIso,
 } from '../calendar-math.js'
+import { calendarSourceOptionLabelForId } from '../calendar-source.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { EventModal, EventModalEvents } from '../components/EventModal.js'
 import { InkScratchpad } from '../components/InkScratchpad.js'
@@ -115,6 +116,7 @@ export const CalendarPage = Html.component({
       args: ({ props }) =>
         dateRangeForView({ view: props.view, anchorDateIso: resolveAnchorDate(props.dateParam, props.todayIso) }),
     },
+    sources: { query: ListSources, args: () => ({}) },
   },
 }).make({
   init: () => ({
@@ -190,6 +192,24 @@ export const CalendarPage = Html.component({
       Failure: () => [],
       Success: ({ value }) => value,
     })
+    const sources = Match.valueTags(h.queries.sources, {
+      Initial: () => [],
+      Failure: () => [],
+      Success: ({ value }) => value,
+    })
+    const showSourceTags = Arr.length(sources) > 1
+    const sourceTag = (event: CalendarEvent) => {
+      if (!showSourceTags) {
+        return false
+      }
+      const label = calendarSourceOptionLabelForId({ sourceId: event.sourceId, sources })
+      return h.span
+        .attr('title', label)
+        .class(
+          'inline-flex max-w-full truncate rounded-full bg-paper px-1.5 py-0.5 text-[10px] font-medium text-secondary'
+        )
+        .children(label)
+    }
 
     const selectedMemberIds = Arr.filter(model.selectedMemberIds, (id) =>
       Arr.some(members, (member) => member.id === id)
@@ -227,6 +247,7 @@ export const CalendarPage = Html.component({
         .on('click', CalendarPageMessage.OpenedEditEvent({ event }))
         .children(
           h.span.class('line-clamp-2 text-xs font-semibold leading-snug text-ink').children(event.title),
+          sourceTag(event),
           h.span.class('font-mono-tabular text-[11px] opacity-85').children(formatTimeRange({ event, offsetMinutes }))
         )
     }
@@ -320,6 +341,12 @@ export const CalendarPage = Html.component({
                     return h.button
                       .key(event.id)
                       .attr('type', 'button')
+                      .attr(
+                        'title',
+                        showSourceTags
+                          ? calendarSourceOptionLabelForId({ sourceId: event.sourceId, sources })
+                          : undefined
+                      )
                       .class(
                         'touch-target flex w-full items-center gap-1.5 truncate rounded-md border px-2 py-1 text-left text-xs font-medium'
                       )
@@ -386,8 +413,13 @@ export const CalendarPage = Html.component({
                             .children(
                               h.span.class('text-base font-semibold text-ink').children(event.title),
                               h.span
-                                .class('font-mono-tabular text-xs text-secondary')
-                                .children(formatTimeRange({ event, offsetMinutes }))
+                                .class('flex flex-wrap items-center gap-2')
+                                .children(
+                                  sourceTag(event),
+                                  h.span
+                                    .class('font-mono-tabular text-xs text-secondary')
+                                    .children(formatTimeRange({ event, offsetMinutes }))
+                                )
                             ),
                           Str.isNonEmpty(event.location) &&
                             h.span.class('text-xs text-muted').children(`Location: ${event.location}`),
