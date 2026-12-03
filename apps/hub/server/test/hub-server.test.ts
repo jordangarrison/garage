@@ -1,26 +1,14 @@
 import * as BunHttpServer from '@effect/platform-bun/BunHttpServer'
 import { assert, it } from '@effect/vitest'
-import {
-  CalendarEvent,
-  CalendarEventWrite,
-  DayNote,
-  DayNoteWrite,
-  demoMembers,
-  ListEventsResponse,
-} from '@garage/calendar'
-import { Checklist, ChecklistCheck, ChecklistWrite, ListChecklistsResponse, ToggleCheckWrite } from '@garage/checklists'
-import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as HttpRouter from 'effect/http/HttpRouter'
-import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { HubBootstrap, HubHealth } from '../src/api.js'
-import { ExternalFeed } from '../src/feed.js'
+import { HubHealth } from '../src/api.js'
 import { hubTestRoutes } from './fixtures.js'
 
 const makeClient = Effect.fn('hub.test.makeClient')(function* (options?: Parameters<typeof hubTestRoutes>[0]) {
@@ -36,156 +24,13 @@ const makeClient = Effect.fn('hub.test.makeClient')(function* (options?: Paramet
 const readJson = <A>(response: Response, schema: Schema.Codec<A, unknown>) =>
   Effect.promise(() => response.json()).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)))
 
-const jsonHeaders = { 'Content-Type': 'application/json' }
-
-it.effect('reports health and bootstraps demo members with an empty default feed', () =>
+it.effect('reports health outside demo mode', () =>
   Effect.gen(function* () {
-    const send = yield* makeClient()
+    const send = yield* makeClient({ demoMode: false })
     const health = yield* send('/api/hub/health')
     assert.strictEqual(health.status, 200)
     const status = yield* readJson(health, HubHealth)
-    assert.deepEqual(status, { ok: true, demoMode: true })
-
-    const bootstrap = yield* send('/api/hub/bootstrap')
-    assert.strictEqual(bootstrap.status, 200)
-    const metadata = yield* readJson(bootstrap, HubBootstrap)
-    assert.deepEqual(metadata, { members: demoMembers, demoMode: true, feeds: [] })
-  })
-)
-
-it.effect('omits demo members outside demo mode and reads items from the configured feed', () =>
-  Effect.gen(function* () {
-    const feeds = [{ id: 'item-1', title: 'Example item', url: 'https://example.com/item' }]
-    const send = yield* makeClient({
-      demoMode: false,
-      feed: Layer.succeed(ExternalFeed, { listItems: Effect.succeed(feeds) }),
-    })
-    const bootstrap = yield* send('/api/hub/bootstrap')
-    assert.strictEqual(bootstrap.status, 200)
-    const metadata = yield* readJson(bootstrap, HubBootstrap)
-    assert.deepEqual(metadata, { members: [], demoMode: false, feeds })
-  })
-)
-
-it.effect('lists Calendar events seeded into the same database used by the server', () =>
-  Effect.gen(function* () {
-    const send = yield* makeClient()
-    const response = yield* send('/api/calendar/events?startAtMs=0&endAtMs=8640000000000000')
-    assert.strictEqual(response.status, 200)
-    const events = yield* readJson(response, ListEventsResponse)
-    assert.deepEqual(
-      Arr.map(events, (event) => event.id),
-      ['demo-breakfast', 'demo-library', 'demo-game']
-    )
-  })
-)
-
-it.effect('serves seeded checklists only in demo mode', () =>
-  Effect.gen(function* () {
-    const demo = yield* makeClient()
-    const response = yield* demo('/api/checklists')
-    assert.strictEqual(response.status, 200)
-    const checklists = yield* readJson(response, ListChecklistsResponse)
-    assert.deepStrictEqual(
-      Arr.map(checklists, ({ title }) => title),
-      ['Morning Routine']
-    )
-
-    const live = yield* makeClient({ demoMode: false })
-    const empty = yield* live('/api/checklists')
-    assert.strictEqual(empty.status, 200)
-    const liveChecklists = yield* readJson(empty, ListChecklistsResponse)
-    assert.deepStrictEqual(liveChecklists, [])
-  })
-)
-
-it.effect('creates a checklist and saves an item check through the Hub router', () =>
-  Effect.gen(function* () {
-    const send = yield* makeClient({ demoMode: false })
-    const draft: ChecklistWrite = {
-      title: 'Daily Tasks',
-      subtitle: '',
-      schedule: 'daily',
-      pinnedToBoard: true,
-      items: ['Put away supplies'],
-    }
-    const body = yield* Schema.encodeEffect(Schema.fromJsonString(ChecklistWrite))(draft)
-    const created = yield* send('/api/checklists', { method: 'POST', headers: jsonHeaders, body })
-    assert.strictEqual(created.status, 201)
-    const saved = yield* readJson(created, Checklist)
-    assert.strictEqual(saved.title, draft.title)
-    const item = yield* Effect.fromNullishOr(saved.items[0])
-
-    const toggle = { itemId: item.id, dateIso: '2024-02-26', checked: true }
-    const checkBody = yield* Schema.encodeEffect(Schema.fromJsonString(ToggleCheckWrite))(toggle)
-    const checked = yield* send(`/api/checklists/${saved.id}/checks`, {
-      method: 'PUT',
-      headers: jsonHeaders,
-      body: checkBody,
-    })
-    assert.strictEqual(checked.status, 200)
-    const check = yield* readJson(checked, ChecklistCheck)
-    assert.include(check, { ...toggle, checklistId: saved.id })
-  })
-)
-
-it.effect('creates, reads, and deletes a Calendar event', () =>
-  Effect.gen(function* () {
-    const send = yield* makeClient()
-    const event = {
-      title: 'Example event',
-      description: '',
-      location: '',
-      allDay: false,
-      startAtMs: 100,
-      endAtMs: 200,
-      memberIds: ['alex'],
-    }
-    const body = yield* Schema.encodeEffect(Schema.fromJsonString(CalendarEventWrite))(event)
-    const created = yield* send('/api/calendar/events', { method: 'POST', headers: jsonHeaders, body })
-    assert.strictEqual(created.status, 201)
-    const saved = yield* readJson(created, CalendarEvent)
-    assert.include(saved, { title: event.title, startAtMs: event.startAtMs, endAtMs: event.endAtMs })
-
-    const eventPath = `/api/calendar/events/${saved.id}`
-    const loaded = yield* send(eventPath)
-    assert.strictEqual(loaded.status, 200)
-    const current = yield* readJson(loaded, CalendarEvent)
-    assert.deepEqual(current, saved)
-
-    const removed = yield* send(eventPath, { method: 'DELETE' })
-    assert.strictEqual(removed.status, 204)
-    const missing = yield* send(eventPath)
-    assert.strictEqual(missing.status, 404)
-  })
-)
-
-it.effect('preserves text and ordered ink strokes in a Calendar day note', () =>
-  Effect.gen(function* () {
-    const send = yield* makeClient()
-    const notePath = '/api/calendar/day-notes/2025-01-02'
-    const note: DayNoteWrite = {
-      text: 'Example note',
-      strokes: [
-        [
-          { x: 1, y: 2 },
-          { x: 3, y: 4 },
-        ],
-        [{ x: 0, y: 0 }],
-      ],
-    }
-    const body = yield* Schema.encodeEffect(Schema.fromJsonString(DayNoteWrite))(note)
-    const written = yield* send(notePath, { method: 'PUT', headers: jsonHeaders, body })
-    assert.strictEqual(written.status, 200)
-    const saved = yield* readJson(written, DayNote)
-    assert.strictEqual(saved.dateIso, '2025-01-02')
-    assert.strictEqual(saved.text, note.text)
-    assert.deepEqual(saved.strokes, note.strokes)
-
-    const read = yield* send(notePath)
-    assert.strictEqual(read.status, 200)
-    const current = yield* readJson(read, DayNote)
-    assert.deepEqual(current, saved)
+    assert.deepEqual(status, { ok: true, demoMode: false })
   })
 )
 
@@ -221,8 +66,14 @@ it.effect('serves PWA files and browser navigation without replacing API or asse
     const status = yield* readJson(health, HubHealth)
     assert.deepEqual(status, { ok: true, demoMode: true })
 
-    const unknownApi = yield* send('/api/hub/unknown', browserRequest)
-    assert.strictEqual(unknownApi.status, 404)
+    yield* Effect.forEach(
+      ['/api/hub/bootstrap', '/api/calendar/events', '/api/checklists'],
+      (route) =>
+        send(route, browserRequest).pipe(
+          Effect.tap((response) => Effect.sync(() => assert.strictEqual(response.status, 404)))
+        ),
+      { concurrency: 1, discard: true }
+    )
     const unknownRpc = yield* send('/rpc/unknown', browserRequest)
     assert.strictEqual(unknownRpc.status, 404)
     const missingAsset = yield* send('/missing.js', browserRequest)

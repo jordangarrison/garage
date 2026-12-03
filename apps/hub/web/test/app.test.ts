@@ -3,37 +3,24 @@ import { HtmlServer } from '@effect/ui/html'
 import { TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import * as HttpClient from 'effect/http/HttpClient'
-import * as HttpClientRequest from 'effect/http/HttpClientRequest'
-import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
-import * as Match from 'effect/Match'
 
-import { HubApi } from '../src/api.js'
 import { App } from '../src/App.js'
 import { InkScratchpad, InkScratchpadMessage } from '../src/components/InkScratchpad.js'
 import { BoardPage, BoardPageMessage } from '../src/pages/BoardPage.js'
 import { AppRoute } from '../src/routes.js'
 import { AppServicesLayer } from '../src/services.js'
+import { hubTestApi } from './rpc-fixture.js'
 
 const dateIso = '2026-12-05'
 const initialNowMs = 1_796_472_000_000
-const fakeHttp = HttpClient.make((request, url) =>
-  Effect.sync(() => {
-    const response = Match.value(url.pathname).pipe(
-      Match.when('/api/hub/bootstrap', () => Response.json({ members: [], demoMode: false, feeds: [] })),
-      Match.when('/api/calendar/events', () => Response.json([])),
-      Match.when(`/api/calendar/day-notes/${dateIso}`, () =>
-        Response.json({ dateIso, text: 'Example pinned note', strokes: [], updatedAtMs: initialNowMs })
-      ),
-      Match.orElse(() => new Response(null, { status: 404 }))
-    )
-    return HttpClientResponse.fromWeb(request, response)
+const apiLayer = hubTestApi(
+  Effect.succeed({
+    'calendar.getDayNote': () =>
+      Effect.succeed({ dateIso, text: 'Example pinned note', strokes: [], updatedAtMs: initialNowMs }),
   })
-).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl('https://hub.example')))
-
-const apiLayer = HubApi.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, fakeHttp)))
-const services = AppServicesLayer.pipe(Layer.provide(apiLayer))
+)
+const services = AppServicesLayer.pipe(Layer.provideMerge(apiLayer))
 
 const renderRoute = (url: string) => {
   const props = Router.currentRoute(AppRoute).pipe(

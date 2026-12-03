@@ -3,7 +3,6 @@ export {
   fromAccessToken as googleCalendarAccessTokenLayer,
 } from '@distilled.cloud/google-workspace/Credentials'
 
-export { CalendarApiGroup } from './api.js'
 export { TokenCipher } from './crypto.js'
 export {
   CalendarCryptoError,
@@ -14,7 +13,7 @@ export {
   CalendarValidationError,
 } from './errors.js'
 export { CalendarSyncProvider, calendarSyncDisabled, syncCalendars } from './google.js'
-export { calendarHandlers, calendarHandlersWithChange, calendarRpcHandlersLayer } from './handlers.js'
+export { calendarRpcHandlersLayer } from './rpc-handlers.js'
 export { CalendarRepo, demoMembers, localSourceId, seedDemoCalendar } from './repo.js'
 export type { CalendarSyncBatch, CalendarSyncChange, GoogleSourceConfig } from './repo.js'
 export { CalendarRpcGroup } from './rpc.js'

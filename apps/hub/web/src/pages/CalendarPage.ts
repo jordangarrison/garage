@@ -62,7 +62,7 @@ export class TriggerSyncCommand extends Command.Service<TriggerSyncCommand>()('h
     Effect.gen(function* () {
       const api = yield* HubApi
       return () =>
-        api.triggerSync().pipe(
+        api.triggerSync.pipe(
           Effect.match({
             onSuccess: (result) => CalendarPageMessage.SucceededSync({ result }),
             onFailure: (error) => CalendarPageMessage.FailedSync({ message: error.message }),

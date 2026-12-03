@@ -3,9 +3,11 @@ import { Router } from '@effect/ui'
 import { BrowserHost, BrowserRouter } from '@effect/ui/html'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as RpcClient from 'effect/rpc/RpcClient'
+import * as RpcSerialization from 'effect/rpc/RpcSerialization'
+import * as Socket from 'effect/socket/Socket'
 
 import { HubApi } from './api.js'
 import { App } from './App.js'
@@ -34,11 +36,22 @@ const initialProps = Effect.gen(function* () {
   }
 })
 
-const HubApiLayer = HubApi.layer.pipe(Layer.provide(FetchHttpClient.layer))
+const rpcSocketUrl = Effect.sync(() => {
+  const url = new URL('/rpc', location.origin)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  return url.href
+})
+
+const HubSocketLayer = Socket.layerWebSocket(rpcSocketUrl).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
+const HubRpcProtocolLayer = RpcClient.layerProtocolSocket().pipe(
+  Layer.provide([RpcSerialization.layerJson, HubSocketLayer])
+)
+
+const HubApiLayer = HubApi.layer.pipe(Layer.provide(HubRpcProtocolLayer))
 
 const RuntimeLayer = Layer.mergeAll(
   BrowserRouter.layer({ routes: AppRoute }),
-  AppServicesLayer.pipe(Layer.provide(HubApiLayer))
+  AppServicesLayer.pipe(Layer.provideMerge(HubApiLayer))
 )
 
 const mountRoot = Effect.gen(function* () {

@@ -1,15 +1,6 @@
 import { Command, Query } from '@effect/ui'
-import {
-  CalendarEvent,
-  CalendarEventWrite,
-  CalendarMember,
-  DayNote,
-  DayNoteWrite,
-  ListEventsResponse,
-  ListSourcesResponse,
-  TriggerSyncResponse,
-} from '@garage/calendar'
-import type { EventRange } from '@garage/calendar'
+import { DayNote, ListEventsResponse, ListSourcesResponse } from '@garage/calendar'
+import type { CalendarEventWrite, DayNoteWrite, EventRange } from '@garage/calendar'
 import {
   Checklist,
   ChecklistCheck,
@@ -22,217 +13,114 @@ import {
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import * as HttpClient from 'effect/http/HttpClient'
-import * as HttpClientRequest from 'effect/http/HttpClientRequest'
-import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as RpcClient from 'effect/rpc/RpcClient'
 import * as Schema from 'effect/Schema'
 
 import { setWeekCheck } from './checklist-helpers.js'
 import { HubApiError } from './errors.js'
-
-// Hub metadata belongs to the server. Keep its wire shape here without importing server code.
-const HubHealth = Schema.Struct({ ok: Schema.Literal(true), demoMode: Schema.Boolean })
-const ExternalFeedItem = Schema.Struct({
-  id: Schema.NonEmptyString,
-  title: Schema.NonEmptyString,
-  url: Schema.optionalKey(Schema.NonEmptyString),
-})
-const HubBootstrap = Schema.Struct({
-  members: Schema.Array(CalendarMember),
-  demoMode: Schema.Boolean,
-  feeds: Schema.Array(ExternalFeedItem),
-})
+import { HubBootstrap, HubRpcGroup } from './rpc.js'
 
 export const CalendarEventsTag = Query.Tag('hub/calendar-events')
 export const DayNotesTag = Query.Tag('hub/day-notes')
 export const CalendarSourcesTag = Query.Tag('hub/calendar-sources')
-const ChecklistsTag = Query.Tag('hub/checklists')
-const ChecklistWeekTag = Query.Tag('hub/checklist-week')
+export const ChecklistsTag = Query.Tag('hub/checklists')
+export const ChecklistWeekTag = Query.Tag('hub/checklist-week')
 
-const apiError = (operation: string, cause: { readonly message: string }): HubApiError =>
+const apiError = (operation: string) => (cause: { readonly message: string }) =>
   HubApiError.make({ message: `Could not ${operation}: ${cause.message}` })
 
-const encodePathSegment = (value: string): string => encodeURIComponent(value)
-const checklistsPath = '/api/checklists'
-const checklistPath = (id: string): string => `${checklistsPath}/${encodePathSegment(id)}`
 const checklistWeekFields = { checklistId: Schema.NonEmptyString, ...ChecklistWeekQuery.fields }
 
 export class HubApi extends Context.Service<HubApi>()('@garage/hub-web/api/HubApi', {
   make: Effect.gen(function* () {
-    const rawClient = yield* HttpClient.HttpClient
-    const client = rawClient.pipe(HttpClient.filterStatusOk)
-
-    const getHealth = Effect.fn('hubWeb.getHealth')(function* () {
-      return yield* client.get('/api/hub/health').pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(HubHealth)),
-        Effect.mapError((cause) => apiError('check hub health', cause))
-      )
-    })
-
-    const getBootstrap = Effect.fn('hubWeb.getBootstrap')(function* () {
-      return yield* client.get('/api/hub/bootstrap').pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(HubBootstrap)),
-        Effect.mapError((cause) => apiError('load hub bootstrap', cause))
-      )
-    })
-
-    const listEvents = Effect.fn('hubWeb.listEvents')(function* (range: EventRange) {
-      return yield* client
-        .get('/api/calendar/events', {
-          urlParams: {
-            startAtMs: String(range.startAtMs),
-            endAtMs: String(range.endAtMs),
-          },
-        })
-        .pipe(
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(ListEventsResponse)),
-          Effect.mapError((cause) => apiError('load calendar events', cause))
-        )
-    })
-
-    const getEvent = Effect.fn('hubWeb.getEvent')(function* (id: string) {
-      return yield* client.get(`/api/calendar/events/${encodePathSegment(id)}`).pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(CalendarEvent)),
-        Effect.mapError((cause) => apiError('load calendar event', cause))
-      )
-    })
-
-    const createEvent = Effect.fn('hubWeb.createEvent')(function* (payload: CalendarEventWrite) {
-      return yield* HttpClientRequest.post('/api/calendar/events').pipe(
-        HttpClientRequest.schemaBodyJson(CalendarEventWrite)(payload),
-        Effect.flatMap(client.execute),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(CalendarEvent)),
-        Effect.mapError((cause) => apiError('create calendar event', cause))
-      )
-    })
-
-    const updateEvent = Effect.fn('hubWeb.updateEvent')(function* (id: string, payload: CalendarEventWrite) {
-      return yield* HttpClientRequest.put(`/api/calendar/events/${encodePathSegment(id)}`).pipe(
-        HttpClientRequest.schemaBodyJson(CalendarEventWrite)(payload),
-        Effect.flatMap(client.execute),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(CalendarEvent)),
-        Effect.mapError((cause) => apiError('update calendar event', cause))
-      )
-    })
-
-    const deleteEvent = Effect.fn('hubWeb.deleteEvent')(function* (id: string) {
-      yield* HttpClientRequest.make('DELETE')(`/api/calendar/events/${encodePathSegment(id)}`).pipe(
-        client.execute,
-        Effect.asVoid,
-        Effect.mapError((cause) => apiError('delete calendar event', cause))
-      )
-    })
-
-    const getDayNote = Effect.fn('hubWeb.getDayNote')(function* (dateIso: string) {
-      return yield* client.get(`/api/calendar/day-notes/${encodePathSegment(dateIso)}`).pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.NullOr(DayNote))),
-        Effect.mapBoth({
-          onSuccess: Option.fromNullishOr,
-          onFailure: (cause) => apiError('load day note', cause),
-        })
-      )
-    })
-
-    const upsertDayNote = Effect.fn('hubWeb.upsertDayNote')(function* (dateIso: string, payload: DayNoteWrite) {
-      return yield* HttpClientRequest.put(`/api/calendar/day-notes/${encodePathSegment(dateIso)}`).pipe(
-        HttpClientRequest.schemaBodyJson(DayNoteWrite)(payload),
-        Effect.flatMap(client.execute),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(DayNote)),
-        Effect.mapError((cause) => apiError('save day note', cause))
-      )
-    })
-
-    const listSources = Effect.fn('hubWeb.listSources')(function* () {
-      return yield* client.get('/api/calendar/sources').pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(ListSourcesResponse)),
-        Effect.mapError((cause) => apiError('load calendar sources', cause))
-      )
-    })
-
-    const triggerSync = Effect.fn('hubWeb.triggerSync')(function* () {
-      return yield* HttpClientRequest.post('/api/calendar/sync').pipe(
-        client.execute,
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(TriggerSyncResponse)),
-        Effect.mapError((cause) => apiError('sync calendars', cause))
-      )
-    })
-
-    const listChecklists = Effect.fn('hubWeb.listChecklists')(function* () {
-      return yield* client.get(checklistsPath).pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(ListChecklistsResponse)),
-        Effect.mapError((cause) => apiError('load checklists', cause))
-      )
-    })
-
-    const getChecklistWeek = Effect.fn('hubWeb.getChecklistWeek')(function* (input: {
-      readonly checklistId: string
-      readonly weekStartIso: string
-    }) {
-      return yield* client
-        .get(`${checklistPath(input.checklistId)}/week`, {
-          urlParams: { weekStartIso: input.weekStartIso },
-        })
-        .pipe(
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(ChecklistWeekResponse)),
-          Effect.mapError((cause) => apiError('load checklist week', cause))
-        )
-    })
-
-    const saveChecklist = Effect.fn('hubWeb.saveChecklist')(function* (input: {
-      readonly id: Option.Option<string>
-      readonly payload: ChecklistWrite
-    }) {
-      const request = Option.match(input.id, {
-        onNone: () => HttpClientRequest.post(checklistsPath),
-        onSome: (id) => HttpClientRequest.put(checklistPath(id)),
-      })
-      return yield* request.pipe(
-        HttpClientRequest.schemaBodyJson(ChecklistWrite)(input.payload),
-        Effect.flatMap(client.execute),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(Checklist)),
-        Effect.mapError((cause) => apiError('save checklist', cause))
-      )
-    })
-
-    const deleteChecklist = Effect.fn('hubWeb.deleteChecklist')(function* (id: string) {
-      yield* HttpClientRequest.make('DELETE')(checklistPath(id)).pipe(
-        client.execute,
-        Effect.asVoid,
-        Effect.mapError((cause) => apiError('delete checklist', cause))
-      )
-    })
-
-    const toggleChecklistCheck = Effect.fn('hubWeb.toggleChecklistCheck')(function* (input: {
-      readonly checklistId: string
-      readonly payload: ToggleCheckWrite
-    }) {
-      return yield* HttpClientRequest.put(`${checklistPath(input.checklistId)}/checks`).pipe(
-        HttpClientRequest.schemaBodyJson(ToggleCheckWrite)(input.payload),
-        Effect.flatMap(client.execute),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(ChecklistCheck)),
-        Effect.mapError((cause) => apiError('change checklist check', cause))
-      )
-    })
-
+    const client = yield* RpcClient.make(HubRpcGroup, { flatten: true })
     return {
-      getHealth,
-      getBootstrap,
-      listEvents,
-      getEvent,
-      createEvent,
-      updateEvent,
-      deleteEvent,
-      getDayNote,
-      upsertDayNote,
-      listSources,
-      triggerSync,
-      listChecklists,
-      getChecklistWeek,
-      saveChecklist,
-      deleteChecklist,
-      toggleChecklistCheck,
+      getBootstrap: client('hub.bootstrap', undefined).pipe(
+        Effect.mapError(apiError('load hub bootstrap')),
+        Effect.withSpan('hubWeb.getBootstrap')
+      ),
+      listEvents: (range: EventRange) =>
+        client('calendar.listEvents', range).pipe(
+          Effect.mapError(apiError('load calendar events')),
+          Effect.withSpan('hubWeb.listEvents')
+        ),
+      getEvent: (id: string) =>
+        client('calendar.getEvent', { id }).pipe(
+          Effect.mapError(apiError('load calendar event')),
+          Effect.withSpan('hubWeb.getEvent')
+        ),
+      createEvent: (event: CalendarEventWrite) =>
+        client('calendar.createEvent', event).pipe(
+          Effect.mapError(apiError('create calendar event')),
+          Effect.withSpan('hubWeb.createEvent')
+        ),
+      updateEvent: (id: string, event: CalendarEventWrite) =>
+        client('calendar.updateEvent', { id, event }).pipe(
+          Effect.mapError(apiError('update calendar event')),
+          Effect.withSpan('hubWeb.updateEvent')
+        ),
+      deleteEvent: (id: string) =>
+        client('calendar.deleteEvent', { id }).pipe(
+          Effect.mapError(apiError('delete calendar event')),
+          Effect.withSpan('hubWeb.deleteEvent')
+        ),
+      getDayNote: (dateIso: string) =>
+        client('calendar.getDayNote', { dateIso }).pipe(
+          Effect.mapBoth({ onSuccess: Option.fromNullishOr, onFailure: apiError('load day note') }),
+          Effect.withSpan('hubWeb.getDayNote')
+        ),
+      upsertDayNote: (dateIso: string, note: DayNoteWrite) =>
+        client('calendar.upsertDayNote', { dateIso, note }).pipe(
+          Effect.mapError(apiError('save day note')),
+          Effect.withSpan('hubWeb.upsertDayNote')
+        ),
+      listSources: client('calendar.listSources', undefined).pipe(
+        Effect.mapError(apiError('load calendar sources')),
+        Effect.withSpan('hubWeb.listSources')
+      ),
+      triggerSync: client('calendar.triggerSync', undefined).pipe(
+        Effect.mapError(apiError('sync calendars')),
+        Effect.withSpan('hubWeb.triggerSync')
+      ),
+      listChecklists: client('checklists.list', undefined).pipe(
+        Effect.mapError(apiError('load checklists')),
+        Effect.withSpan('hubWeb.listChecklists')
+      ),
+      getChecklistWeek: ({
+        checklistId,
+        weekStartIso,
+      }: {
+        readonly checklistId: string
+        readonly weekStartIso: string
+      }) =>
+        client('checklists.getWeek', { id: checklistId, weekStartIso }).pipe(
+          Effect.mapError(apiError('load checklist week')),
+          Effect.withSpan('hubWeb.getChecklistWeek')
+        ),
+      saveChecklist: ({ id, payload }: { readonly id: Option.Option<string>; readonly payload: ChecklistWrite }) =>
+        Option.match(id, {
+          onNone: () => client('checklists.create', payload),
+          onSome: (value) => client('checklists.update', { id: value, checklist: payload }),
+        }).pipe(Effect.mapError(apiError('save checklist')), Effect.withSpan('hubWeb.saveChecklist')),
+      deleteChecklist: (id: string) =>
+        client('checklists.delete', { id }).pipe(
+          Effect.mapError(apiError('delete checklist')),
+          Effect.withSpan('hubWeb.deleteChecklist')
+        ),
+      toggleChecklistCheck: ({
+        checklistId,
+        payload,
+      }: {
+        readonly checklistId: string
+        readonly payload: ToggleCheckWrite
+      }) =>
+        client('checklists.toggleCheck', { id: checklistId, ...payload }).pipe(
+          Effect.mapError(apiError('change checklist check')),
+          Effect.withSpan('hubWeb.toggleChecklistCheck')
+        ),
+      subscribeUpdates: client('hub.subscribeUpdates', undefined),
     }
   }),
 }) {
@@ -248,7 +136,7 @@ export class GetBootstrap extends Query.Service<GetBootstrap>()('hub/GetBootstra
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HubApi
-      return () => api.getBootstrap()
+      return () => api.getBootstrap
     })
   )
 }
@@ -300,7 +188,7 @@ export class ListSources extends Query.Service<ListSources>()('hub/ListSources',
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HubApi
-      return () => api.listSources()
+      return () => api.listSources
     })
   )
 }
@@ -316,7 +204,7 @@ export class ListChecklists extends Query.Service<ListChecklists>()('hub/ListChe
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HubApi
-      return () => api.listChecklists()
+      return () => api.listChecklists
     })
   )
 }

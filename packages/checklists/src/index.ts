@@ -1,6 +1,5 @@
-export { ChecklistApiGroup } from './api.js'
 export { ChecklistNotFoundError, ChecklistRepoError, ChecklistValidationError } from './errors.js'
-export { checklistHandlers, checklistHandlersWithChange, checklistRpcHandlersLayer } from './handlers.js'
+export { checklistRpcHandlersLayer } from './rpc-handlers.js'
 export { ChecklistRepo, seedDemoChecklists } from './repo.js'
 export { ChecklistRpcGroup } from './rpc.js'
 export {

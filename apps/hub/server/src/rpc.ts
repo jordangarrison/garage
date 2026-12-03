@@ -1,4 +1,4 @@
-import { CalendarRpcGroup, calendarRpcHandlersLayer } from '@garage/calendar'
+import { CalendarMember, CalendarRpcGroup, calendarRpcHandlersLayer } from '@garage/calendar'
 import { ChecklistRpcGroup, checklistRpcHandlersLayer } from '@garage/checklists'
 import * as Effect from 'effect/Effect'
 import * as HttpRouter from 'effect/http/HttpRouter'
@@ -9,14 +9,19 @@ import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 import * as RpcSerialization from 'effect/rpc/RpcSerialization'
 import * as RpcServer from 'effect/rpc/RpcServer'
+import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { HubBootstrap } from './api.js'
 import { hubBootstrapHandler } from './bootstrap.js'
 import { HubChangeEvent } from './events.js'
 import type { HubEventBus } from './events.js'
+import { ExternalFeedItem } from './feed.js'
 
-export { HubChangeEvent } from './events.js'
+const HubBootstrap = Schema.Struct({
+  members: Schema.Array(CalendarMember),
+  demoMode: Schema.Boolean,
+  feeds: Schema.Array(ExternalFeedItem),
+})
 
 const HubMetaRpcGroup = RpcGroup.make(
   Rpc.make('hub.bootstrap', { success: HubBootstrap }),

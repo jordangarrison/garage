@@ -1,5 +1,3 @@
-import { calendarHandlersWithChange } from '@garage/calendar'
-import { checklistHandlersWithChange } from '@garage/checklists'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as HttpApiBuilder from 'effect/http-api/HttpApiBuilder'
@@ -12,15 +10,12 @@ import * as Path from 'effect/Path'
 import * as Str from 'effect/String'
 
 import { HubApi } from './api.js'
-import { hubBootstrapHandler } from './bootstrap.js'
 import { HubEventBus } from './events.js'
 import { hubRpcRoutes } from './rpc.js'
 
 const hubMetaHandlers = (demoMode: boolean) =>
   HttpApiBuilder.group(HubApi, 'hub', (handlers) =>
-    Effect.map(hubBootstrapHandler(demoMode), (bootstrap) =>
-      handlers.handle('health', () => Effect.succeed({ ok: true, demoMode })).handle('bootstrap', bootstrap)
-    )
+    handlers.handle('health', () => Effect.succeed({ ok: true, demoMode }))
   )
 
 const resolveRequestPath = (url: string) => {
@@ -101,13 +96,7 @@ const staticRoutes = (webDist: string) =>
 export const buildHubRouter = ({ demoMode, webDist }: { demoMode: boolean; webDist: Option.Option<string> }) =>
   Layer.unwrap(
     Effect.map(HubEventBus, (bus) => {
-      const api = HttpApiBuilder.layer(HubApi).pipe(
-        Layer.provide([
-          calendarHandlersWithChange(bus.publish)(HubApi),
-          checklistHandlersWithChange(() => bus.publish('checklists'))(HubApi),
-          hubMetaHandlers(demoMode),
-        ])
-      )
+      const api = HttpApiBuilder.layer(HubApi).pipe(Layer.provide(hubMetaHandlers(demoMode)))
       const routes = Layer.merge(api, hubRpcRoutes({ demoMode, bus }))
       return Option.isSome(webDist) ? Layer.merge(routes, staticRoutes(webDist.value)) : routes
     })

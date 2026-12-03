@@ -1,17 +1,20 @@
-import { Head, Router, UiSchema } from '@effect/ui'
+import { Command, Head, Router, UiSchema } from '@effect/ui'
 import { Html, HtmlHead } from '@effect/ui/html'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { hubUpdatesSubscription, InvalidateHubQueries } from './live-sync.js'
 import { BoardPage } from './pages/BoardPage.js'
 import { CalendarPage } from './pages/CalendarPage.js'
 import { HomePage } from './pages/HomePage.js'
 import { RemindersPage } from './pages/RemindersPage.js'
 import { AppRoute } from './routes.js'
+import { HubChangeEvent } from './rpc.js'
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  HubUpdated: { event: HubChangeEvent },
 })
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI host consumes this component in the framework's native form.
@@ -29,12 +32,15 @@ export const App = Html.component({
   message: AppMessage,
 }).make({
   init: ($) => ({ route: $.props.route }),
-  update: (_$, message) =>
+  update: ($, message) =>
     AppMessage.match(message, {
       ChangedRoute: ({ route }) => ({ route }),
+      HubUpdated: ({ event }) =>
+        $.set($.model).run(InvalidateHubQueries.make({ scope: event.scope }).pipe(Command.asNoop)),
     }),
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    hubUpdatesSubscription((event) => AppMessage.HubUpdated({ event })),
   ],
   head: () => [Head.titleTemplate((title) => `${title} · Hub`), HtmlHead.lang('en')],
   view: (h, model) =>

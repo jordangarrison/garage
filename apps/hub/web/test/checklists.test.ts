@@ -2,23 +2,18 @@ import { Router } from '@effect/ui'
 import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing'
 import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
-import { Checklist, ChecklistWrite, ToggleCheckWrite } from '@garage/checklists'
+import { Checklist, ChecklistWrite } from '@garage/checklists'
 import type { ChecklistCheck } from '@garage/checklists'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
-import * as HttpClient from 'effect/http/HttpClient'
-import * as HttpClientRequest from 'effect/http/HttpClientRequest'
-import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
-import * as Match from 'effect/Match'
-import * as Schema from 'effect/Schema'
 import * as TestClock from 'effect/testing/TestClock'
 
-import { HubApi } from '../src/api.js'
 import { App } from '../src/App.js'
 import { buildChecklistWrite } from '../src/checklist-helpers.js'
 import { AppRoute } from '../src/routes.js'
 import { AppServicesLayer } from '../src/services.js'
+import { hubTestApi } from './rpc-fixture.js'
 
 const todayIso = '2026-12-05'
 const initialNowMs = 1_796_472_000_000
@@ -59,94 +54,58 @@ const newChecklist = Checklist.make({
   updatedAtMs: 200,
 })
 
-const fakeClient = Layer.sync(HttpClient.HttpClient, () => {
-  let checklists: ReadonlyArray<Checklist> = [pinned, unpinned]
-  let checks: ReadonlyArray<ChecklistCheck> = []
-  return HttpClient.make((request, url) =>
-    Effect.gen(function* () {
-      const response = yield* Match.value(`${request.method} ${url.pathname}`).pipe(
-        Match.when('GET /api/hub/bootstrap', () =>
-          Effect.succeed(Response.json({ members: [], demoMode: false, feeds: [] }))
-        ),
-        Match.when('GET /api/calendar/events', () => Effect.succeed(Response.json([]))),
-        Match.when(`GET /api/calendar/day-notes/${todayIso}`, () => Effect.succeed(Response.json(null))),
-        Match.when('GET /api/checklists', () => Effect.succeed(Response.json(checklists))),
-        Match.when('GET /api/checklists/desk%2Freset/week', () =>
-          Effect.sync(() => {
-            const weekStartIso = url.searchParams.get('weekStartIso')
-            assert.include(['2026-11-30', '2026-12-07'], weekStartIso)
-            return Response.json({
-              checklistId: pinned.id,
-              weekStartIso,
-              checks: weekStartIso === '2026-11-30' ? checks : [],
-            })
-          })
-        ),
-        Match.when('GET /api/checklists/supply/week', () =>
-          Effect.succeed(
-            Response.json({ checklistId: unpinned.id, weekStartIso: url.searchParams.get('weekStartIso'), checks: [] })
-          )
-        ),
-        Match.when('GET /api/checklists/room/week', () =>
-          Effect.succeed(
-            Response.json({
-              checklistId: newChecklist.id,
-              weekStartIso: url.searchParams.get('weekStartIso'),
-              checks: [],
-            })
-          )
-        ),
-        Match.when('PUT /api/checklists/desk%2Freset/checks', () =>
-          Effect.gen(function* () {
-            const webRequest = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
-            const body = yield* Effect.promise(() => webRequest.json())
-            const payload = yield* Schema.decodeUnknownEffect(ToggleCheckWrite)(body).pipe(Effect.orDie)
-            assert.strictEqual(payload.itemId, 'wipe')
-            assert.strictEqual(payload.dateIso, todayIso)
-            const check = { ...payload, checklistId: pinned.id, updatedAtMs: 300 }
-            checks = [check]
-            return Response.json(check)
-          })
-        ),
-        Match.when('POST /api/checklists', () =>
-          Effect.gen(function* () {
-            const webRequest = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
-            const body = yield* Effect.promise(() => webRequest.json())
-            const payload = yield* Schema.decodeUnknownEffect(ChecklistWrite)(body).pipe(Effect.orDie)
-            assert.deepStrictEqual(payload, newChecklistWrite)
-            checklists = Arr.append(checklists, newChecklist)
-            return Response.json(newChecklist, { status: 201 })
-          })
-        ),
-        Match.when('PUT /api/checklists/room', () =>
-          Effect.gen(function* () {
-            const webRequest = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
-            const body = yield* Effect.promise(() => webRequest.json())
-            const payload = yield* Schema.decodeUnknownEffect(ChecklistWrite)(body).pipe(Effect.orDie)
-            assert.deepStrictEqual(payload, { ...newChecklistWrite, title: 'Closing Routine' })
-            const updated = { ...newChecklist, title: payload.title }
-            checklists = Arr.map(checklists, (checklist) => (checklist.id === updated.id ? updated : checklist))
-            return Response.json(updated)
-          })
-        ),
-        Match.when('DELETE /api/checklists/room', () =>
-          Effect.sync(() => {
-            checklists = Arr.filter(checklists, (checklist) => checklist.id !== newChecklist.id)
-            return new Response(null, { status: 204 })
-          })
-        ),
-        Match.orElse(() => Effect.succeed(new Response(null, { status: 404 })))
-      )
-      return HttpClientResponse.fromWeb(request, response)
-    })
-  ).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl('https://hub.example')))
-})
+const apiLayer = hubTestApi(
+  Effect.sync(() => {
+    let checklists: ReadonlyArray<Checklist> = [pinned, unpinned]
+    let checks: ReadonlyArray<ChecklistCheck> = []
+    return {
+      'checklists.list': () => Effect.sync(() => checklists),
+      'checklists.getWeek': ({ id, weekStartIso }) =>
+        Effect.sync(() => {
+          assert.include(['2026-11-30', '2026-12-07'], weekStartIso)
+          return {
+            checklistId: id,
+            weekStartIso,
+            checks: id === pinned.id && weekStartIso === '2026-11-30' ? checks : [],
+          }
+        }),
+      'checklists.toggleCheck': ({ id, ...payload }) =>
+        Effect.sync(() => {
+          assert.strictEqual(id, pinned.id)
+          assert.strictEqual(payload.itemId, 'wipe')
+          assert.strictEqual(payload.dateIso, todayIso)
+          const check = { ...payload, checklistId: id, updatedAtMs: 300 }
+          checks = [check]
+          return check
+        }),
+      'checklists.create': (payload) =>
+        Effect.sync(() => {
+          assert.deepStrictEqual(payload, newChecklistWrite)
+          checklists = Arr.append(checklists, newChecklist)
+          return newChecklist
+        }),
+      'checklists.update': ({ id, checklist }) =>
+        Effect.sync(() => {
+          assert.strictEqual(id, newChecklist.id)
+          assert.deepStrictEqual(checklist, { ...newChecklistWrite, title: 'Closing Routine' })
+          const updated = { ...newChecklist, title: checklist.title }
+          checklists = Arr.map(checklists, (current) => (current.id === id ? updated : current))
+          return updated
+        }),
+      'checklists.delete': ({ id }) =>
+        Effect.sync(() => {
+          assert.strictEqual(id, newChecklist.id)
+          checklists = Arr.filter(checklists, (checklist) => checklist.id !== id)
+        }),
+    }
+  })
+)
 
 const playRoute = Effect.fn('test.playRoute')(function* (url: string) {
   const props = Router.currentRoute(AppRoute).pipe(
     Effect.map((route) => ({ route, todayIso, initialNowMs, offsetMinutes: 0 }))
   )
-  const services = AppServicesLayer.pipe(Layer.provide(HubApi.layer), Layer.provide(fakeClient))
+  const services = AppServicesLayer.pipe(Layer.provideMerge(apiLayer))
   const context = yield* Layer.build(
     Layer.mergeAll(Router.memory({ routes: AppRoute, url }), services, TestHost.layer())
   )
