@@ -13,6 +13,7 @@ import * as TestClock from 'effect/testing/TestClock'
 import { HubApi } from '../src/api.js'
 import { App } from '../src/App.js'
 import { AppRoute } from '../src/routes.js'
+import { defaultHubSettings } from '../src/rpc.js'
 import type { HubChangeEvent } from '../src/rpc.js'
 import { AppServicesLayer } from '../src/services.js'
 import { hubTestApi } from './rpc-fixture.js'
@@ -23,7 +24,7 @@ it.effect('live updates refetch only the affected queries, including after the s
     const publish = (update: Option.Option<typeof HubChangeEvent.Type>) =>
       Queue.offer(updates, update).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(TestHost.settle))
     const subscribed = yield* Queue.unbounded<void>()
-    const initial = { calendar: 0, dayNote: 0, checklists: 0, checklistWeek: 0 }
+    const initial = { bootstrap: 0, calendar: 0, dayNote: 0, checklists: 0, checklistWeek: 0 }
     const calls = yield* Ref.make(initial)
     const count = (name: keyof typeof initial) =>
       Ref.update(calls, (current) => ({ ...current, [name]: current[name] + 1 }))
@@ -39,6 +40,16 @@ it.effect('live updates refetch only the affected queries, including after the s
     })
     const rpc = hubTestApi(
       Effect.succeed({
+        'hub.bootstrap': () =>
+          count('bootstrap').pipe(
+            Effect.andThen(Ref.get(calls)),
+            Effect.map(({ bootstrap }) => ({
+              members: [],
+              settings: { ...defaultHubSettings, hubTitle: bootstrap > 1 ? 'Updated Hub' : 'Original Hub' },
+              demoMode: false,
+              feeds: [],
+            }))
+          ),
         'calendar.listEvents': () => count('calendar').pipe(Effect.as([])),
         'calendar.getDayNote': () => count('dayNote').pipe(Effect.as(null)),
         'checklists.list': () => count('checklists').pipe(Effect.as([pinned])),
@@ -69,8 +80,9 @@ it.effect('live updates refetch only the affected queries, including after the s
         )
       yield* TestHost.settle
       yield* Queue.take(subscribed)
-      const baseline = { calendar: 1, dayNote: 1, checklists: 1, checklistWeek: 1 }
+      const baseline = { bootstrap: 1, calendar: 1, dayNote: 1, checklists: 1, checklistWeek: 1 }
       yield* expectCalls(baseline)
+      assert.include(root.text(), 'Original Hub')
 
       yield* publish(Option.some({ scope: 'calendar', atMs: 100 }))
       yield* expectCalls({ ...baseline, calendar: 2 })
@@ -82,7 +94,12 @@ it.effect('live updates refetch only the affected queries, including after the s
       yield* TestClock.adjust('1 second')
       yield* Queue.take(subscribed)
       yield* publish(Option.some({ scope: 'checklists', atMs: 300 }))
-      yield* expectCalls({ calendar: 2, dayNote: 2, checklists: 2, checklistWeek: 2 })
+      const refreshed = { ...baseline, calendar: 2, dayNote: 2, checklists: 2, checklistWeek: 2 }
+      yield* expectCalls(refreshed)
+
+      yield* publish(Option.some({ scope: 'household', atMs: 400 }))
+      yield* expectCalls({ ...refreshed, bootstrap: 2 })
+      assert.include(root.text(), 'Updated Hub')
     }).pipe(Effect.provide(runtime))
   })
 )

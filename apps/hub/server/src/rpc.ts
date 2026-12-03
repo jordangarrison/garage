@@ -13,18 +13,37 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import { hubBootstrapHandler } from './bootstrap.js'
+import { HouseholdNotFoundError, HouseholdRepoError, HouseholdValidationError } from './errors.js'
 import { HubChangeEvent } from './events.js'
 import type { HubEventBus } from './events.js'
 import { ExternalFeedItem } from './feed.js'
+import { HubSettings, MemberWrite } from './household-schema.js'
+import type { HouseholdRepo } from './household.js'
 
 const HubBootstrap = Schema.Struct({
   members: Schema.Array(CalendarMember),
+  settings: HubSettings,
   demoMode: Schema.Boolean,
   feeds: Schema.Array(ExternalFeedItem),
 })
 
 const HubMetaRpcGroup = RpcGroup.make(
-  Rpc.make('hub.bootstrap', { success: HubBootstrap }),
+  Rpc.make('hub.bootstrap', { success: HubBootstrap, error: HouseholdRepoError }),
+  Rpc.make('hub.saveMember', {
+    payload: MemberWrite,
+    success: CalendarMember,
+    error: Schema.Union([HouseholdRepoError, HouseholdValidationError]),
+  }),
+  Rpc.make('hub.deleteMember', {
+    payload: Schema.Struct({ id: Schema.NonEmptyString }),
+    success: Schema.Void,
+    error: Schema.Union([HouseholdNotFoundError, HouseholdRepoError]),
+  }),
+  Rpc.make('hub.updateSettings', {
+    payload: HubSettings,
+    success: HubSettings,
+    error: Schema.Union([HouseholdRepoError, HouseholdValidationError]),
+  }),
   Rpc.make('hub.subscribeUpdates', { success: HubChangeEvent, stream: true })
 )
 
@@ -42,13 +61,25 @@ const rpcOriginGuard = HttpRouter.middleware((next) =>
   })
 ).layer
 
-export const hubRpcRoutes = ({ demoMode, bus }: { demoMode: boolean; bus: HubEventBus['Service'] }) => {
+export const hubRpcRoutes = ({
+  demoMode,
+  bus,
+  household,
+}: {
+  demoMode: boolean
+  bus: HubEventBus['Service']
+  household: HouseholdRepo['Service']
+}) => {
+  const publishHousehold = bus.publish('household')
   const handlers = Layer.mergeAll(
     calendarRpcHandlersLayer(bus.publish),
     checklistRpcHandlersLayer(() => bus.publish('checklists')),
     HubMetaRpcGroup.toLayer(
-      Effect.map(hubBootstrapHandler(demoMode), (bootstrap) => ({
+      Effect.map(hubBootstrapHandler(demoMode, household), (bootstrap) => ({
         'hub.bootstrap': bootstrap,
+        'hub.saveMember': (write) => household.saveMember(write).pipe(Effect.tap(publishHousehold)),
+        'hub.deleteMember': ({ id }) => household.deleteMember(id).pipe(Effect.tap(publishHousehold)),
+        'hub.updateSettings': (write) => household.updateSettings(write).pipe(Effect.tap(publishHousehold)),
         'hub.subscribeUpdates': () => Stream.unwrap(bus.subscribe),
       }))
     )

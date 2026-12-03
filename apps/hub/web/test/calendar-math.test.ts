@@ -16,7 +16,7 @@ import {
   dateRangeForView,
   draftFromEvent,
   eventsForDate,
-  formatClock12h,
+  formatClock,
   formatDayLong,
   formatDayShort,
   formatTimeRange,
@@ -147,7 +147,12 @@ describe('calendar-math', () => {
     if (Option.isSome(allDayEvent)) {
       assert.strictEqual(formatTimeRange({ event: allDayEvent.value, offsetMinutes: -360 }), 'All day')
     }
-    assert.strictEqual(formatClock12h({ epochMs: morningStart, offsetMinutes: -360 }), '8:30 AM')
+    assert.strictEqual(formatClock({ epochMs: morningStart, offsetMinutes: -360 }), '8:30 AM')
+  })
+
+  it('formats the 24-hour clock with leading zeroes and local offsets', () => {
+    assert.strictEqual(formatClock({ epochMs: 0, offsetMinutes: 5, clockFormat: '24h' }), '00:05')
+    assert.strictEqual(formatClock({ epochMs: 0, offsetMinutes: -65, clockFormat: '24h' }), '22:55')
   })
 
   it('formats headings and computes view ranges', () => {

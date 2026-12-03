@@ -5,6 +5,7 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as Str from 'effect/String'
@@ -15,7 +16,7 @@ import {
   addDaysIso,
   dateIsoFromEpochMs,
   eventsForDate,
-  formatClock12h,
+  formatClock,
   formatDayLong,
   formatDayShort,
   formatTimeRange,
@@ -25,11 +26,14 @@ import {
 } from '../calendar-math.js'
 import { InkPreview } from '../components/InkPreview.js'
 import { PinnedChecklists } from '../components/PinnedChecklists.js'
+import { defaultHubSettings } from '../rpc.js'
 import { primaryAccentForEvent, resolveEventMembers } from '../view-helpers.js'
 
 export const BoardPageMessage = UiSchema.TaggedEnum({
   ClockTicked: { nowMs: Schema.Finite },
   ToggledHighContrast: {},
+  LoadedEinkDefault: { enabled: Schema.Boolean },
+  AwaitingSettings: {},
 })
 
 const boardRange = (todayIso: string) => {
@@ -58,12 +62,17 @@ export const BoardPage = Html.component({
   model: Schema.Struct({
     nowMs: Schema.Finite,
     highContrast: Schema.Boolean,
+    defaultEink: Schema.Boolean,
   }),
   message: BoardPageMessage,
   queries: {
     bootstrap: {
       query: GetBootstrap,
       args: () => ({}),
+      onChange: (result) =>
+        Predicate.isTagged(result, 'Success')
+          ? BoardPageMessage.LoadedEinkDefault({ enabled: result.value.settings.defaultEink })
+          : BoardPageMessage.AwaitingSettings(),
     },
     events: {
       query: ListEvents,
@@ -74,12 +83,16 @@ export const BoardPage = Html.component({
 }).make({
   init: ($) => ({
     nowMs: $.props.initialNowMs,
-    highContrast: false,
+    highContrast: defaultHubSettings.defaultEink,
+    defaultEink: defaultHubSettings.defaultEink,
   }),
   update: ($, message) =>
     BoardPageMessage.match(message, {
       ClockTicked: ({ nowMs }) => $.evolve({ nowMs }),
       ToggledHighContrast: () => $.evolve({ highContrast: !$.model.highContrast }),
+      LoadedEinkDefault: ({ enabled }) =>
+        enabled === $.model.defaultEink ? $.model : $.evolve({ defaultEink: enabled, highContrast: enabled }),
+      AwaitingSettings: () => $.model,
     }),
   subscriptions: () => [
     Subscription.make(
@@ -94,13 +107,12 @@ export const BoardPage = Html.component({
   view: (h, model) => {
     const offsetMinutes = h.props.offsetMinutes
     const todayIso = dateIsoFromEpochMs({ epochMs: model.nowMs, offsetMinutes })
-    const highContrast = model.highContrast
-
-    const members = Match.valueTags(h.queries.bootstrap, {
-      Initial: () => [],
-      Failure: () => [],
-      Success: ({ value }) => value.members,
-    })
+    const bootstrap = Predicate.isTagged(h.queries.bootstrap, 'Success') ? h.queries.bootstrap.value : undefined
+    const settings = bootstrap?.settings ?? defaultHubSettings
+    const highContrast =
+      bootstrap === undefined || model.defaultEink === settings.defaultEink ? model.highContrast : settings.defaultEink
+    const members = bootstrap?.members ?? []
+    const { clockFormat } = settings
 
     const events = Match.valueTags(h.queries.events, {
       Initial: () => [],
@@ -163,7 +175,7 @@ export const BoardPage = Html.component({
                           'eink-muted min-w-0 break-words pl-3.5 font-mono-tabular text-xs lg:text-sm',
                           highContrast ? 'text-[#000000]' : 'text-[#52525B]'
                         )
-                        .children(formatTimeRange({ event, offsetMinutes }))
+                        .children(formatTimeRange({ event, offsetMinutes, clockFormat }))
                     )
                 })
               )
@@ -184,21 +196,21 @@ export const BoardPage = Html.component({
           )
           .children(
             h.div
-              .class('flex min-w-0 items-baseline gap-3')
+              .class('flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1')
               .children(
                 h.span
                   .class(
-                    'eink-muted shrink-0 font-mono-tabular text-xs font-semibold uppercase tracking-widest',
+                    'eink-muted min-w-0 break-words font-mono-tabular text-xs font-semibold tracking-widest',
                     highContrast ? 'text-[#000000]' : 'text-[#71717A]'
                   )
-                  .children('Hub · Wall Board'),
+                  .children(`${settings.hubTitle} · Wall Board`),
                 h.h1.class('min-w-0 text-2xl font-bold tracking-tight lg:text-3xl').children(formatDayLong(todayIso))
               ),
             h.div.class('flex shrink-0 items-center gap-3').children(
               h.div
                 .class('font-mono-tabular text-2xl font-bold tracking-tight lg:text-4xl')
                 .attr('aria-label', 'Current time')
-                .children(formatClock12h({ epochMs: model.nowMs, offsetMinutes })),
+                .children(formatClock({ epochMs: model.nowMs, offsetMinutes, clockFormat })),
               h.button
                 .attr('type', 'button')
                 .attr('aria-pressed', highContrast ? 'true' : 'false')
@@ -258,7 +270,7 @@ export const BoardPage = Html.component({
                                     'eink-muted shrink-0 font-mono-tabular text-base font-medium lg:text-lg',
                                     highContrast ? 'text-[#000000]' : 'text-[#52525B]'
                                   )
-                                  .children(formatTimeRange({ event, offsetMinutes }))
+                                  .children(formatTimeRange({ event, offsetMinutes, clockFormat }))
                               ),
                             Str.isNonEmpty(event.location) &&
                               h.span.class('eink-muted text-base text-[#71717A]').children(event.location),
@@ -280,19 +292,20 @@ export const BoardPage = Html.component({
                       })
                     )
               ),
-            h.section
-              .class('paper-card eink-card flex shrink-0 flex-col gap-2 p-4')
-              .attr('aria-label', 'Pinned ink note')
-              .children(
-                h.h2.class('text-lg font-bold tracking-tight lg:text-xl').children('Pinned Note'),
-                InkPreview(h, {
-                  key: `board-ink-${todayIso}`,
-                  props: {
-                    dateIso: todayIso,
-                    highContrast,
-                  },
-                })
-              )
+            settings.showPinnedNote &&
+              h.section
+                .class('paper-card eink-card flex shrink-0 flex-col gap-2 p-4')
+                .attr('aria-label', 'Pinned ink note')
+                .children(
+                  h.h2.class('text-lg font-bold tracking-tight lg:text-xl').children('Pinned Note'),
+                  InkPreview(h, {
+                    key: `board-ink-${todayIso}`,
+                    props: {
+                      dateIso: todayIso,
+                      highContrast,
+                    },
+                  })
+                )
           ),
           h.div.class('flex min-h-0 min-w-0 flex-col gap-3 lg:col-span-8').children(
             h.section
@@ -329,11 +342,12 @@ export const BoardPage = Html.component({
                   })
                 )
               ),
-            h.div.class('min-h-0 flex-1 overflow-y-auto').children(
-              PinnedChecklists(h, {
-                props: { todayIso, highContrast, showManageLink: false, compact: true },
-              })
-            )
+            settings.showRemindersOnBoard &&
+              h.div.class('min-h-0 flex-1 overflow-y-auto').children(
+                PinnedChecklists(h, {
+                  props: { todayIso, highContrast, showManageLink: false, compact: true },
+                })
+              )
           )
         )
       )

@@ -9,6 +9,7 @@ import { BoardPage } from './pages/BoardPage.js'
 import { CalendarPage } from './pages/CalendarPage.js'
 import { HomePage } from './pages/HomePage.js'
 import { RemindersPage } from './pages/RemindersPage.js'
+import { SettingsPage } from './pages/SettingsPage.js'
 import { AppRoute } from './routes.js'
 import { HubChangeEvent } from './rpc.js'
 
@@ -69,6 +70,7 @@ export const App = Html.component({
             offsetMinutes: h.props.offsetMinutes,
           },
         }),
+      Settings: () => SettingsPage(h, { props: {} }),
       NotFound: () =>
         h.div
           .class('flex min-h-screen items-center justify-center bg-[#FAF8F5] p-6')

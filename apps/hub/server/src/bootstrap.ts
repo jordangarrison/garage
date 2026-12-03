@@ -1,10 +1,16 @@
-import { demoMembers } from '@garage/calendar'
 import * as Effect from 'effect/Effect'
 
 import { ExternalFeed } from './feed.js'
+import type { HouseholdRepo } from './household.js'
 
-export const hubBootstrapHandler = Effect.fn('hub.bootstrap.handler')(function* (demoMode: boolean) {
+export const hubBootstrapHandler = Effect.fn('hub.bootstrap.handler')(function* (
+  demoMode: boolean,
+  household: HouseholdRepo['Service']
+) {
   const feed = yield* ExternalFeed
-  const members = demoMode ? demoMembers : []
-  return () => feed.listItems.pipe(Effect.map((feeds) => ({ members, demoMode, feeds })))
+  return () =>
+    Effect.all(
+      { members: household.listMembers(), settings: household.getSettings(), feeds: feed.listItems },
+      { concurrency: 1 }
+    ).pipe(Effect.map((metadata) => ({ ...metadata, demoMode })))
 })

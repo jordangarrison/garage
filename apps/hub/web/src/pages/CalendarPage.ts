@@ -2,13 +2,13 @@ import { Command, Head, Router, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { CalendarEvent, TriggerSyncResponse } from '@garage/calendar'
 import * as Arr from 'effect/Array'
-import * as Effect from 'effect/Effect'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { CalendarEventsTag, CalendarSourcesTag, GetBootstrap, HubApi, ListEvents } from '../api.js'
+import { GetBootstrap, ListEvents, TriggerSyncCommand } from '../api.js'
 import {
   addDaysIso,
   addMonthsIso,
@@ -33,6 +33,7 @@ import {
   primaryAccentForEvent,
   resolveEventMembers,
   toggleStringInList,
+  syncSummary,
 } from '../view-helpers.js'
 
 const WEEKDAY_LABELS: ReadonlyArray<string> = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -51,26 +52,6 @@ export const CalendarPageMessage = UiSchema.TaggedEnum({
   SucceededSync: { result: TriggerSyncResponse },
   FailedSync: { message: Schema.String },
 })
-
-export class TriggerSyncCommand extends Command.Service<TriggerSyncCommand>()('hub/TriggerSync', {
-  args: {},
-  success: CalendarPageMessage,
-  mode: 'switch',
-  invalidates: () => [CalendarEventsTag, CalendarSourcesTag],
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* HubApi
-      return () =>
-        api.triggerSync.pipe(
-          Effect.match({
-            onSuccess: (result) => CalendarPageMessage.SucceededSync({ result }),
-            onFailure: (error) => CalendarPageMessage.FailedSync({ message: error.message }),
-          })
-        )
-    })
-  )
-}
 
 const Closed = Schema.TaggedStruct('Closed', {})
 const Creating = Schema.TaggedStruct('Creating', { dateIso: Schema.String })
@@ -167,15 +148,18 @@ export const CalendarPage = Html.component({
       OpenedEditEvent: ({ event }) => $.evolve({ modal: Editing.make({ event }) }),
       ClosedModal: () => $.evolve({ modal: Closed.make({}) }),
       ClickedSync: () =>
-        $.evolve({ syncStatus: Option.none(), syncError: Option.none() }).run(TriggerSyncCommand.make({})),
+        $.evolve({ syncStatus: Option.none(), syncError: Option.none() }).run(
+          TriggerSyncCommand.make({}).pipe(
+            Command.match({
+              onSuccess: (result) => CalendarPageMessage.SucceededSync({ result }),
+              onFailure: (error) => CalendarPageMessage.FailedSync({ message: error.message }),
+            })
+          )
+        ),
       SucceededSync: ({ result }) =>
         $.evolve({
           syncError: Option.none(),
-          syncStatus: Option.some(
-            `Synced ${String(result.syncedSources)} ${result.syncedSources === 1 ? 'source' : 'sources'}${
-              result.skippedSources > 0 ? ` (${String(result.skippedSources)} skipped)` : ''
-            }`
-          ),
+          syncStatus: Option.some(syncSummary(result)),
         }),
       FailedSync: ({ message: errorMessage }) =>
         $.evolve({
@@ -192,11 +176,8 @@ export const CalendarPage = Html.component({
     const anchorDate = resolveAnchorDate(h.props.dateParam, todayIso)
     const isSyncing = h.isRunning(TriggerSyncCommand)
 
-    const members = Match.valueTags(h.queries.bootstrap, {
-      Initial: () => [],
-      Failure: () => [],
-      Success: ({ value }) => value.members,
-    })
+    const bootstrap = Predicate.isTagged(h.queries.bootstrap, 'Success') ? h.queries.bootstrap.value : undefined
+    const members = bootstrap?.members ?? []
 
     const rawEvents = Match.valueTags(h.queries.events, {
       Initial: () => [],
@@ -204,8 +185,11 @@ export const CalendarPage = Html.component({
       Success: ({ value }) => value,
     })
 
-    const filteredEvents = filterEventsByMembers({ events: rawEvents, selectedMemberIds: model.selectedMemberIds })
-    const allSelected = Arr.length(model.selectedMemberIds) === 0
+    const selectedMemberIds = Arr.filter(model.selectedMemberIds, (id) =>
+      Arr.some(members, (member) => member.id === id)
+    )
+    const filteredEvents = filterEventsByMembers({ events: rawEvents, selectedMemberIds })
+    const allSelected = Arr.length(selectedMemberIds) === 0
 
     const viewSwitchButton = (mode: CalendarViewMode, label: string) =>
       h.button
@@ -595,6 +579,7 @@ export const CalendarPage = Html.component({
     return renderAppShell({
       h,
       active: 'calendar',
+      hubTitle: Option.fromNullishOr(bootstrap?.settings.hubTitle),
       subtitle: 'Family Calendar',
       content,
     })

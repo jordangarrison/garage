@@ -4,10 +4,12 @@ import { CalendarEventWrite, DayNoteWrite, demoMembers } from '@garage/calendar'
 import { ChecklistWrite } from '@garage/checklists'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpRouter from 'effect/http/HttpRouter'
 import * as Layer from 'effect/Layer'
+import * as Path from 'effect/Path'
 import * as Predicate from 'effect/Predicate'
 import * as Queue from 'effect/Queue'
 import * as RpcClient from 'effect/rpc/RpcClient'
@@ -17,6 +19,7 @@ import * as Socket from 'effect/socket/Socket'
 
 import { HubChangeEvent, HubEventBus } from '../src/events.js'
 import { ExternalFeed } from '../src/feed.js'
+import { defaultHubSettings, HubSettings } from '../src/household-schema.js'
 import { HubRpcGroup } from '../src/rpc.js'
 import { hubTestRoutes } from './fixtures.js'
 
@@ -70,7 +73,15 @@ it.effect('shares calendar, checklist, and bootstrap data across the WebSocket a
     const http = yield* makeHttpClient(httpUrl)
 
     const bootstrap = yield* socket('hub.bootstrap', undefined)
-    assert.deepEqual(bootstrap, { members: demoMembers, demoMode: true, feeds: [] })
+    assert.deepEqual(bootstrap, {
+      members: [
+        { id: 'alex', displayName: 'Alex', colorToken: 'blue' },
+        { id: 'sam', displayName: 'Sam', colorToken: 'green' },
+      ],
+      settings: defaultHubSettings,
+      demoMode: true,
+      feeds: [],
+    })
 
     const event = yield* socket('calendar.createEvent', exampleEvent)
     const events = yield* http('calendar.listEvents', { startAtMs: 0, endAtMs: 300 })
@@ -96,12 +107,85 @@ it.effect('bootstraps the configured feed and excludes demo data outside demo mo
     })
     const rpc = yield* makeHttpClient(httpUrl)
     const metadata = yield* rpc('hub.bootstrap', undefined)
-    assert.deepStrictEqual(metadata, { members: [], demoMode: false, feeds })
+    assert.deepStrictEqual(metadata, { members: [], settings: defaultHubSettings, demoMode: false, feeds })
     const checklists = yield* rpc('checklists.list', undefined)
     assert.deepStrictEqual(checklists, [])
     const events = yield* rpc('calendar.listEvents', { startAtMs: 0, endAtMs: 8_640_000_000_000_000 })
     assert.deepStrictEqual(events, [])
   })
+)
+
+it.effect('stores household members and display settings and returns them in bootstrap', () =>
+  Effect.gen(function* () {
+    const { socketUrl, httpUrl } = yield* makeServer()
+    const socket = yield* makeSocketClient(socketUrl)
+    const http = yield* makeHttpClient(httpUrl)
+
+    const saved = yield* socket('hub.saveMember', { displayName: '  Member 1  ', colorToken: 'plum' })
+    assert.match(saved.id, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u)
+    assert.include(saved, { displayName: 'Member 1', colorToken: 'plum' })
+    const edited = yield* http('hub.saveMember', { id: saved.id, displayName: 'Member 2', colorToken: 'ochre' })
+    assert.deepStrictEqual(edited, { ...saved, displayName: 'Member 2', colorToken: 'ochre' })
+    const [first, second] = demoMembers
+    const firstMember = yield* Effect.fromNullishOr(first)
+    const secondMember = yield* Effect.fromNullishOr(second)
+    const editedSeed = yield* socket('hub.saveMember', {
+      id: firstMember.id,
+      displayName: 'Member 3',
+      colorToken: 'terracotta',
+    })
+    assert.strictEqual(editedSeed.id, firstMember.id)
+
+    const settings = HubSettings.make({
+      hubTitle: '  Example Hub  ',
+      clockFormat: '24h',
+      defaultEink: true,
+      showPinnedNote: false,
+      showRemindersOnBoard: false,
+    })
+    const updated = yield* http('hub.updateSettings', settings)
+    assert.deepStrictEqual(updated, { ...settings, hubTitle: 'Example Hub' })
+    const bootstrap = yield* socket('hub.bootstrap', undefined)
+    assert.deepStrictEqual(bootstrap, {
+      members: [editedSeed, secondMember, edited],
+      settings: updated,
+      demoMode: true,
+      feeds: [],
+    })
+
+    const badName = yield* http('hub.saveMember', { displayName: '   ', colorToken: 'green' }).pipe(Effect.flip)
+    const badTitle = yield* socket('hub.updateSettings', { ...settings, hubTitle: '   ' }).pipe(Effect.flip)
+    assert.strictEqual(badName._tag, 'HouseholdValidationError')
+    assert.strictEqual(badTitle._tag, 'HouseholdValidationError')
+    const updatedAgain = yield* socket('hub.updateSettings', { ...updated, showPinnedNote: true })
+    yield* socket('hub.deleteMember', { id: saved.id })
+    const afterDelete = yield* http('hub.bootstrap', undefined)
+    assert.deepStrictEqual(afterDelete, { ...bootstrap, members: [editedSeed, secondMember], settings: updatedAgain })
+    const missing = yield* http('hub.deleteMember', { id: saved.id }).pipe(Effect.flip)
+    assert.strictEqual(missing._tag, 'HouseholdNotFoundError')
+  })
+)
+
+it.effect('persists the household across server restarts and does not seed over existing members', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const databasePath = path.join(directory, 'household.sqlite')
+    const expected = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const { httpUrl } = yield* makeServer({ demoMode: false, databasePath })
+        const http = yield* makeHttpClient(httpUrl)
+        const member = yield* http('hub.saveMember', { displayName: 'Member 1', colorToken: 'green' })
+        const settings = yield* http('hub.updateSettings', { ...defaultHubSettings, hubTitle: 'Example Hub' })
+        return { members: [member], settings, feeds: [], demoMode: true }
+      })
+    )
+    const { httpUrl } = yield* makeServer({ databasePath })
+    const http = yield* makeHttpClient(httpUrl)
+    const loaded = yield* http('hub.bootstrap', undefined)
+    assert.deepStrictEqual(loaded, expected)
+  }).pipe(Effect.provide(BunHttpServer.layerHttpServices))
 )
 
 it.effect('loads seeded events and supports event CRUD, day notes, sources, and sync over RPC', () =>
@@ -223,14 +307,19 @@ it.effect('broadcasts successful RPC mutations to both connected WebSocket subsc
     assert.deepEqual(secondCheckUpdate, checkUpdate)
 
     const http = yield* makeHttpClient(httpUrl)
+    const missingMember = yield* http('hub.deleteMember', { id: 'missing-member' }).pipe(Effect.flip)
+    assert.strictEqual(missingMember._tag, 'HouseholdNotFoundError')
     yield* http('calendar.createEvent', exampleEvent)
     yield* http('calendar.upsertDayNote', { dateIso: '2024-02-26', note: { text: 'Example note', strokes: [] } })
-    const updates = yield* Queue.takeN(firstUpdates, 2)
+    const member = yield* http('hub.saveMember', { displayName: 'Member 1', colorToken: 'blue' })
+    yield* second('hub.updateSettings', { ...defaultHubSettings, clockFormat: '24h' })
+    yield* first('hub.deleteMember', { id: member.id })
+    const updates = yield* Queue.takeN(firstUpdates, 5)
     assert.deepStrictEqual(
       Arr.map(updates, ({ scope }) => scope),
-      ['calendar', 'dayNote']
+      ['calendar', 'dayNote', 'household', 'household', 'household']
     )
-    const otherUpdates = yield* Queue.takeN(secondUpdates, 2)
+    const otherUpdates = yield* Queue.takeN(secondUpdates, 5)
     assert.deepStrictEqual(otherUpdates, updates)
   })
 )

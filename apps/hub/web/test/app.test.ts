@@ -9,6 +9,7 @@ import { App } from '../src/App.js'
 import { InkScratchpad, InkScratchpadMessage } from '../src/components/InkScratchpad.js'
 import { BoardPage, BoardPageMessage } from '../src/pages/BoardPage.js'
 import { AppRoute } from '../src/routes.js'
+import { defaultHubSettings } from '../src/rpc.js'
 import { AppServicesLayer } from '../src/services.js'
 import { hubTestApi } from './rpc-fixture.js'
 
@@ -22,11 +23,13 @@ const apiLayer = hubTestApi(
 )
 const services = AppServicesLayer.pipe(Layer.provideMerge(apiLayer))
 
-const renderRoute = (url: string) => {
+const renderRoute = (url: string, routeServices = services) => {
   const props = Router.currentRoute(AppRoute).pipe(
     Effect.map((route) => ({ route, todayIso: dateIso, offsetMinutes: 0, initialNowMs }))
   )
-  return HtmlServer.renderToHtml(App, props).pipe(Effect.provide([Router.static({ routes: AppRoute, url }), services]))
+  return HtmlServer.renderToHtml(App, props).pipe(
+    Effect.provide([Router.static({ routes: AppRoute, url }), routeServices])
+  )
 }
 
 it.effect('renders the home route and mounts the day ink scratchpad', () =>
@@ -73,6 +76,37 @@ it.effect('renders the wall board with its E-Ink control and pinned note', () =>
     assert.notInclude(page.html, 'xl:grid-cols-2')
     assert.notInclude(page.html, 'lg:text-5xl')
     assert.notInclude(page.html, 'lg:text-6xl')
+  })
+)
+
+it.effect('applies the stored title, 24-hour clock, E-Ink default, and visibility on the wall board', () =>
+  Effect.gen(function* () {
+    const configured = hubTestApi(
+      Effect.succeed({
+        'hub.bootstrap': () =>
+          Effect.succeed({
+            members: [],
+            feeds: [],
+            demoMode: false,
+            settings: {
+              ...defaultHubSettings,
+              hubTitle: 'Example Hub',
+              clockFormat: '24h',
+              defaultEink: true,
+              showPinnedNote: false,
+              showRemindersOnBoard: false,
+            },
+          }),
+        'calendar.getDayNote': () => Effect.die(new Error('Hidden note should not load')),
+        'checklists.list': () => Effect.die(new Error('Hidden reminders should not load')),
+      })
+    )
+    const page = yield* renderRoute('/board', AppServicesLayer.pipe(Layer.provideMerge(configured)))
+    assert.include(page.html, 'Example Hub')
+    assert.include(page.html, 'data-eink="true"')
+    assert.match(page.html, /aria-label="Current time">\d{2}:\d{2}<\/div>/u)
+    assert.notInclude(page.html, 'Pinned Note')
+    assert.notInclude(page.html, 'Pinned Reminders')
   })
 )
 

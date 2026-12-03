@@ -4,6 +4,7 @@ import { CalendarEvent } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
@@ -76,11 +77,8 @@ export const HomePage = Html.component({
   view: (h, model) => {
     const todayIso = h.props.todayIso
     const offsetMinutes = h.props.offsetMinutes
-    const members = Match.valueTags(h.queries.bootstrap, {
-      Initial: () => [],
-      Failure: () => [],
-      Success: ({ value }) => value.members,
-    })
+    const bootstrap = Predicate.isTagged(h.queries.bootstrap, 'Success') ? h.queries.bootstrap.value : undefined
+    const members = bootstrap?.members ?? []
     const events = Match.valueTags(h.queries.events, {
       Initial: () => [],
       Failure: () => [],
@@ -345,6 +343,7 @@ export const HomePage = Html.component({
     return renderAppShell({
       h,
       active: 'home',
+      hubTitle: Option.fromNullishOr(bootstrap?.settings.hubTitle),
       subtitle: 'Home & Daily Desk',
       content,
     })

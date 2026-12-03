@@ -12,11 +12,14 @@ import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Stream from 'effect/Stream'
 
 import { HubApi } from '../src/api.js'
-import { HubRpcGroup } from '../src/rpc.js'
+import { defaultHubSettings, HubRpcGroup } from '../src/rpc.js'
 
 const unexpected = Effect.die(new Error('Unexpected RPC call in test'))
 const defaults = HubRpcGroup.of({
-  'hub.bootstrap': () => Effect.succeed({ members: [], demoMode: false, feeds: [] }),
+  'hub.bootstrap': () => Effect.succeed({ members: [], settings: defaultHubSettings, demoMode: false, feeds: [] }),
+  'hub.saveMember': () => unexpected,
+  'hub.deleteMember': () => unexpected,
+  'hub.updateSettings': () => unexpected,
   'hub.subscribeUpdates': () => Stream.never,
   'calendar.listEvents': () => Effect.succeed([]),
   'calendar.getEvent': () => unexpected,

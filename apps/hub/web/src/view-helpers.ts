@@ -1,4 +1,4 @@
-import type { CalendarEvent, CalendarMember } from '@garage/calendar'
+import type { CalendarEvent, CalendarMember, TriggerSyncResponse } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Str from 'effect/String'
@@ -105,6 +105,11 @@ export const primaryAccentForEvent = (input: {
     Option.map((member) => memberAccentForToken(member.colorToken)),
     Option.getOrElse(() => SLATE)
   )
+
+export const syncSummary = ({ syncedSources, skippedSources }: TriggerSyncResponse): string =>
+  `Synced ${String(syncedSources)} ${syncedSources === 1 ? 'source' : 'sources'}${
+    skippedSources > 0 ? ` (${String(skippedSources)} skipped)` : ''
+  }`
 
 export const memberInitials = (displayName: string): string => {
   const words = Arr.filter(Str.split(' ')(Str.trim(displayName)), Str.isNonEmpty)

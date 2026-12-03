@@ -1,0 +1,422 @@
+import { Command, Head, UiSchema } from '@effect/ui'
+import { Html } from '@effect/ui/html'
+import { CalendarMember } from '@garage/calendar'
+import * as Arr from 'effect/Array'
+import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
+import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
+
+import {
+  DeleteMemberCommand,
+  GetBootstrap,
+  ListSources,
+  SaveMemberCommand,
+  TriggerSyncCommand,
+  UpdateHubSettingsCommand,
+} from '../api.js'
+import { renderAppShell } from '../components/AppShell.js'
+import { HubSettings, MemberColorToken } from '../rpc.js'
+import {
+  buildMemberWrite,
+  calendarSourceStatus,
+  memberColorLabels,
+  memberDraft,
+  MemberDraft,
+} from '../settings-helpers.js'
+import { memberAccentForToken, syncSummary } from '../view-helpers.js'
+
+const DisplayForm = HubSettings.mapFields((fields) => ({ ...fields, hubTitle: Schema.String }))
+const DisplayDraft = DisplayForm.mapFields((fields) => ({
+  hubTitle: Schema.optionalKey(fields.hubTitle),
+  clockFormat: Schema.optionalKey(fields.clockFormat),
+  defaultEink: Schema.optionalKey(fields.defaultEink),
+  showPinnedNote: Schema.optionalKey(fields.showPinnedNote),
+  showRemindersOnBoard: Schema.optionalKey(fields.showRemindersOnBoard),
+}))
+const Feedback = Schema.Struct({ message: Schema.String, failed: Schema.Boolean })
+
+const Message = UiSchema.TaggedEnum({
+  EditMember: { member: CalendarMember },
+  ResetMemberForm: {},
+  ChangedMemberName: { displayName: Schema.String },
+  ChangedMemberColor: { colorToken: MemberColorToken },
+  SaveMember: {},
+  SavedMember: {},
+  ConfirmDelete: { id: Schema.String },
+  CancelDelete: {},
+  DeleteMember: { id: Schema.String },
+  DeletedMember: { id: Schema.String },
+  MemberWriteFailed: { message: Schema.String },
+  ChangedDisplay: { fields: DisplayDraft },
+  SaveDisplay: { settings: DisplayForm },
+  SavedDisplay: {},
+  DisplayWriteFailed: { message: Schema.String },
+  SyncSources: {},
+  FinishedSync: { feedback: Feedback },
+})
+
+const card = 'paper-card flex flex-col gap-4 p-4 sm:p-6'
+const field = 'touch-target w-full rounded-lg border border-[#D3CAB9] bg-white px-3 py-2 disabled:opacity-60'
+const button =
+  'touch-target rounded-lg border border-[#D3CAB9] bg-white px-3 font-medium hover:bg-[#F3EFE8] disabled:opacity-60'
+const primary =
+  'touch-target rounded-lg bg-[#18181B] px-4 font-semibold text-white hover:bg-[#27272A] disabled:opacity-60'
+
+// @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
+export const SettingsPage = Html.component({
+  name: 'SettingsPage',
+  props: Schema.Struct({}),
+  model: Schema.Struct({
+    member: MemberDraft,
+    deleteId: Schema.Option(Schema.String),
+    display: DisplayDraft,
+    memberFeedback: Schema.Option(Feedback),
+    displayFeedback: Schema.Option(Feedback),
+    syncFeedback: Schema.Option(Feedback),
+  }),
+  message: Message,
+  queries: {
+    bootstrap: { query: GetBootstrap, args: () => ({}) },
+    sources: { query: ListSources, args: () => ({}) },
+  },
+}).make({
+  init: () => ({
+    member: memberDraft(),
+    deleteId: Option.none(),
+    display: {},
+    memberFeedback: Option.none(),
+    displayFeedback: Option.none(),
+    syncFeedback: Option.none(),
+  }),
+  update: ($, message) =>
+    Message.match(message, {
+      EditMember: ({ member }) =>
+        $.evolve({ member: memberDraft(member), deleteId: Option.none(), memberFeedback: Option.none() }),
+      ResetMemberForm: () => $.evolve({ member: memberDraft(), memberFeedback: Option.none() }),
+      ChangedMemberName: ({ displayName }) =>
+        $.evolve({ member: { ...$.model.member, displayName }, memberFeedback: Option.none() }),
+      ChangedMemberColor: ({ colorToken }) =>
+        $.evolve({ member: { ...$.model.member, colorToken }, memberFeedback: Option.none() }),
+      SaveMember: () =>
+        Option.match(buildMemberWrite($.model.member), {
+          onNone: () => $.evolve({ memberFeedback: Option.some({ failed: true, message: 'Enter a name.' }) }),
+          onSome: (write) =>
+            $.evolve({ memberFeedback: Option.none() }).run(
+              SaveMemberCommand.make(write).pipe(
+                Command.match({
+                  onSuccess: () => Message.SavedMember(),
+                  onFailure: (error) => Message.MemberWriteFailed({ message: error.message }),
+                }),
+                Command.afterRefetch('5 seconds')
+              )
+            ),
+        }),
+      SavedMember: () =>
+        $.evolve({ member: memberDraft(), memberFeedback: Option.some({ failed: false, message: 'Member saved.' }) }),
+      ConfirmDelete: ({ id }) => $.evolve({ deleteId: Option.some(id), memberFeedback: Option.none() }),
+      CancelDelete: () => $.evolve({ deleteId: Option.none() }),
+      DeleteMember: ({ id }) =>
+        $.run(
+          DeleteMemberCommand.make({ id }).pipe(
+            Command.match({
+              onSuccess: () => Message.DeletedMember({ id }),
+              onFailure: (error) => Message.MemberWriteFailed({ message: error.message }),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        ),
+      DeletedMember: ({ id }) =>
+        $.evolve({
+          member: $.model.member.id === id ? memberDraft() : $.model.member,
+          deleteId: Option.none(),
+          memberFeedback: Option.some({ failed: false, message: 'Member deleted.' }),
+        }),
+      MemberWriteFailed: ({ message }) => $.evolve({ memberFeedback: Option.some({ failed: true, message }) }),
+      ChangedDisplay: ({ fields }) =>
+        $.evolve({ display: { ...$.model.display, ...fields }, displayFeedback: Option.none() }),
+      SaveDisplay: ({ settings }) => {
+        const hubTitle = Str.trim(settings.hubTitle)
+        if (!Str.isNonEmpty(hubTitle)) {
+          return $.evolve({ displayFeedback: Option.some({ failed: true, message: 'Enter a Hub display title.' }) })
+        }
+        return $.evolve({ displayFeedback: Option.none() }).run(
+          UpdateHubSettingsCommand.make({ ...settings, hubTitle }).pipe(
+            Command.match({
+              onSuccess: () => Message.SavedDisplay(),
+              onFailure: (error) => Message.DisplayWriteFailed({ message: error.message }),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        )
+      },
+      SavedDisplay: () =>
+        $.evolve({ display: {}, displayFeedback: Option.some({ failed: false, message: 'Display settings saved.' }) }),
+      DisplayWriteFailed: ({ message }) => $.evolve({ displayFeedback: Option.some({ failed: true, message }) }),
+      SyncSources: () =>
+        $.evolve({ syncFeedback: Option.none() }).run(
+          TriggerSyncCommand.make({}).pipe(
+            Command.match({
+              onSuccess: (result) =>
+                Message.FinishedSync({ feedback: { failed: false, message: syncSummary(result) } }),
+              onFailure: (error) => Message.FinishedSync({ feedback: { failed: true, message: error.message } }),
+            })
+          )
+        ),
+      FinishedSync: ({ feedback }) => $.evolve({ syncFeedback: Option.some(feedback) }),
+    }),
+  head: () => [Head.title('Settings')],
+  view: (h, model) => {
+    const bootstrap = h.queries.bootstrap
+    const metadata = Predicate.isTagged(bootstrap, 'Success') ? bootstrap.value : undefined
+    const memberBusy = h.isRunning(SaveMemberCommand) || h.isRunning(DeleteMemberCommand)
+    const displayBusy = h.isRunning(UpdateHubSettingsCommand)
+    const syncing = h.isRunning(TriggerSyncCommand)
+    const editingMember = model.member.id !== undefined
+    const confirmingId = Option.getOrUndefined(model.deleteId)
+    const display = metadata === undefined ? undefined : { ...metadata.settings, ...model.display }
+
+    const feedback = (result: Option.Option<typeof Feedback.Type>) =>
+      Option.match(result, {
+        onNone: () => undefined,
+        onSome: ({ message, failed }) =>
+          h.p
+            .attr('role', failed ? 'alert' : 'status')
+            .class(failed ? 'text-sm text-[#8C3B22]' : 'text-sm text-[#2F573D]')
+            .children(message),
+      })
+    const heading = (title: string) => h.h2.class('text-xl font-semibold tracking-tight').children(title)
+    const toggle = (label: string, checked: boolean, change: (value: boolean) => typeof DisplayDraft.Type) =>
+      h.label.class('touch-target flex w-fit cursor-pointer items-center gap-3 py-2').children(
+        h.input
+          .attr('type', 'checkbox')
+          .class('size-5 accent-[#18181B]')
+          .checked(checked)
+          .disabled(displayBusy)
+          .on('change', ({ checked: enabled }) => Message.ChangedDisplay({ fields: change(enabled) })),
+        label
+      )
+
+    const content = h.div.class('mx-auto flex max-w-3xl flex-col gap-5').children(
+      h.h1.class('text-3xl font-bold tracking-tight').children('Settings'),
+      metadata === undefined &&
+        h.p
+          .attr('role', 'status')
+          .class('text-sm text-[#52525B]')
+          .children(
+            Predicate.isTagged(bootstrap, 'Failure')
+              ? 'Could not load household settings. Try refreshing the page.'
+              : 'Loading household settings…'
+          ),
+      h.section.class(card).children(
+        heading('Family Members'),
+        metadata !== undefined &&
+          (Arr.isReadonlyArrayEmpty(metadata.members)
+            ? h.p.class('text-sm text-[#52525B]').children('No family members yet. Add one to label calendar events.')
+            : h.ul.class('divide-y divide-[#E7E2D8] border-y border-[#E7E2D8]').children(
+                Arr.map(metadata.members, (member) =>
+                  h.li
+                    .key(member.id)
+                    .class('flex flex-wrap items-center justify-between gap-2 py-2 text-sm')
+                    .children(
+                      h.span
+                        .class('flex min-w-0 items-center gap-2 break-words font-semibold')
+                        .children(
+                          h.span
+                            .class('size-3 shrink-0 rounded-full')
+                            .style({ backgroundColor: memberAccentForToken(member.colorToken).dotHex }),
+                          member.displayName
+                        ),
+                      confirmingId === member.id
+                        ? h.div.class('flex flex-wrap items-center gap-2').children(
+                            h.span.class('text-[#52525B]').children('Remove from the Hub? Calendar events stay.'),
+                            h.button
+                              .attr('type', 'button')
+                              .class(button)
+                              .disabled(memberBusy)
+                              .on('click', Message.CancelDelete())
+                              .children('Cancel'),
+                            h.button
+                              .attr('type', 'button')
+                              .class(button)
+                              .disabled(memberBusy)
+                              .on('click', Message.DeleteMember({ id: member.id }))
+                              .children('Confirm Delete')
+                          )
+                        : h.div.class('flex gap-2').children(
+                            h.button
+                              .attr('type', 'button')
+                              .attr('aria-label', `Edit ${member.displayName}`)
+                              .class(button)
+                              .disabled(memberBusy)
+                              .on('click', Message.EditMember({ member }))
+                              .children('Edit'),
+                            h.button
+                              .attr('type', 'button')
+                              .attr('aria-label', `Delete ${member.displayName}`)
+                              .class(button)
+                              .disabled(memberBusy)
+                              .on('click', Message.ConfirmDelete({ id: member.id }))
+                              .children('Delete')
+                          )
+                    )
+                )
+              )),
+        metadata !== undefined &&
+          h.form
+            .class('paper-inset flex flex-col gap-3 p-4 text-sm')
+            .on('submit', Message.SaveMember(), { preventDefault: true })
+            .children(
+              h.h3.class('font-semibold').children(editingMember ? 'Edit Member' : 'Add Member'),
+              h.label.class('grid gap-1.5').children(
+                'Name',
+                h.input
+                  .attr('type', 'text')
+                  .class(field)
+                  .value(model.member.displayName)
+                  .disabled(memberBusy)
+                  .on('input', ({ value }) => Message.ChangedMemberName({ displayName: value }))
+              ),
+              h.fieldset.children(
+                h.legend.class('mb-1.5').children('Color'),
+                h.div.class('flex flex-wrap gap-2').children(
+                  Arr.map(MemberColorToken.literals, (colorToken) => {
+                    const accent = memberAccentForToken(colorToken)
+                    const selected = model.member.colorToken === colorToken
+                    return h.button
+                      .key(colorToken)
+                      .attr('type', 'button')
+                      .class(`${button} inline-flex items-center gap-2`)
+                      .style({
+                        backgroundColor: selected ? accent.badgeBg : undefined,
+                        borderColor: selected ? accent.dotHex : undefined,
+                      })
+                      .attr('aria-pressed', selected ? 'true' : 'false')
+                      .disabled(memberBusy)
+                      .on('click', Message.ChangedMemberColor({ colorToken }))
+                      .children(
+                        h.span.class('size-3 rounded-full').style({ backgroundColor: accent.dotHex }),
+                        memberColorLabels[colorToken]
+                      )
+                  })
+                )
+              ),
+              h.div.class('flex flex-wrap gap-2').children(
+                h.button
+                  .attr('type', 'submit')
+                  .class(primary)
+                  .disabled(memberBusy || confirmingId !== undefined)
+                  .children(editingMember ? 'Save Member' : 'Add Member'),
+                editingMember &&
+                  h.button
+                    .attr('type', 'button')
+                    .class(button)
+                    .disabled(memberBusy)
+                    .on('click', Message.ResetMemberForm())
+                    .children('Cancel Edit')
+              )
+            ),
+        feedback(model.memberFeedback)
+      ),
+      h.section.class(card).children(
+        heading('Hub & Wall Board Settings'),
+        display !== undefined &&
+          h.form
+            .class('flex flex-col gap-4 text-sm')
+            .on('submit', Message.SaveDisplay({ settings: display }), { preventDefault: true })
+            .children(
+              h.div.class('grid gap-3 sm:grid-cols-2').children(
+                h.label.class('grid gap-1.5').children(
+                  'Hub display title',
+                  h.input
+                    .attr('type', 'text')
+                    .class(field)
+                    .value(display.hubTitle)
+                    .disabled(displayBusy)
+                    .on('input', ({ value }) => Message.ChangedDisplay({ fields: { hubTitle: value } }))
+                ),
+                h.label.class('grid gap-1.5').children(
+                  'Clock format',
+                  h.select
+                    .class(field)
+                    .disabled(displayBusy)
+                    .on('change', ({ value }) =>
+                      Message.ChangedDisplay({ fields: { clockFormat: value === '24h' ? '24h' : '12h' } })
+                    )
+                    .children(
+                      h.option
+                        .attr('value', '12h')
+                        .selected(display.clockFormat === '12h')
+                        .children('12-hour'),
+                      h.option
+                        .attr('value', '24h')
+                        .selected(display.clockFormat === '24h')
+                        .children('24-hour')
+                    )
+                )
+              ),
+              h.div.class('divide-y divide-[#E7E2D8] border-y border-[#E7E2D8]').children(
+                toggle('Default Wall Board E-Ink mode', display.defaultEink, (defaultEink) => ({ defaultEink })),
+                toggle('Show Pinned Note on Wall Board', display.showPinnedNote, (showPinnedNote) => ({
+                  showPinnedNote,
+                })),
+                toggle('Show Daily Reminders on Wall Board', display.showRemindersOnBoard, (showRemindersOnBoard) => ({
+                  showRemindersOnBoard,
+                }))
+              ),
+              h.button
+                .attr('type', 'submit')
+                .class(`${primary} self-start`)
+                .disabled(displayBusy)
+                .children('Save Display Settings'),
+              feedback(model.displayFeedback)
+            )
+      ),
+      h.section.class(card).children(
+        h.div.class('flex flex-wrap items-center justify-between gap-2').children(
+          heading('Calendar Sources'),
+          h.button
+            .attr('type', 'button')
+            .class(button)
+            .disabled(syncing)
+            .on('click', Message.SyncSources())
+            .children(syncing ? 'Syncing…' : 'Sync Now')
+        ),
+        Match.valueTags(h.queries.sources, {
+          Initial: () =>
+            h.p.attr('role', 'status').class('text-sm text-[#52525B]').children('Loading calendar sources…'),
+          Failure: () =>
+            h.p.attr('role', 'alert').class('text-sm text-[#8C3B22]').children('Could not load calendar sources.'),
+          Success: ({ value }) =>
+            Arr.isReadonlyArrayEmpty(value)
+              ? h.p.class('text-sm text-[#52525B]').children('No calendar sources are configured.')
+              : h.ul.class('divide-y divide-[#E7E2D8] border-y border-[#E7E2D8]').children(
+                  Arr.map(value, (source) =>
+                    h.li
+                      .key(source.id)
+                      .class('flex flex-wrap items-center justify-between gap-2 py-3 text-sm')
+                      .children(
+                        h.span.class('font-semibold').children(source.name),
+                        h.span
+                          .class('rounded-full bg-[#F3EFE8] px-3 py-1 text-xs font-medium')
+                          .children(calendarSourceStatus(source))
+                      )
+                  )
+                ),
+        }),
+        h.p
+          .class('text-sm text-[#52525B]')
+          .children('Configure Google Calendar OAuth credentials in NixOS or with environment variables.'),
+        feedback(model.syncFeedback)
+      )
+    )
+    return renderAppShell({
+      h,
+      active: 'settings',
+      hubTitle: Option.fromNullishOr(metadata?.settings.hubTitle),
+      subtitle: 'Household & Display',
+      content,
+    })
+  },
+})

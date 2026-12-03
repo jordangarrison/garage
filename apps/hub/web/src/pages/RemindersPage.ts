@@ -4,9 +4,10 @@ import { Checklist } from '@garage/checklists'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 
-import { ListChecklists } from '../api.js'
+import { GetBootstrap, ListChecklists } from '../api.js'
 import { addDaysIso, formatDayLong, mondayOfWeek } from '../calendar-math.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { ChecklistCard } from '../components/ChecklistCard.js'
@@ -31,6 +32,7 @@ export const RemindersPage = Html.component({
   }),
   message: Message,
   queries: {
+    bootstrap: { query: GetBootstrap, args: () => ({}) },
     checklists: { query: ListChecklists, args: () => ({}) },
   },
 }).make({
@@ -105,6 +107,15 @@ export const RemindersPage = Html.component({
         onSome: ({ checklist }) => ChecklistEditor(h, { props: { checklist }, onEmit: () => Message.ClosedEditor() }),
       })
     )
-    return renderAppShell({ h, active: 'reminders', subtitle: 'Weekly Checklists', content })
+    const bootstrap = h.queries.bootstrap
+    return renderAppShell({
+      h,
+      active: 'reminders',
+      hubTitle: Predicate.isTagged(bootstrap, 'Success')
+        ? Option.some(bootstrap.value.settings.hubTitle)
+        : Option.none(),
+      subtitle: 'Weekly Checklists',
+      content,
+    })
   },
 })

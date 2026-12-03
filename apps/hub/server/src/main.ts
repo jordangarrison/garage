@@ -23,6 +23,7 @@ import * as Str from 'effect/String'
 import { hubConfig } from './config.js'
 import { HubEventBus } from './events.js'
 import { externalFeedDisabled } from './feed.js'
+import { HouseholdRepo, seedDemoHousehold } from './household.js'
 import { buildHubRouter } from './server.js'
 
 const app = Effect.gen(function* () {
@@ -33,10 +34,10 @@ const app = Effect.gen(function* () {
     yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true })
   }
 
-  const repos = Layer.merge(CalendarRepo.layer, ChecklistRepo.layer).pipe(
+  const repos = Layer.mergeAll(CalendarRepo.layer, ChecklistRepo.layer, HouseholdRepo.layer).pipe(
     Layer.provide([SqliteClient.layer({ filename: databasePath }), SecureRandom.layerWebCrypto])
   )
-  const seedDemo = Effect.andThen(seedDemoCalendar(), seedDemoChecklists())
+  const seedDemo = seedDemoCalendar().pipe(Effect.andThen(seedDemoChecklists()), Effect.andThen(seedDemoHousehold()))
   const storage = Layer.effectDiscard(demoMode ? seedDemo : Effect.void).pipe(Layer.provideMerge(repos))
   const sync = Option.match(googleAccessToken, {
     onNone: () => calendarSyncDisabled,

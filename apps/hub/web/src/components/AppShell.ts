@@ -1,12 +1,15 @@
 import type { View } from '@effect/ui'
 import type { Html } from '@effect/ui/html'
+import * as Option from 'effect/Option'
 
 import { AppRoute } from '../routes.js'
+import { defaultHubSettings } from '../rpc.js'
 
 const homeHref = AppRoute.print(AppRoute.Home())
 const calendarHref = AppRoute.print(AppRoute.Calendar())
 const remindersHref = AppRoute.print(AppRoute.Reminders())
 const boardHref = AppRoute.print(AppRoute.Board())
+const settingsHref = AppRoute.print(AppRoute.Settings())
 
 const navLinkClass = (isActive: boolean): string =>
   isActive
@@ -20,13 +23,15 @@ const mobileTabClass = (isActive: boolean): string =>
 
 export interface AppShellInput<Msg, R> {
   readonly h: Html.Tags<Msg>
-  readonly active: 'home' | 'calendar' | 'reminders'
+  readonly active: 'home' | 'calendar' | 'reminders' | 'settings'
+  readonly hubTitle: Option.Option<string>
   readonly subtitle: string
   readonly content: View.Input<Msg, R>
 }
 
 export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
   const { active, content, h, subtitle } = input
+  const hubTitle = Option.getOrElse(input.hubTitle, () => defaultHubSettings.hubTitle)
   return h.div.class('min-h-screen bg-[#FAF8F5] text-[#18181B]').children(
     h.header.class('sticky top-0 z-20 border-b border-[#E7E2D8] bg-[#FAF8F5]/95 backdrop-blur-xs').children(
       h.div.class('mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8').children(
@@ -42,9 +47,9 @@ export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
                 .attr('aria-hidden', 'true')
                 .children('H'),
               h.span
-                .class('flex flex-col')
+                .class('flex min-w-0 flex-col')
                 .children(
-                  h.span.class('text-base font-semibold tracking-tight text-[#18181B]').children('Hub'),
+                  h.span.class('break-words text-base font-semibold tracking-tight text-[#18181B]').children(hubTitle),
                   h.span.class('text-xs text-[#71717A]').children(subtitle)
                 )
             )
@@ -68,6 +73,11 @@ export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
               .attr('aria-current', active === 'reminders' ? 'page' : undefined)
               .class(navLinkClass(active === 'reminders'))
               .children('Reminders'),
+            h.a
+              .attr('href', settingsHref)
+              .attr('aria-current', active === 'settings' ? 'page' : undefined)
+              .class(navLinkClass(active === 'settings'))
+              .children('Settings'),
             h.a
               .attr('href', boardHref)
               .class(
@@ -97,7 +107,12 @@ export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
           .attr('aria-current', active === 'reminders' ? 'page' : undefined)
           .class(mobileTabClass(active === 'reminders'))
           .children('Reminders'),
-        h.a.attr('href', boardHref).class(mobileTabClass(false)).children('Board')
+        h.a.attr('href', boardHref).class(mobileTabClass(false)).children('Board'),
+        h.a
+          .attr('href', settingsHref)
+          .attr('aria-current', active === 'settings' ? 'page' : undefined)
+          .class(mobileTabClass(active === 'settings'))
+          .children('Settings')
       )
   )
 }

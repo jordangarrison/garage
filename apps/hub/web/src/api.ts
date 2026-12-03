@@ -1,5 +1,5 @@
 import { Command, Query } from '@effect/ui'
-import { DayNote, ListEventsResponse, ListSourcesResponse } from '@garage/calendar'
+import { CalendarMember, DayNote, ListEventsResponse, ListSourcesResponse, TriggerSyncResponse } from '@garage/calendar'
 import type { CalendarEventWrite, DayNoteWrite, EventRange } from '@garage/calendar'
 import {
   Checklist,
@@ -20,7 +20,9 @@ import * as Schema from 'effect/Schema'
 
 import { setWeekCheck } from './checklist-helpers.js'
 import { HubApiError } from './errors.js'
-import { HubBootstrap, HubRpcGroup } from './rpc.js'
+import { HubBootstrap, HubRpcGroup, HubSettings, MemberWrite } from './rpc.js'
+
+export const BootstrapTag = Query.Tag('hub/bootstrap')
 
 export const CalendarEventsTag = Query.Tag('hub/calendar-events')
 export const DayNotesTag = Query.Tag('hub/day-notes')
@@ -41,6 +43,21 @@ export class HubApi extends Context.Service<HubApi>()('@garage/hub-web/api/HubAp
         Effect.mapError(apiError('load hub bootstrap')),
         Effect.withSpan('hubWeb.getBootstrap')
       ),
+      saveMember: (write: typeof MemberWrite.Type) =>
+        client('hub.saveMember', write).pipe(
+          Effect.mapError(apiError('save family member')),
+          Effect.withSpan('hubWeb.saveMember')
+        ),
+      deleteMember: (id: string) =>
+        client('hub.deleteMember', { id }).pipe(
+          Effect.mapError(apiError('delete family member')),
+          Effect.withSpan('hubWeb.deleteMember')
+        ),
+      updateSettings: (settings: HubSettings) =>
+        client('hub.updateSettings', settings).pipe(
+          Effect.mapError(apiError('save hub settings')),
+          Effect.withSpan('hubWeb.updateSettings')
+        ),
       listEvents: (range: EventRange) =>
         client('calendar.listEvents', range).pipe(
           Effect.mapError(apiError('load calendar events')),
@@ -132,6 +149,7 @@ export class GetBootstrap extends Query.Service<GetBootstrap>()('hub/GetBootstra
   success: HubBootstrap,
   error: HubApiError,
   staleTime: Duration.minutes(5),
+  tags: [BootstrapTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -277,6 +295,53 @@ export class DeleteChecklistCommand extends Command.Service<DeleteChecklistComma
       return ({ id }) => api.deleteChecklist(id)
     })
   )
+}
+
+export class TriggerSyncCommand extends Command.Service<TriggerSyncCommand>()('hub/TriggerSync', {
+  args: {},
+  success: TriggerSyncResponse,
+  error: HubApiError,
+  mode: 'switch',
+  invalidates: () => [CalendarEventsTag, CalendarSourcesTag],
+}) {
+  static readonly layer = this.toLayer(Effect.map(HubApi, (api) => () => api.triggerSync))
+}
+
+export class SaveMemberCommand extends Command.Service<SaveMemberCommand>()('hub/SaveMember', {
+  args: MemberWrite.fields,
+  success: CalendarMember,
+  error: HubApiError,
+  mode: 'queue',
+  invalidates: () => [BootstrapTag],
+}) {
+  static readonly layer = this.toLayer(Effect.map(HubApi, (api) => api.saveMember))
+}
+
+export class DeleteMemberCommand extends Command.Service<DeleteMemberCommand>()('hub/DeleteMember', {
+  args: { id: Schema.NonEmptyString },
+  success: Schema.Void,
+  error: HubApiError,
+  mode: 'queue',
+  invalidates: () => [BootstrapTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      HubApi,
+      (api) =>
+        ({ id }) =>
+          api.deleteMember(id)
+    )
+  )
+}
+
+export class UpdateHubSettingsCommand extends Command.Service<UpdateHubSettingsCommand>()('hub/UpdateSettings', {
+  args: HubSettings.fields,
+  success: HubSettings,
+  error: HubApiError,
+  mode: 'queue',
+  invalidates: () => [BootstrapTag],
+}) {
+  static readonly layer = this.toLayer(Effect.map(HubApi, (api) => api.updateSettings))
 }
 
 export const HubQueriesLayer = Layer.mergeAll(

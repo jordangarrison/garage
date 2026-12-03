@@ -7,6 +7,7 @@ import * as Order from 'effect/Order'
 import * as Str from 'effect/String'
 
 import type { CalendarViewMode } from './routes.js'
+import type { HubSettings } from './rpc.js'
 
 export const MILLIS_PER_MINUTE = 60_000
 export const MILLIS_PER_HOUR = 3_600_000
@@ -358,10 +359,17 @@ export const eventsForDate = (input: {
   })
 }
 
-export const formatClock12h = (input: { readonly epochMs: number; readonly offsetMinutes: number }): string =>
+export const formatClock = (input: {
+  readonly epochMs: number
+  readonly offsetMinutes: number
+  readonly clockFormat?: HubSettings['clockFormat']
+}): string =>
   DateTime.make(input.epochMs + input.offsetMinutes * MILLIS_PER_MINUTE).pipe(
     Option.map((dt) => {
       const parts = DateTime.toPartsUtc(dt)
+      if (input.clockFormat === '24h') {
+        return `${pad2(parts.hour)}:${pad2(parts.minute)}`
+      }
       const meridiem = parts.hour >= 12 ? 'PM' : 'AM'
       const hour12 = parts.hour % 12 === 0 ? 12 : parts.hour % 12
       return `${String(hour12)}:${pad2(parts.minute)} ${meridiem}`
@@ -369,12 +377,16 @@ export const formatClock12h = (input: { readonly epochMs: number; readonly offse
     Option.getOrElse(() => '--:--')
   )
 
-export const formatTimeRange = (input: { readonly event: CalendarEvent; readonly offsetMinutes?: number }): string => {
+export const formatTimeRange = (input: {
+  readonly event: CalendarEvent
+  readonly offsetMinutes?: number
+  readonly clockFormat?: HubSettings['clockFormat']
+}): string => {
   if (input.event.allDay) {
     return 'All day'
   }
-  const offsetMinutes = input.offsetMinutes ?? 0
-  return `${formatClock12h({ epochMs: input.event.startAtMs, offsetMinutes })} – ${formatClock12h({ epochMs: input.event.endAtMs, offsetMinutes })}`
+  const options = { offsetMinutes: input.offsetMinutes ?? 0, clockFormat: input.clockFormat ?? '12h' }
+  return `${formatClock({ ...options, epochMs: input.event.startAtMs })} – ${formatClock({ ...options, epochMs: input.event.endAtMs })}`
 }
 
 export const formatDayLong = (dateIso: string): string =>

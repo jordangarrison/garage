@@ -17,6 +17,7 @@ export const AppRoute = Route.union({
   }),
   Reminders: Route.make('/reminders'),
   Board: Route.make('/board'),
+  Settings: Route.make('/settings'),
   NotFound: Route.make('/*'),
 })
 

@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 
 import { HubApi } from '../src/api.js'
+import { defaultHubSettings } from '../src/rpc.js'
 import { hubTestApi } from './rpc-fixture.js'
 
 const eventWrite = CalendarEventWrite.make({
@@ -19,7 +20,12 @@ const event = { ...eventWrite, id: 'sample/event', sourceId: 'local', externalId
 const edited = { ...eventWrite, title: 'Updated example' }
 const dayNote = DayNoteWrite.make({ text: 'Example note', strokes: [[{ x: 0.2, y: 0.3 }]] })
 const savedNote = { ...dayNote, dateIso: '2026-12-05', updatedAtMs: 300 }
-const bootstrap = { members: [], demoMode: false, feeds: [{ id: 'sample-feed', title: 'Example item' }] }
+const bootstrap = {
+  members: [],
+  settings: defaultHubSettings,
+  demoMode: false,
+  feeds: [{ id: 'sample-feed', title: 'Example item' }],
+}
 const sources = ListSourcesResponse.make([
   { id: 'local', name: 'Local', provider: 'local', lastSyncAt: null, isActive: true },
 ])

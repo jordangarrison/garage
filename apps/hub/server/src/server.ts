@@ -11,6 +11,7 @@ import * as Str from 'effect/String'
 
 import { HubApi } from './api.js'
 import { HubEventBus } from './events.js'
+import { HouseholdRepo } from './household.js'
 import { hubRpcRoutes } from './rpc.js'
 
 const hubMetaHandlers = (demoMode: boolean) =>
@@ -95,9 +96,11 @@ const staticRoutes = (webDist: string) =>
 
 export const buildHubRouter = ({ demoMode, webDist }: { demoMode: boolean; webDist: Option.Option<string> }) =>
   Layer.unwrap(
-    Effect.map(HubEventBus, (bus) => {
+    Effect.gen(function* () {
+      const bus = yield* HubEventBus
+      const household = yield* HouseholdRepo
       const api = HttpApiBuilder.layer(HubApi).pipe(Layer.provide(hubMetaHandlers(demoMode)))
-      const routes = Layer.merge(api, hubRpcRoutes({ demoMode, bus }))
+      const routes = Layer.merge(api, hubRpcRoutes({ demoMode, bus, household }))
       return Option.isSome(webDist) ? Layer.merge(routes, staticRoutes(webDist.value)) : routes
     })
   )
