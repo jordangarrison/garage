@@ -132,3 +132,193 @@ it.effect('pulls cancellations incrementally and rejects an incomplete batch', (
     assert.instanceOf(failure, CalendarSyncError)
   }).pipe(Effect.provide(googleLayer))
 )
+
+const shapeSource = { ...configured, syncToken: null } satisfies CalendarSource
+
+const shapeLayer = (body: unknown) => {
+  const http = HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      assert.strictEqual(url.pathname, '/calendar/v3/calendars/demo-calendar/events')
+      assert.strictEqual(request.headers.authorization, 'Bearer sample-access-token')
+      assert.isNull(url.searchParams.get('syncToken'))
+      return HttpClientResponse.fromWeb(request, Response.json(body))
+    })
+  )
+  return CalendarSyncProvider.layer.pipe(
+    Layer.provide([
+      repoLayer,
+      Layer.succeed(HttpClient.HttpClient, http),
+      googleCalendarAccessTokenLayer({ accessToken: Redacted.make('sample-access-token') }),
+    ])
+  )
+}
+
+const pullShapes = (body: unknown) =>
+  Effect.gen(function* () {
+    const google = yield* CalendarSyncProvider
+    return yield* google.pull(shapeSource)
+  }).pipe(Effect.provide(shapeLayer(body)))
+
+const finishedPage = (items: ReadonlyArray<unknown>) => ({
+  items,
+  nextSyncToken: 'cursor-shapes',
+})
+
+it.effect('normalizes a zero-duration timed event to one minute', () =>
+  Effect.gen(function* () {
+    const startAtMs = Date.parse('2025-01-02T12:00:00Z')
+    const batch = yield* pullShapes(
+      finishedPage([
+        {
+          id: 'demo-zero',
+          summary: 'Check in',
+          start: { dateTime: '2025-01-02T12:00:00Z' },
+          end: { dateTime: '2025-01-02T12:00:00Z' },
+        },
+      ])
+    )
+    assert.deepStrictEqual(
+      batch,
+      Option.some({
+        mode: 'replace',
+        syncToken: 'cursor-shapes',
+        changes: [
+          {
+            kind: 'upsert',
+            externalId: 'demo-zero',
+            event: {
+              title: 'Check in',
+              startAtMs,
+              endAtMs: startAtMs + 60_000,
+              allDay: false,
+              description: '',
+              location: '',
+              memberIds: [],
+            },
+          },
+        ],
+      })
+    )
+  })
+)
+
+it.effect('normalizes a same-day all-day event to one day', () =>
+  Effect.gen(function* () {
+    const startAtMs = Date.parse('2025-01-02T00:00:00Z')
+    const batch = yield* pullShapes(
+      finishedPage([
+        {
+          id: 'demo-milestone',
+          summary: 'Milestone',
+          start: { date: '2025-01-02' },
+          end: { date: '2025-01-02' },
+        },
+      ])
+    )
+    assert.deepStrictEqual(
+      batch,
+      Option.some({
+        mode: 'replace',
+        syncToken: 'cursor-shapes',
+        changes: [
+          {
+            kind: 'upsert',
+            externalId: 'demo-milestone',
+            event: {
+              title: 'Milestone',
+              startAtMs,
+              endAtMs: startAtMs + 86_400_000,
+              allDay: true,
+              description: '',
+              location: '',
+              memberIds: [],
+            },
+          },
+        ],
+      })
+    )
+  })
+)
+
+it.effect('defaults null summary, description, and location', () =>
+  Effect.gen(function* () {
+    const startAtMs = Date.parse('2025-01-02T12:00:00Z')
+    const batch = yield* pullShapes({
+      items: [
+        {
+          id: 'demo-nulls',
+          status: null,
+          summary: null,
+          description: null,
+          location: null,
+          start: { date: null, dateTime: '2025-01-02T12:00:00Z' },
+          end: { date: null, dateTime: '2025-01-02T13:00:00Z' },
+        },
+      ],
+      nextPageToken: null,
+      nextSyncToken: 'cursor-shapes',
+    })
+    assert.deepStrictEqual(
+      batch,
+      Option.some({
+        mode: 'replace',
+        syncToken: 'cursor-shapes',
+        changes: [
+          {
+            kind: 'upsert',
+            externalId: 'demo-nulls',
+            event: {
+              title: 'Untitled event',
+              startAtMs,
+              endAtMs: startAtMs + 3_600_000,
+              allDay: false,
+              description: '',
+              location: '',
+              memberIds: [],
+            },
+          },
+        ],
+      })
+    )
+  })
+)
+
+it.effect('skips a stub event that has no start or end without failing sibling events', () =>
+  Effect.gen(function* () {
+    const startAtMs = Date.parse('2025-01-02T15:00:00Z')
+    const batch = yield* pullShapes(
+      finishedPage([
+        { id: 'demo-stub', summary: 'Private hold' },
+        { id: 'demo-null-time', summary: 'Null hold', start: null, end: null },
+        {
+          id: 'demo-ok',
+          summary: 'School pickup',
+          start: { dateTime: '2025-01-02T15:00:00Z' },
+          end: { dateTime: '2025-01-02T15:30:00Z' },
+        },
+      ])
+    )
+    assert.deepStrictEqual(
+      batch,
+      Option.some({
+        mode: 'replace',
+        syncToken: 'cursor-shapes',
+        changes: [
+          {
+            kind: 'upsert',
+            externalId: 'demo-ok',
+            event: {
+              title: 'School pickup',
+              startAtMs,
+              endAtMs: startAtMs + 1_800_000,
+              allDay: false,
+              description: '',
+              location: '',
+              memberIds: [],
+            },
+          },
+        ],
+      })
+    )
+  })
+)

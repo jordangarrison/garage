@@ -31,54 +31,84 @@ import { CalendarEventWrite, DateIso } from './schema.js'
 import type { CalendarSource } from './schema.js'
 
 const GoogleTime = Schema.Struct({
-  date: Schema.optionalKey(DateIso),
-  dateTime: Schema.optionalKey(Schema.String.check(Schema.isPattern(/(?:Z|[+-]\d{2}:\d{2})$/u))),
+  date: DateIso.pipe(Schema.NullOr, Schema.optionalKey),
+  dateTime: Schema.String.check(Schema.isPattern(/(?:Z|[+-]\d{2}:\d{2})$/u)).pipe(Schema.NullOr, Schema.optionalKey),
 })
 
 const GoogleEvent = Schema.Struct({
   id: Schema.NonEmptyString,
-  status: Schema.optionalKey(Schema.String),
-  summary: Schema.optionalKey(Schema.String),
-  description: Schema.optionalKey(Schema.String),
-  location: Schema.optionalKey(Schema.String),
-  start: Schema.optionalKey(GoogleTime),
-  end: Schema.optionalKey(GoogleTime),
+  status: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+  summary: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+  description: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+  location: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+  start: GoogleTime.pipe(Schema.NullOr, Schema.optionalKey),
+  end: GoogleTime.pipe(Schema.NullOr, Schema.optionalKey),
 })
 
 const GooglePage = Schema.Struct({
-  items: GoogleEvent.pipe(Schema.Array, Schema.optionalKey),
-  nextPageToken: Schema.optionalKey(Schema.NonEmptyString),
-  nextSyncToken: Schema.optionalKey(Schema.NonEmptyString),
+  items: GoogleEvent.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
+  nextPageToken: Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey),
+  nextSyncToken: Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey),
 })
 
-const toMillis = (input: typeof GoogleTime.Type) =>
-  Option.fromUndefinedOr(input.date ?? input.dateTime).pipe(
-    Option.flatMap(DateTime.make),
-    Option.map(DateTime.toEpochMillis),
-    Option.getOrUndefined
-  )
+const millisPerDay = 86_400_000
+const millisPerMinute = 60_000
+
+interface EventBounds {
+  readonly startAtMs: number
+  readonly endAtMs: number
+  readonly allDay: boolean
+}
+
+const epochMillis = (value: typeof GoogleTime.Type.date) =>
+  Option.fromNullishOr(value).pipe(Option.flatMap(DateTime.make), Option.map(DateTime.toEpochMillis))
 
 const invalidGoogleData = () => CalendarSyncError.make({ message: 'Google returned invalid calendar data' })
 
+// Google omits times on stubs and can send a zero-length span. One bad item must not abort the pull.
+const eventBounds = (item: typeof GoogleEvent.Type): Option.Option<EventBounds> => {
+  const start = Option.fromNullishOr(item.start)
+  const end = Option.fromNullishOr(item.end)
+  if (Option.isNone(start) || Option.isNone(end)) {
+    return Option.none()
+  }
+  const allDay = Option.isSome(Option.fromNullishOr(start.value.date))
+  const startAt = epochMillis(allDay ? start.value.date : start.value.dateTime)
+  const endAt = epochMillis(allDay ? end.value.date : end.value.dateTime)
+  if (Option.isNone(startAt) || Option.isNone(endAt)) {
+    return Option.none()
+  }
+  const minimumSpanMs = allDay ? millisPerDay : millisPerMinute
+  return Option.some({
+    allDay,
+    startAtMs: startAt.value,
+    endAtMs: endAt.value <= startAt.value ? startAt.value + minimumSpanMs : endAt.value,
+  })
+}
+
 const toChange = Effect.fn('calendar.google.toChange')(function* (item: typeof GoogleEvent.Type) {
-  const change: CalendarSyncChange = { kind: 'delete', externalId: item.id }
   if (item.status === 'cancelled') {
-    return change
+    return Option.some({ kind: 'delete', externalId: item.id } satisfies CalendarSyncChange)
   }
-  const { start, end } = item
-  if (start === undefined || end === undefined || (start.date === undefined) !== (end.date === undefined)) {
-    return yield* invalidGoogleData()
+  const bounds = eventBounds(item)
+  if (Option.isNone(bounds)) {
+    yield* Effect.logWarning('Skipping Google Calendar event', { reason: 'missing_time' })
+    return Option.none<CalendarSyncChange>()
   }
-  const event = yield* Schema.decodeUnknownEffect(CalendarEventWrite)({
+  const decoded = Schema.decodeResult(CalendarEventWrite)({
     title: Str.trim(item.summary ?? '') || 'Untitled event',
     description: item.description ?? '',
     location: item.location ?? '',
-    startAtMs: toMillis(start),
-    endAtMs: toMillis(end),
-    allDay: start.date !== undefined,
+    startAtMs: bounds.value.startAtMs,
+    endAtMs: bounds.value.endAtMs,
+    allDay: bounds.value.allDay,
     memberIds: [],
-  }).pipe(Effect.mapError(invalidGoogleData))
-  return { kind: 'upsert', externalId: item.id, event } satisfies CalendarSyncChange
+  })
+  if (Result.isFailure(decoded)) {
+    yield* Effect.logWarning('Skipping Google Calendar event', { reason: 'invalid_event' })
+    return Option.none<CalendarSyncChange>()
+  }
+  return Option.some({ kind: 'upsert', externalId: item.id, event: decoded.success } satisfies CalendarSyncChange)
 })
 
 const missingCredentials = () => CalendarSyncError.make({ message: 'Google Calendar credentials are unavailable' })
@@ -172,27 +202,32 @@ export class CalendarSyncProvider extends Context.Service<CalendarSyncProvider, 
         })
         .pipe(
           Stream.mapEffect((page) =>
-            Schema.decodeUnknownEffect(GooglePage)(page).pipe(Effect.mapError(invalidGoogleData))
+            Schema.decodeUnknownEffect(GooglePage)(page).pipe(
+              Effect.tapError((error) =>
+                Effect.logWarning('Google Calendar page failed to decode', { issue: error.message })
+              ),
+              Effect.mapError(invalidGoogleData)
+            )
           ),
           Stream.runCollect
         )
       const lastPage = Arr.last(pages)
-      if (
-        Option.isNone(lastPage) ||
-        lastPage.value.nextPageToken !== undefined ||
-        lastPage.value.nextSyncToken === undefined
-      ) {
+      const nextSyncToken = Option.flatMap(lastPage, (page) => Option.fromNullishOr(page.nextSyncToken))
+      const nextPageToken = Option.flatMap(lastPage, (page) => Option.fromNullishOr(page.nextPageToken))
+      if (Option.isNone(nextSyncToken) || Option.isSome(nextPageToken)) {
         return yield* CalendarSyncError.make({ message: 'Google did not finish the calendar sync' })
       }
       const changes = yield* Effect.forEach(
         Arr.flatMap(pages, (page) => page.items ?? []),
         toChange,
-        { concurrency: 1 }
+        {
+          concurrency: 1,
+        }
       )
       return {
         mode: Option.isNone(syncToken) ? 'replace' : 'incremental',
-        changes,
-        syncToken: lastPage.value.nextSyncToken,
+        changes: Arr.getSomes(changes),
+        syncToken: nextSyncToken.value,
       } satisfies CalendarSyncBatch
     })
     const pull = Effect.fn('calendar.google.pull')(function* (source: CalendarSource) {
