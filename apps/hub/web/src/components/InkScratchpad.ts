@@ -23,6 +23,7 @@ import {
   undoInkStroke,
 } from '../ink.js'
 import type { InkStrokeValue } from '../ink.js'
+import { EffectiveTheme, inkPalette } from '../theme.js'
 
 const PointerKind = Schema.Literals(['mouse', 'touch', 'pen', ''])
 
@@ -104,6 +105,7 @@ export const InkScratchpad = Html.component({
     dateIso: Schema.String,
     heading: Schema.String,
     compact: Schema.Boolean,
+    effectiveTheme: EffectiveTheme,
   }),
   model: InkScratchpadModel,
   message: InkScratchpadMessage,
@@ -248,11 +250,7 @@ export const InkScratchpad = Html.component({
       options: {
         width: INK_SCENE_WIDTH,
         height: INK_SCENE_HEIGHT,
-        background: '#FFFDF9',
-        guideColor: '#EDE7DC',
-        inkColor: '#18181B',
-        strokeWidth: 2.6,
-        showGuides: true,
+        ...inkPalette({ theme: h.props.effectiveTheme, eink: false }),
       },
     })
 
@@ -264,9 +262,9 @@ export const InkScratchpad = Html.component({
           h.div
             .class('flex flex-col')
             .children(
-              h.h2.class('text-base font-semibold tracking-tight text-[#18181B]').children(h.props.heading),
+              h.h2.class('text-base font-semibold tracking-tight text-ink').children(h.props.heading),
               h.p
-                .class('font-mono-tabular text-xs text-[#71717A]')
+                .class('font-mono-tabular text-xs text-muted')
                 .children(
                   `${shortDate.weekday} ${shortDate.month} ${shortDate.day} · ${String(strokeCount)} ${strokeCount === 1 ? 'stroke' : 'strokes'}`
                 )
@@ -278,8 +276,8 @@ export const InkScratchpad = Html.component({
               .class(
                 'touch-target inline-flex items-center justify-center rounded-lg border px-3 py-2 text-xs font-medium',
                 model.penOnly
-                  ? 'border-[#18181B] bg-[#18181B] text-[#FAF8F5]'
-                  : 'border-[#E7E2D8] bg-[#FAF8F5] text-[#52525B] hover:border-[#D3CAB9]'
+                  ? 'border-action bg-action text-on-action'
+                  : 'border-rule bg-canvas text-secondary hover:border-rule-strong'
               )
               .on('click', InkScratchpadMessage.ToggledPenOnly())
               .children(model.penOnly ? 'Stylus only' : 'Pen + Touch'),
@@ -287,7 +285,7 @@ export const InkScratchpad = Html.component({
               .attr('type', 'button')
               .disabled(strokeCount === 0)
               .class(
-                'touch-target inline-flex items-center justify-center rounded-lg border border-[#E7E2D8] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F3EFE8] disabled:opacity-40'
+                'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-paper px-3 py-2 text-xs font-medium text-ink hover:bg-surface disabled:opacity-40'
               )
               .on('click', InkScratchpadMessage.ClickedUndo())
               .children('Undo'),
@@ -295,13 +293,13 @@ export const InkScratchpad = Html.component({
               .attr('type', 'button')
               .disabled(strokeCount === 0)
               .class(
-                'touch-target inline-flex items-center justify-center rounded-lg border border-[#E7E2D8] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#52525B] hover:bg-[#F3EFE8] disabled:opacity-40'
+                'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-paper px-3 py-2 text-xs font-medium text-secondary hover:bg-surface disabled:opacity-40'
               )
               .on('click', InkScratchpadMessage.ClickedClear())
               .children('Clear Ink')
           )
         ),
-        h.div.class('overflow-hidden rounded-xl border border-[#E7E2D8] bg-[#FFFDF9]').children(
+        h.div.class('overflow-hidden rounded-xl border border-rule bg-ink-paper').children(
           Canvas.view(h, {
             width: INK_SCENE_WIDTH,
             height: INK_SCENE_HEIGHT,
@@ -322,25 +320,25 @@ export const InkScratchpad = Html.component({
         h.div.class('flex flex-col gap-1.5').children(
           h.label
             .attr('for', `day-note-text-${h.props.dateIso}`)
-            .class('text-xs font-medium uppercase tracking-wider text-[#71717A]')
+            .class('text-xs font-medium uppercase tracking-wider text-muted')
             .children('Typed note'),
           h.textarea
             .id(`day-note-text-${h.props.dateIso}`)
             .attr('rows', h.props.compact ? '2' : '3')
             .attr('placeholder', 'Jot reminders, shopping items, or pickup notes...')
             .class(
-              'w-full rounded-xl border border-[#E7E2D8] bg-[#FAF8F5] px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#71717A] focus:border-[#18181B] focus:bg-[#FFFFFF]'
+              'w-full rounded-xl border border-rule bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-action focus:bg-paper'
             )
             .value(current.text)
             .on('input', ({ value }) => InkScratchpadMessage.UpdatedText({ text: value }))
         ),
         h.div.class('flex flex-wrap items-center justify-between gap-3').children(
-          h.div.class('text-xs text-[#71717A]').children(
+          h.div.class('text-xs text-muted').children(
             Option.match(model.errorText, {
-              onSome: (err) => h.span.class('font-medium text-[#C25E3E]').children(err),
+              onSome: (err) => h.span.class('font-medium text-danger').children(err),
               onNone: () =>
                 Option.match(model.statusText, {
-                  onSome: (status) => h.span.class('font-medium text-[#4D7C5D]').children(status),
+                  onSome: (status) => h.span.class('font-medium text-success').children(status),
                   onNone: () =>
                     isLoading
                       ? 'Loading note...'
@@ -356,7 +354,7 @@ export const InkScratchpad = Html.component({
             .attr('type', 'button')
             .disabled(isSaving || !model.dirty)
             .class(
-              'touch-target inline-flex items-center justify-center rounded-lg bg-[#18181B] px-5 py-2.5 text-sm font-medium text-[#FAF8F5] hover:bg-[#27272A] disabled:opacity-40'
+              'touch-target inline-flex items-center justify-center rounded-lg bg-action px-5 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-40'
             )
             .on('click', InkScratchpadMessage.ClickedSave())
             .children(isSaving ? 'Saving...' : 'Save Note')

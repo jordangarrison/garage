@@ -1,21 +1,121 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-canvas: var(--hub-canvas);
+  --color-paper: var(--hub-paper);
+  --color-surface: var(--hub-paper-muted);
+  --color-weekend: var(--hub-weekend);
+  --color-ink: var(--hub-ink);
+  --color-secondary: var(--hub-ink-secondary);
+  --color-muted: var(--hub-ink-muted);
+  --color-rule: var(--hub-border);
+  --color-rule-strong: var(--hub-border-strong);
+  --color-focus: var(--hub-focus);
+  --color-action: var(--hub-action);
+  --color-action-hover: var(--hub-action-hover);
+  --color-on-action: var(--hub-on-action);
+  --color-scrim: var(--hub-scrim);
+  --color-ink-paper: var(--hub-ink-paper);
+  --color-danger: var(--hub-terracotta-ink);
+  --color-danger-surface: var(--hub-terracotta-surface);
+  --color-danger-rule: var(--hub-terracotta-rule);
+  --color-danger-hover: var(--hub-danger-hover);
+  --color-danger-action: var(--hub-danger-action);
+  --color-on-danger: var(--hub-on-danger);
+  --color-notice: var(--hub-ochre-ink);
+  --color-notice-surface: var(--hub-ochre-surface);
+  --color-notice-rule: var(--hub-ochre-rule);
+  --color-success: var(--hub-green-ink);
+}
+
 :root {
+  color-scheme: light;
   --hub-canvas: #faf8f5;
   --hub-paper: #ffffff;
   --hub-paper-muted: #f3efe8;
+  --hub-weekend: #f4efe6;
   --hub-ink: #18181b;
   --hub-ink-secondary: #52525b;
   --hub-ink-muted: #71717a;
   --hub-border: #e7e2d8;
   --hub-border-strong: #d3cab9;
-  --hub-terracotta: #c25e3e;
-  --hub-sage: #4d7c5d;
-  --hub-slate: #47627e;
-  --hub-ochre: #a67c2e;
-  --hub-plum: #7b5172;
+  --hub-focus: #18181b;
+  --hub-action: #18181b;
+  --hub-action-hover: #27272a;
+  --hub-on-action: #faf8f5;
+  --hub-scrim: #18181b;
+  --hub-card-shadow: 0 1px 2px rgb(24 24 27 / 4%);
+  --hub-ink-paper: #fffdf9;
+  --hub-danger-action: #8c3b22;
+  --hub-on-danger: #ffffff;
+  --hub-danger-hover: #f9e2d8;
+
+  --hub-terracotta-dot: #c25e3e;
+  --hub-terracotta-surface: #fdf0eb;
+  --hub-terracotta-ink: #8c3b22;
+  --hub-terracotta-rule: #e9c5b7;
+  --hub-green-dot: #4d7c5d;
+  --hub-green-surface: #edf5f0;
+  --hub-green-ink: #2f573d;
+  --hub-green-rule: #c1dac9;
+  --hub-blue-dot: #47627e;
+  --hub-blue-surface: #edf2f7;
+  --hub-blue-ink: #2b425b;
+  --hub-blue-rule: #c2d2e1;
+  --hub-ochre-dot: #a67c2e;
+  --hub-ochre-surface: #fbf5e8;
+  --hub-ochre-ink: #6f4f14;
+  --hub-ochre-rule: #e5d3a8;
+  --hub-plum-dot: #7b5172;
+  --hub-plum-surface: #f6eff5;
+  --hub-plum-ink: #55324d;
+  --hub-plum-rule: #d8c2d4;
+
   --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --hub-canvas: #141416;
+  --hub-paper: #1c1c20;
+  --hub-paper-muted: #232227;
+  --hub-weekend: #26231f;
+  --hub-ink: #f4f2ee;
+  --hub-ink-secondary: #c7c4c0;
+  --hub-ink-muted: #a1a1aa;
+  --hub-border: #2e2e35;
+  --hub-border-strong: #535059;
+  --hub-focus: #f4f2ee;
+  --hub-action: #f4f2ee;
+  --hub-action-hover: #dedad3;
+  --hub-on-action: #141416;
+  --hub-scrim: #000000;
+  --hub-card-shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  --hub-ink-paper: #1a1a1e;
+  --hub-danger-action: #ad482e;
+  --hub-danger-hover: #4b2e27;
+
+  --hub-terracotta-dot: #e18d73;
+  --hub-terracotta-surface: #392520;
+  --hub-terracotta-ink: #f4b39d;
+  --hub-terracotta-rule: #654135;
+  --hub-green-dot: #83b392;
+  --hub-green-surface: #233127;
+  --hub-green-ink: #aed8ba;
+  --hub-green-rule: #3d5846;
+  --hub-blue-dot: #8baac9;
+  --hub-blue-surface: #222f3d;
+  --hub-blue-ink: #b6cee7;
+  --hub-blue-rule: #3d5168;
+  --hub-ochre-dot: #d5ad63;
+  --hub-ochre-surface: #352c20;
+  --hub-ochre-ink: #ebcd93;
+  --hub-ochre-rule: #625035;
+  --hub-plum-dot: #c995bd;
+  --hub-plum-surface: #342732;
+  --hub-plum-ink: #e7bfdd;
+  --hub-plum-rule: #5a4155;
 }
 
 @layer base {
@@ -26,6 +126,11 @@
     font-family: var(--font-sans);
     min-height: 100%;
     text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--hub-action);
+    color: var(--hub-on-action);
   }
 
   button,
@@ -41,7 +146,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid var(--hub-ink);
+    outline: 2px solid var(--hub-focus);
     outline-offset: 2px;
   }
 }
@@ -55,7 +160,8 @@
   background-color: var(--hub-paper);
   border: 1px solid var(--hub-border);
   border-radius: 14px;
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+  box-shadow: var(--hub-card-shadow);
+  color: var(--hub-ink);
 }
 
 .paper-inset {
@@ -70,12 +176,12 @@
 }
 
 .checklist-card {
-  --chart-paper: #ffffff;
-  --chart-ink: #18181b;
-  --chart-muted: #52525b;
-  --chart-rule: #d3cab9;
-  --chart-today: #eaf1f7;
-  --chart-mark: #2b425b;
+  --chart-paper: var(--hub-paper);
+  --chart-ink: var(--hub-ink);
+  --chart-muted: var(--hub-ink-secondary);
+  --chart-rule: var(--hub-border-strong);
+  --chart-today: var(--hub-blue-surface);
+  --chart-mark: var(--hub-blue-ink);
   min-width: 0;
   border: 1px solid var(--chart-rule);
   border-radius: 8px;
@@ -84,6 +190,7 @@
 }
 
 .checklist-card[data-high-contrast="true"] {
+  --chart-paper: #ffffff;
   --chart-ink: #000000;
   --chart-muted: #000000;
   --chart-rule: #000000;
@@ -306,32 +413,32 @@
   cursor: crosshair;
 }
 
-.board-eink {
-  background-color: #ffffff !important;
-  color: #000000 !important;
+[data-eink="true"] {
+  color-scheme: light;
+  --hub-canvas: #ffffff;
+  --hub-paper: #ffffff;
+  --hub-paper-muted: #ffffff;
+  --hub-weekend: #ffffff;
+  --hub-ink-paper: #ffffff;
+  --hub-ink: #000000;
+  --hub-ink-secondary: #000000;
+  --hub-ink-muted: #000000;
+  --hub-border: #000000;
+  --hub-border-strong: #000000;
+  --hub-focus: #000000;
+  --hub-action: #000000;
+  --hub-on-action: #ffffff;
 }
 
-.board-eink *,
-.board-eink *::before,
-.board-eink *::after {
+[data-eink="true"] *,
+[data-eink="true"] *::before,
+[data-eink="true"] *::after {
   animation: none !important;
   transition: none !important;
   box-shadow: none !important;
 }
 
-.board-eink .eink-card {
-  background-color: #ffffff !important;
-  color: #000000 !important;
-  border: 2px solid #000000 !important;
-  border-radius: 6px !important;
-}
-
-.board-eink .eink-muted {
-  color: #000000 !important;
-}
-
-.board-eink .eink-invert {
-  background-color: #000000 !important;
-  color: #ffffff !important;
-  border: 2px solid #000000 !important;
+[data-eink="true"] .eink-card {
+  border-width: 2px;
+  border-radius: 6px;
 }

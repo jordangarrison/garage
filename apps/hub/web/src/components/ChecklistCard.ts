@@ -85,7 +85,7 @@ export const ChecklistCard = Html.component({
               h.button
                 .attr('type', 'button')
                 .attr('aria-label', `Edit ${checklist.title}`)
-                .class('touch-target rounded-lg border border-[#E7E2D8] px-3 text-sm font-semibold hover:bg-[#F3EFE8]')
+                .class('touch-target rounded-lg border border-rule px-3 text-sm font-semibold hover:bg-surface')
                 .on('click', Message.EditRequested())
                 .children('Edit')
           ),

@@ -25,6 +25,7 @@ import {
   memberDraft,
   MemberDraft,
 } from '../settings-helpers.js'
+import { EffectiveTheme, ThemeEvents, ThemePreference, themeLabels } from '../theme.js'
 import { memberAccentForToken, syncSummary } from '../view-helpers.js'
 
 const DisplayForm = HubSettings.mapFields((fields) => ({ ...fields, hubTitle: Schema.String }))
@@ -38,6 +39,7 @@ const DisplayDraft = DisplayForm.mapFields((fields) => ({
 const Feedback = Schema.Struct({ message: Schema.String, failed: Schema.Boolean })
 
 const Message = UiSchema.TaggedEnum({
+  AppearanceChanged: { preference: ThemePreference },
   EditMember: { member: CalendarMember },
   ResetMemberForm: {},
   ChangedMemberName: { displayName: Schema.String },
@@ -58,16 +60,16 @@ const Message = UiSchema.TaggedEnum({
 })
 
 const card = 'paper-card flex flex-col gap-4 p-4 sm:p-6'
-const field = 'touch-target w-full rounded-lg border border-[#D3CAB9] bg-white px-3 py-2 disabled:opacity-60'
+const field = 'touch-target w-full rounded-lg border border-rule-strong bg-paper px-3 py-2 disabled:opacity-60'
 const button =
-  'touch-target rounded-lg border border-[#D3CAB9] bg-white px-3 font-medium hover:bg-[#F3EFE8] disabled:opacity-60'
+  'touch-target rounded-lg border border-rule-strong bg-paper px-3 font-medium hover:bg-surface disabled:opacity-60'
 const primary =
-  'touch-target rounded-lg bg-[#18181B] px-4 font-semibold text-white hover:bg-[#27272A] disabled:opacity-60'
+  'touch-target rounded-lg bg-action px-4 font-semibold text-on-action hover:bg-action-hover disabled:opacity-60'
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const SettingsPage = Html.component({
   name: 'SettingsPage',
-  props: Schema.Struct({}),
+  props: Schema.Struct({ preference: ThemePreference, effectiveTheme: EffectiveTheme }),
   model: Schema.Struct({
     member: MemberDraft,
     deleteId: Schema.Option(Schema.String),
@@ -77,6 +79,7 @@ export const SettingsPage = Html.component({
     syncFeedback: Schema.Option(Feedback),
   }),
   message: Message,
+  events: ThemeEvents,
   queries: {
     bootstrap: { query: GetBootstrap, args: () => ({}) },
     sources: { query: ListSources, args: () => ({}) },
@@ -92,6 +95,7 @@ export const SettingsPage = Html.component({
   }),
   update: ($, message) =>
     Message.match(message, {
+      AppearanceChanged: ({ preference }) => $.emit(ThemeEvents.PreferenceChanged({ preference })),
       EditMember: ({ member }) =>
         $.evolve({ member: memberDraft(member), deleteId: Option.none(), memberFeedback: Option.none() }),
       ResetMemberForm: () => $.evolve({ member: memberDraft(), memberFeedback: Option.none() }),
@@ -176,6 +180,7 @@ export const SettingsPage = Html.component({
     const editingMember = model.member.id !== undefined
     const confirmingId = Option.getOrUndefined(model.deleteId)
     const display = metadata === undefined ? undefined : { ...metadata.settings, ...model.display }
+    const { preference, effectiveTheme } = h.props
 
     const feedback = (result: Option.Option<typeof Feedback.Type>) =>
       Option.match(result, {
@@ -183,7 +188,7 @@ export const SettingsPage = Html.component({
         onSome: ({ message, failed }) =>
           h.p
             .attr('role', failed ? 'alert' : 'status')
-            .class(failed ? 'text-sm text-[#8C3B22]' : 'text-sm text-[#2F573D]')
+            .class(failed ? 'text-sm text-danger' : 'text-sm text-success')
             .children(message),
       })
     const heading = (title: string) => h.h2.class('text-xl font-semibold tracking-tight').children(title)
@@ -191,7 +196,7 @@ export const SettingsPage = Html.component({
       h.label.class('touch-target flex w-fit cursor-pointer items-center gap-3 py-2').children(
         h.input
           .attr('type', 'checkbox')
-          .class('size-5 accent-[#18181B]')
+          .class('size-5 accent-action')
           .checked(checked)
           .disabled(displayBusy)
           .on('change', ({ checked: enabled }) => Message.ChangedDisplay({ fields: change(enabled) })),
@@ -200,10 +205,47 @@ export const SettingsPage = Html.component({
 
     const content = h.div.class('mx-auto flex max-w-3xl flex-col gap-5').children(
       h.h1.class('text-3xl font-bold tracking-tight').children('Settings'),
+      h.section
+        .class(card)
+        .attr('aria-labelledby', 'appearance-heading')
+        .children(
+          h.div.children(
+            h.h2.id('appearance-heading').class('text-xl font-semibold tracking-tight').children('Appearance'),
+            h.p.class('mt-1 text-sm text-secondary').children('Applies to Hub on this device.')
+          ),
+          h.div
+            .attr('role', 'group')
+            .attr('aria-label', 'Theme preference')
+            .class(
+              'inline-grid w-full grid-cols-3 gap-1 self-start rounded-xl border border-rule bg-surface p-1 sm:w-auto'
+            )
+            .children(
+              Arr.map(ThemePreference.literals, (mode) =>
+                h.button
+                  .key(mode)
+                  .attr('type', 'button')
+                  .attr('aria-pressed', preference === mode ? 'true' : 'false')
+                  .class(
+                    'touch-target rounded-lg px-4 text-sm font-semibold',
+                    preference === mode ? 'bg-action text-on-action' : 'text-secondary hover:bg-paper hover:text-ink'
+                  )
+                  .on('click', Message.AppearanceChanged({ preference: mode }))
+                  .children(themeLabels[mode])
+              )
+            ),
+          h.p
+            .attr('role', 'status')
+            .class('text-sm text-secondary')
+            .children(
+              preference === 'system'
+                ? `Following system (${themeLabels[effectiveTheme]})`
+                : `${themeLabels[effectiveTheme]} theme`
+            )
+        ),
       metadata === undefined &&
         h.p
           .attr('role', 'status')
-          .class('text-sm text-[#52525B]')
+          .class('text-sm text-secondary')
           .children(
             Predicate.isTagged(bootstrap, 'Failure')
               ? 'Could not load household settings. Try refreshing the page.'
@@ -213,8 +255,8 @@ export const SettingsPage = Html.component({
         heading('Family Members'),
         metadata !== undefined &&
           (Arr.isReadonlyArrayEmpty(metadata.members)
-            ? h.p.class('text-sm text-[#52525B]').children('No family members yet. Add one to label calendar events.')
-            : h.ul.class('divide-y divide-[#E7E2D8] border-y border-[#E7E2D8]').children(
+            ? h.p.class('text-sm text-secondary').children('No family members yet. Add one to label calendar events.')
+            : h.ul.class('divide-y divide-rule border-y border-rule').children(
                 Arr.map(metadata.members, (member) =>
                   h.li
                     .key(member.id)
@@ -225,12 +267,12 @@ export const SettingsPage = Html.component({
                         .children(
                           h.span
                             .class('size-3 shrink-0 rounded-full')
-                            .style({ backgroundColor: memberAccentForToken(member.colorToken).dotHex }),
+                            .style({ backgroundColor: memberAccentForToken(member.colorToken).dot }),
                           member.displayName
                         ),
                       confirmingId === member.id
                         ? h.div.class('flex flex-wrap items-center gap-2').children(
-                            h.span.class('text-[#52525B]').children('Remove from the Hub? Calendar events stay.'),
+                            h.span.class('text-secondary').children('Remove from the Hub? Calendar events stay.'),
                             h.button
                               .attr('type', 'button')
                               .class(button)
@@ -289,14 +331,15 @@ export const SettingsPage = Html.component({
                       .attr('type', 'button')
                       .class(`${button} inline-flex items-center gap-2`)
                       .style({
-                        backgroundColor: selected ? accent.badgeBg : undefined,
-                        borderColor: selected ? accent.dotHex : undefined,
+                        backgroundColor: selected ? accent.background : undefined,
+                        borderColor: selected ? accent.dot : undefined,
+                        color: selected ? accent.foreground : undefined,
                       })
                       .attr('aria-pressed', selected ? 'true' : 'false')
                       .disabled(memberBusy)
                       .on('click', Message.ChangedMemberColor({ colorToken }))
                       .children(
-                        h.span.class('size-3 rounded-full').style({ backgroundColor: accent.dotHex }),
+                        h.span.class('size-3 rounded-full').style({ backgroundColor: accent.dot }),
                         memberColorLabels[colorToken]
                       )
                   })
@@ -356,7 +399,7 @@ export const SettingsPage = Html.component({
                     )
                 )
               ),
-              h.div.class('divide-y divide-[#E7E2D8] border-y border-[#E7E2D8]').children(
+              h.div.class('divide-y divide-rule border-y border-rule').children(
                 toggle('Default Wall Board E-Ink mode', display.defaultEink, (defaultEink) => ({ defaultEink })),
                 toggle('Show Pinned Note on Wall Board', display.showPinnedNote, (showPinnedNote) => ({
                   showPinnedNote,
@@ -385,13 +428,13 @@ export const SettingsPage = Html.component({
         ),
         Match.valueTags(h.queries.sources, {
           Initial: () =>
-            h.p.attr('role', 'status').class('text-sm text-[#52525B]').children('Loading calendar sources…'),
+            h.p.attr('role', 'status').class('text-sm text-secondary').children('Loading calendar sources…'),
           Failure: () =>
-            h.p.attr('role', 'alert').class('text-sm text-[#8C3B22]').children('Could not load calendar sources.'),
+            h.p.attr('role', 'alert').class('text-sm text-danger').children('Could not load calendar sources.'),
           Success: ({ value }) =>
             Arr.isReadonlyArrayEmpty(value)
-              ? h.p.class('text-sm text-[#52525B]').children('No calendar sources are configured.')
-              : h.ul.class('divide-y divide-[#E7E2D8] border-y border-[#E7E2D8]').children(
+              ? h.p.class('text-sm text-secondary').children('No calendar sources are configured.')
+              : h.ul.class('divide-y divide-rule border-y border-rule').children(
                   Arr.map(value, (source) =>
                     h.li
                       .key(source.id)
@@ -399,14 +442,14 @@ export const SettingsPage = Html.component({
                       .children(
                         h.span.class('font-semibold').children(source.name),
                         h.span
-                          .class('rounded-full bg-[#F3EFE8] px-3 py-1 text-xs font-medium')
+                          .class('rounded-full bg-surface px-3 py-1 text-xs font-medium')
                           .children(calendarSourceStatus(source))
                       )
                   )
                 ),
         }),
         h.p
-          .class('text-sm text-[#52525B]')
+          .class('text-sm text-secondary')
           .children('Configure Google Calendar OAuth credentials in NixOS or with environment variables.'),
         feedback(model.syncFeedback)
       )
@@ -416,6 +459,8 @@ export const SettingsPage = Html.component({
       active: 'settings',
       hubTitle: Option.fromNullishOr(metadata?.settings.hubTitle),
       subtitle: 'Household & Display',
+      preference: h.props.preference,
+      changeTheme: (preference) => Message.AppearanceChanged({ preference }),
       content,
     })
   },

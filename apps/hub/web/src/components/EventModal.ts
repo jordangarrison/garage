@@ -195,10 +195,10 @@ export const EventModal = Html.component({
     const isBusy = h.isRunning(CreateEventCommand) || h.isRunning(UpdateEventCommand) || h.isRunning(DeleteEventCommand)
 
     const inputClass =
-      'touch-target w-full rounded-xl border border-[#E7E2D8] bg-[#FAF8F5] px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#71717A] focus:border-[#18181B] focus:bg-[#FFFFFF] disabled:opacity-60'
+      'touch-target w-full rounded-xl border border-rule bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-action focus:bg-paper disabled:opacity-60'
 
     return h.div
-      .class('fixed inset-0 z-40 flex items-end justify-center bg-[#18181B]/35 p-0 sm:items-center sm:p-4')
+      .class('fixed inset-0 z-40 flex items-end justify-center bg-scrim/35 p-0 sm:items-center sm:p-4')
       .attr('role', 'dialog')
       .attr('aria-modal', 'true')
       .attr('aria-label', isEditing ? 'Edit event' : 'New event')
@@ -210,27 +210,29 @@ export const EventModal = Html.component({
               .class('mb-4 flex items-center justify-between gap-3')
               .children(
                 h.h2
-                  .class('text-lg font-semibold tracking-tight text-[#18181B]')
+                  .class('text-lg font-semibold tracking-tight text-ink')
                   .children(isEditing ? (isReadOnly ? 'Synced Event' : 'Edit Event') : 'New Event'),
                 h.button
                   .attr('type', 'button')
                   .attr('aria-label', 'Close modal')
                   .class(
-                    'touch-target inline-flex items-center justify-center rounded-lg border border-[#E7E2D8] px-3 py-2 text-sm font-medium text-[#52525B] hover:bg-[#F3EFE8]'
+                    'touch-target inline-flex items-center justify-center rounded-lg border border-rule px-3 py-2 text-sm font-medium text-secondary hover:bg-surface'
                   )
                   .on('click', EventModalMessage.ClickedCancel())
                   .children('Close')
               ),
             isReadOnly &&
               h.p
-                .class('mb-4 rounded-xl border border-[#E5D3A8] bg-[#FBF5E8] px-3.5 py-2.5 text-xs text-[#6F4F14]')
+                .class('mb-4 rounded-xl border border-notice-rule bg-notice-surface px-3.5 py-2.5 text-xs text-notice')
                 .children('This event comes from an external synced calendar and is read-only here.'),
             Option.match(model.errorText, {
               onNone: () => undefined,
               onSome: (err) =>
                 h.p
                   .attr('role', 'alert')
-                  .class('mb-4 rounded-xl border border-[#E9C5B7] bg-[#FDF0EB] px-3.5 py-2.5 text-sm text-[#8C3B22]')
+                  .class(
+                    'mb-4 rounded-xl border border-danger-rule bg-danger-surface px-3.5 py-2.5 text-sm text-danger'
+                  )
                   .children(err),
             }),
             h.form
@@ -239,7 +241,7 @@ export const EventModal = Html.component({
               .on('submit', EventModalMessage.SubmittedForm(), { preventDefault: true })
               .children(
                 h.div.class('flex flex-col gap-1.5').children(
-                  h.label.attr('for', 'event-title').class('text-xs font-medium text-[#52525B]').children('Title'),
+                  h.label.attr('for', 'event-title').class('text-xs font-medium text-secondary').children('Title'),
                   h.input
                     .id('event-title')
                     .attr('type', 'text')
@@ -255,16 +257,16 @@ export const EventModal = Html.component({
                     h.input
                       .attr('type', 'checkbox')
                       .disabled(isReadOnly)
-                      .class('h-5 w-5 rounded border-[#D3CAB9] accent-[#18181B]')
+                      .class('h-5 w-5 rounded border-rule-strong accent-action')
                       .checked(model.allDay)
                       .on('change', ({ checked }) => EventModalMessage.ToggledAllDay({ checked })),
-                    h.span.class('text-sm font-medium text-[#18181B]').children('All-day event')
+                    h.span.class('text-sm font-medium text-ink').children('All-day event')
                   ),
                 h.div.class('grid grid-cols-1 gap-3 sm:grid-cols-2').children(
                   h.div.class('flex flex-col gap-1.5').children(
                     h.label
                       .attr('for', 'event-start-date')
-                      .class('text-xs font-medium text-[#52525B]')
+                      .class('text-xs font-medium text-secondary')
                       .children('Start date'),
                     h.input
                       .id('event-start-date')
@@ -278,7 +280,7 @@ export const EventModal = Html.component({
                     h.div.class('flex flex-col gap-1.5').children(
                       h.label
                         .attr('for', 'event-start-time')
-                        .class('text-xs font-medium text-[#52525B]')
+                        .class('text-xs font-medium text-secondary')
                         .children('Start time'),
                       h.input
                         .id('event-start-time')
@@ -291,7 +293,7 @@ export const EventModal = Html.component({
                   h.div.class('flex flex-col gap-1.5').children(
                     h.label
                       .attr('for', 'event-end-date')
-                      .class('text-xs font-medium text-[#52525B]')
+                      .class('text-xs font-medium text-secondary')
                       .children('End date'),
                     h.input
                       .id('event-end-date')
@@ -305,7 +307,7 @@ export const EventModal = Html.component({
                     h.div.class('flex flex-col gap-1.5').children(
                       h.label
                         .attr('for', 'event-end-time')
-                        .class('text-xs font-medium text-[#52525B]')
+                        .class('text-xs font-medium text-secondary')
                         .children('End time'),
                       h.input
                         .id('event-end-time')
@@ -317,7 +319,7 @@ export const EventModal = Html.component({
                     )
                 ),
                 h.div.class('flex flex-col gap-1.5').children(
-                  h.span.class('text-xs font-medium text-[#52525B]').children('Household members'),
+                  h.span.class('text-xs font-medium text-secondary').children('Household members'),
                   h.div.class('flex flex-wrap gap-2').children(
                     Arr.map(h.props.members, (member) => {
                       const selected = Arr.contains(model.memberIds, member.id)
@@ -331,13 +333,13 @@ export const EventModal = Html.component({
                           'touch-target inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium'
                         )
                         .style({
-                          backgroundColor: selected ? accent.badgeBg : '#FFFFFF',
-                          borderColor: selected ? accent.dotHex : '#E7E2D8',
-                          color: selected ? accent.badgeText : '#52525B',
+                          backgroundColor: selected ? accent.background : 'var(--hub-paper)',
+                          borderColor: selected ? accent.dot : 'var(--hub-border)',
+                          color: selected ? accent.foreground : 'var(--hub-ink-secondary)',
                         })
                         .on('click', EventModalMessage.ToggledMember({ memberId: member.id }))
                         .children(
-                          h.span.class('h-2.5 w-2.5 rounded-full').style({ backgroundColor: accent.dotHex }),
+                          h.span.class('h-2.5 w-2.5 rounded-full').style({ backgroundColor: accent.dot }),
                           member.displayName
                         )
                     })
@@ -346,7 +348,7 @@ export const EventModal = Html.component({
                 h.div.class('flex flex-col gap-1.5').children(
                   h.label
                     .attr('for', 'event-location')
-                    .class('text-xs font-medium text-[#52525B]')
+                    .class('text-xs font-medium text-secondary')
                     .children('Location'),
                   h.input
                     .id('event-location')
@@ -360,7 +362,7 @@ export const EventModal = Html.component({
                 h.div.class('flex flex-col gap-1.5').children(
                   h.label
                     .attr('for', 'event-description')
-                    .class('text-xs font-medium text-[#52525B]')
+                    .class('text-xs font-medium text-secondary')
                     .children('Notes'),
                   h.textarea
                     .id('event-description')
@@ -372,7 +374,7 @@ export const EventModal = Html.component({
                     .on('input', ({ value }) => EventModalMessage.UpdatedDescription({ value }))
                 ),
                 h.div
-                  .class('mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E2D8] pt-4')
+                  .class('mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4')
                   .children(
                     isEditing && !isReadOnly
                       ? model.confirmingDelete
@@ -383,14 +385,14 @@ export const EventModal = Html.component({
                                 .attr('type', 'button')
                                 .disabled(isBusy)
                                 .class(
-                                  'touch-target inline-flex items-center justify-center rounded-lg bg-[#C25E3E] px-4 py-2 text-sm font-medium text-[#FFFFFF] hover:opacity-90 disabled:opacity-40'
+                                  'touch-target inline-flex items-center justify-center rounded-lg bg-danger-action px-4 py-2 text-sm font-medium text-on-danger hover:opacity-90 disabled:opacity-40'
                                 )
                                 .on('click', EventModalMessage.ClickedDeleteConfirm())
                                 .children('Confirm Delete'),
                               h.button
                                 .attr('type', 'button')
                                 .class(
-                                  'touch-target inline-flex items-center justify-center rounded-lg border border-[#E7E2D8] px-3 py-2 text-sm text-[#52525B]'
+                                  'touch-target inline-flex items-center justify-center rounded-lg border border-rule px-3 py-2 text-sm text-secondary'
                                 )
                                 .on('click', EventModalMessage.ClickedDeleteCancel())
                                 .children('Keep')
@@ -399,7 +401,7 @@ export const EventModal = Html.component({
                             .attr('type', 'button')
                             .disabled(isBusy)
                             .class(
-                              'touch-target inline-flex items-center justify-center rounded-lg border border-[#E9C5B7] bg-[#FDF0EB] px-4 py-2 text-sm font-medium text-[#8C3B22] hover:bg-[#F9E2D8]'
+                              'touch-target inline-flex items-center justify-center rounded-lg border border-danger-rule bg-danger-surface px-4 py-2 text-sm font-medium text-danger hover:bg-danger-hover'
                             )
                             .on('click', EventModalMessage.ClickedDeletePrompt())
                             .children('Delete')
@@ -408,7 +410,7 @@ export const EventModal = Html.component({
                       h.button
                         .attr('type', 'button')
                         .class(
-                          'touch-target inline-flex items-center justify-center rounded-lg border border-[#E7E2D8] bg-[#FFFFFF] px-4 py-2 text-sm font-medium text-[#52525B] hover:bg-[#F3EFE8]'
+                          'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-paper px-4 py-2 text-sm font-medium text-secondary hover:bg-surface'
                         )
                         .on('click', EventModalMessage.ClickedCancel())
                         .children('Cancel'),
@@ -417,7 +419,7 @@ export const EventModal = Html.component({
                           .attr('type', 'submit')
                           .disabled(isBusy)
                           .class(
-                            'touch-target inline-flex items-center justify-center rounded-lg bg-[#18181B] px-5 py-2 text-sm font-medium text-[#FAF8F5] hover:bg-[#27272A] disabled:opacity-40'
+                            'touch-target inline-flex items-center justify-center rounded-lg bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-40'
                           )
                           .children(isBusy ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Event')
                     )

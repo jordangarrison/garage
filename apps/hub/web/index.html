@@ -4,6 +4,35 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#FAF8F5" />
+    <style>
+      html {
+        background-color: var(--hub-canvas, #faf8f5);
+      }
+      html[data-theme="dark"] {
+        background-color: var(--hub-canvas, #141416);
+      }
+    </style>
+    <script>
+      ;(() => {
+        'use strict'
+        // Keep first paint in sync with the theme resolution in src/theme.ts.
+        let preference
+        try {
+          preference = window.localStorage.getItem('hub-theme')
+        } catch {
+          // Blocked storage is the same as no saved preference.
+        }
+        const theme =
+          preference === 'light' || preference === 'dark'
+            ? preference
+            : window.matchMedia?.('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light'
+        document.documentElement.dataset.theme = theme
+        document.documentElement.style.colorScheme = theme
+        document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#141416' : '#FAF8F5'
+      })()
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Hub" />
@@ -13,7 +42,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>Hub</title>
   </head>
-  <body class="bg-[#FAF8F5] text-[#18181B] antialiased selection:bg-[#E7E2D8] selection:text-[#18181B]">
+  <body class="antialiased">
     <div id="app"></div>
     <script type="module" src="/src/entry.ts"></script>
   </body>

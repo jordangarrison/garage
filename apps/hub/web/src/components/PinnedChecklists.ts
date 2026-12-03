@@ -33,7 +33,7 @@ export const PinnedChecklists = Html.component({
     const weekStartIso = mondayOfWeek(todayIso)
     const manageLink = h.a
       .attr('href', AppRoute.print(AppRoute.Reminders()))
-      .class('touch-target inline-flex items-center rounded-lg px-3 text-sm font-medium hover:bg-[#F3EFE8]')
+      .class('touch-target inline-flex items-center rounded-lg px-3 text-sm font-medium hover:bg-surface')
       .children('Manage all')
     const cards = Match.valueTags(h.queries.checklists, {
       Initial: () => h.p.attr('role', 'status').children('Loading reminders…'),

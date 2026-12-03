@@ -54,10 +54,10 @@ const sampleEvents: ReadonlyArray<CalendarEvent> = [
 
 describe('view-helpers', () => {
   it('maps color tokens to paper-and-studio pigments', () => {
-    assert.strictEqual(memberAccentForToken('blue').dotHex, '#47627E')
-    assert.strictEqual(memberAccentForToken('green').dotHex, '#4D7C5D')
-    assert.strictEqual(memberAccentForToken('terracotta').dotHex, '#C25E3E')
-    assert.strictEqual(memberAccentForToken('amber').dotHex, '#A67C2E')
+    assert.strictEqual(memberAccentForToken('blue').dot, 'var(--hub-blue-dot)')
+    assert.strictEqual(memberAccentForToken('green').dot, 'var(--hub-green-dot)')
+    assert.strictEqual(memberAccentForToken('terracotta').dot, 'var(--hub-terracotta-dot)')
+    assert.strictEqual(memberAccentForToken('amber').dot, 'var(--hub-ochre-dot)')
   })
 
   it('filters events by member selection while keeping unassigned household events visible', () => {
@@ -79,7 +79,7 @@ describe('view-helpers', () => {
         Arr.map(resolveEventMembers({ event: firstEvent, members: demoMembers }), (m) => m.displayName),
         ['Alex']
       )
-      assert.strictEqual(primaryAccentForEvent({ event: firstEvent, members: demoMembers }).dotHex, '#47627E')
+      assert.strictEqual(primaryAccentForEvent({ event: firstEvent, members: demoMembers }).dot, 'var(--hub-blue-dot)')
     }
 
     assert.strictEqual(memberInitials('Alex Rivera'), 'AR')

@@ -3,69 +3,41 @@ import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Str from 'effect/String'
 
-export interface MemberAccent {
-  readonly dotHex: string
-  readonly badgeBg: string
-  readonly badgeText: string
-  readonly borderHex: string
-}
+import type { MemberColorToken } from './rpc.js'
 
-const TERRACOTTA: MemberAccent = {
-  dotHex: '#C25E3E',
-  badgeBg: '#FDF0EB',
-  badgeText: '#8C3B22',
-  borderHex: '#E9C5B7',
-}
+type MemberColor = typeof MemberColorToken.Type
 
-const SAGE: MemberAccent = {
-  dotHex: '#4D7C5D',
-  badgeBg: '#EDF5F0',
-  badgeText: '#2F573D',
-  borderHex: '#C1DAC9',
-}
+const palette: ReadonlyArray<MemberColor> = ['blue', 'green', 'terracotta', 'ochre', 'plum']
 
-const SLATE: MemberAccent = {
-  dotHex: '#47627E',
-  badgeBg: '#EDF2F7',
-  badgeText: '#2B425B',
-  borderHex: '#C2D2E1',
-}
-
-const OCHRE: MemberAccent = {
-  dotHex: '#A67C2E',
-  badgeBg: '#FBF5E8',
-  badgeText: '#6F4F14',
-  borderHex: '#E5D3A8',
-}
-
-const PLUM: MemberAccent = {
-  dotHex: '#7B5172',
-  badgeBg: '#F6EFF5',
-  badgeText: '#55324D',
-  borderHex: '#D8C2D4',
-}
-
-const PALETTE: ReadonlyArray<MemberAccent> = [SLATE, SAGE, TERRACOTTA, OCHRE, PLUM]
-
-export const memberAccentForToken = (colorToken: string): MemberAccent => {
+export const memberColorForToken = (colorToken: string): MemberColor => {
   const normalized = Str.toLowerCase(Str.trim(colorToken))
   if (normalized === 'terracotta' || normalized === 'red' || normalized === 'orange' || normalized === 'coral') {
-    return TERRACOTTA
+    return 'terracotta'
   }
   if (normalized === 'sage' || normalized === 'green' || normalized === 'emerald' || normalized === 'teal') {
-    return SAGE
+    return 'green'
   }
   if (normalized === 'slate' || normalized === 'blue' || normalized === 'indigo' || normalized === 'sky') {
-    return SLATE
+    return 'blue'
   }
   if (normalized === 'ochre' || normalized === 'amber' || normalized === 'yellow' || normalized === 'gold') {
-    return OCHRE
+    return 'ochre'
   }
   if (normalized === 'plum' || normalized === 'purple' || normalized === 'violet' || normalized === 'pink') {
-    return PLUM
+    return 'plum'
   }
-  const index = Str.length(normalized) % Arr.length(PALETTE)
-  return Option.getOrElse(Arr.get(PALETTE, index), () => SLATE)
+  const index = Str.length(normalized) % Arr.length(palette)
+  return Option.getOrElse(Arr.get(palette, index), () => 'blue')
+}
+
+export const memberAccentForToken = (colorToken: string) => {
+  const pigment = `--hub-${memberColorForToken(colorToken)}`
+  return {
+    dot: `var(${pigment}-dot)`,
+    background: `var(${pigment}-surface)`,
+    foreground: `var(${pigment}-ink)`,
+    border: `var(${pigment}-rule)`,
+  }
 }
 
 export const filterEventsByMembers = (input: {
@@ -100,10 +72,10 @@ export const resolveEventMembers = (input: {
 export const primaryAccentForEvent = (input: {
   readonly event: CalendarEvent
   readonly members: ReadonlyArray<CalendarMember>
-}): MemberAccent =>
+}) =>
   Arr.head(resolveEventMembers(input)).pipe(
     Option.map((member) => memberAccentForToken(member.colorToken)),
-    Option.getOrElse(() => SLATE)
+    Option.getOrElse(() => memberAccentForToken('blue'))
   )
 
 export const syncSummary = ({ syncedSources, skippedSources }: TriggerSyncResponse): string =>

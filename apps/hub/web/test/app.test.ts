@@ -64,8 +64,8 @@ it.effect('renders the wall board with its E-Ink control and pinned note', () =>
     assert.include(page.html, 'E-Ink Mode')
     assert.include(page.html, 'Example pinned note')
     assert.include(page.html, 'Weekend')
-    assert.include(page.html, 'bg-[#F4EFE6]')
-    assert.include(page.html, 'border-[#D6CEC0]')
+    assert.include(page.html, 'bg-weekend')
+    assert.include(page.html, 'border-rule-strong')
     // 2026-12-05 is Saturday. The next 7 days are a 1-day weekend, a 5-day weekday run, and a 1-day weekend.
     assert.include(page.html, 'sm:grid-cols-3')
     assert.include(page.html, 'lg:h-dvh')
@@ -112,7 +112,7 @@ it.effect('applies the stored title, 24-hour clock, E-Ink default, and visibilit
 
 it.effect('toggles the wall board into high-contrast mode', () =>
   Effect.gen(function* () {
-    const board = yield* TestHost.mount(BoardPage, { offsetMinutes: 0, initialNowMs })
+    const board = yield* TestHost.mount(BoardPage, { offsetMinutes: 0, initialNowMs, effectiveTheme: 'dark' })
     yield* TestHost.settle
     board.send(BoardPageMessage.ToggledHighContrast())
     yield* TestHost.settle
@@ -123,7 +123,12 @@ it.effect('toggles the wall board into high-contrast mode', () =>
 
 it.effect('rejects palm input and lets the user undo or clear ink without losing text', () =>
   Effect.gen(function* () {
-    const pad = yield* TestHost.mount(InkScratchpad, { dateIso, heading: 'Day note', compact: false })
+    const pad = yield* TestHost.mount(InkScratchpad, {
+      dateIso,
+      heading: 'Day note',
+      compact: false,
+      effectiveTheme: 'light',
+    })
     yield* TestHost.settle
     pad.send(InkScratchpadMessage.ToggledPenOnly())
     pad.send(InkScratchpadMessage.PointerDown({ pointerType: 'touch', x: 500, y: 170 }))

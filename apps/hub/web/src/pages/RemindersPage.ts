@@ -12,25 +12,28 @@ import { addDaysIso, formatDayLong, mondayOfWeek } from '../calendar-math.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { ChecklistCard } from '../components/ChecklistCard.js'
 import { ChecklistEditor } from '../components/ChecklistEditor.js'
+import { ThemeEvents, ThemePreference } from '../theme.js'
 
 const Message = UiSchema.TaggedEnum({
+  AppearanceChanged: { preference: ThemePreference },
   ChangedWeek: { weekStartIso: Schema.String },
   OpenedEditor: { checklist: Schema.Option(Checklist) },
   ClosedEditor: {},
 })
 
 const weekButtonClass =
-  'touch-target rounded-lg border border-[#D3CAB9] bg-white px-3 text-sm font-medium hover:bg-[#F3EFE8] disabled:opacity-60'
+  'touch-target rounded-lg border border-rule-strong bg-paper px-3 text-sm font-medium hover:bg-surface disabled:opacity-60'
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const RemindersPage = Html.component({
   name: 'RemindersPage',
-  props: Schema.Struct({ todayIso: Schema.String }),
+  props: Schema.Struct({ todayIso: Schema.String, preference: ThemePreference }),
   model: Schema.Struct({
     weekStartIso: Schema.String,
     editor: Schema.Option(Schema.Struct({ checklist: Schema.Option(Checklist) })),
   }),
   message: Message,
+  events: ThemeEvents,
   queries: {
     bootstrap: { query: GetBootstrap, args: () => ({}) },
     checklists: { query: ListChecklists, args: () => ({}) },
@@ -39,6 +42,7 @@ export const RemindersPage = Html.component({
   init: ($) => ({ weekStartIso: mondayOfWeek($.props.todayIso), editor: Option.none() }),
   update: ($, message) =>
     Message.match(message, {
+      AppearanceChanged: ({ preference }) => $.emit(ThemeEvents.PreferenceChanged({ preference })),
       ChangedWeek: ({ weekStartIso }) => $.evolve({ weekStartIso }),
       OpenedEditor: ({ checklist }) => $.evolve({ editor: Option.some({ checklist }) }),
       ClosedEditor: () => $.evolve({ editor: Option.none() }),
@@ -52,15 +56,15 @@ export const RemindersPage = Html.component({
       h.header.class('flex flex-wrap items-start justify-between gap-3').children(
         h.div.children(
           h.h1.class('text-3xl font-bold tracking-tight').children('Daily Reminders'),
-          h.p.class('mt-1 text-sm text-[#52525B]').children('Tap a box to mark a reminder done for that day.')
+          h.p.class('mt-1 text-sm text-secondary').children('Tap a box to mark a reminder done for that day.')
         ),
         h.button
           .attr('type', 'button')
-          .class('touch-target rounded-lg bg-[#18181B] px-4 text-sm font-semibold text-white')
+          .class('touch-target rounded-lg bg-action px-4 text-sm font-semibold text-on-action')
           .on('click', Message.OpenedEditor({ checklist: Option.none() }))
           .children('+ New Checklist')
       ),
-      h.div.class('flex flex-wrap items-center justify-between gap-3 border-y border-[#D3CAB9] py-2.5').children(
+      h.div.class('flex flex-wrap items-center justify-between gap-3 border-y border-rule-strong py-2.5').children(
         h.h2
           .attr('aria-live', 'polite')
           .class('text-sm font-semibold')
@@ -115,6 +119,8 @@ export const RemindersPage = Html.component({
         ? Option.some(bootstrap.value.settings.hubTitle)
         : Option.none(),
       subtitle: 'Weekly Checklists',
+      preference: h.props.preference,
+      changeTheme: (preference) => Message.AppearanceChanged({ preference }),
       content,
     })
   },

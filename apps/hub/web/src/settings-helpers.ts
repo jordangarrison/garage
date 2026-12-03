@@ -1,11 +1,11 @@
 import type { CalendarMember, CalendarSourceSummary } from '@garage/calendar'
-import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { MemberColorToken, MemberWrite } from './rpc.js'
-import { memberAccentForToken } from './view-helpers.js'
+import { MemberWrite } from './rpc.js'
+import type { MemberColorToken } from './rpc.js'
+import { memberColorForToken } from './view-helpers.js'
 
 export const MemberDraft = Schema.Struct({ ...MemberWrite.fields, displayName: Schema.String })
 
@@ -21,12 +21,7 @@ export const memberDraft = (member?: CalendarMember): typeof MemberDraft.Type =>
   if (member === undefined) {
     return { displayName: '', colorToken: 'blue' }
   }
-  const accent = memberAccentForToken(member.colorToken)
-  const colorToken = Arr.findFirst(
-    MemberColorToken.literals,
-    (token) => memberAccentForToken(token).dotHex === accent.dotHex
-  )
-  return { id: member.id, displayName: member.displayName, colorToken: Option.getOrElse(colorToken, () => 'blue') }
+  return { id: member.id, displayName: member.displayName, colorToken: memberColorForToken(member.colorToken) }
 }
 
 export const buildMemberWrite = (draft: typeof MemberDraft.Type): Option.Option<typeof MemberWrite.Type> => {

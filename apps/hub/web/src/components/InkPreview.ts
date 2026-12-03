@@ -7,6 +7,7 @@ import * as Str from 'effect/String'
 
 import { GetDayNote } from '../api.js'
 import { INK_SCENE_HEIGHT, INK_SCENE_WIDTH, inkCanvasLayoutStyle, strokesToCanvasShapes } from '../ink.js'
+import { EffectiveTheme, inkPalette } from '../theme.js'
 
 // @effect/ui component callable returned by Html.component().make() has a fixed two-argument signature.
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
@@ -15,6 +16,7 @@ export const InkPreview = Html.component({
   props: Schema.Struct({
     dateIso: Schema.String,
     highContrast: Schema.Boolean,
+    effectiveTheme: EffectiveTheme,
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -39,8 +41,7 @@ export const InkPreview = Html.component({
       onNone: () =>
         h.div
           .class(
-            'eink-card flex min-h-[160px] items-center justify-center rounded-xl border border-dashed p-5 text-center text-lg',
-            highContrast ? 'border-[#000000] text-[#000000]' : 'border-[#E7E2D8] bg-[#FAF8F5] text-[#71717A]'
+            'eink-card flex min-h-[160px] items-center justify-center rounded-xl border border-dashed border-rule bg-canvas p-5 text-center text-lg text-muted'
           )
           .children('No ink note pinned for today.'),
       onSome: (note) => {
@@ -52,40 +53,26 @@ export const InkPreview = Html.component({
           options: {
             width: INK_SCENE_WIDTH,
             height: INK_SCENE_HEIGHT,
-            background: highContrast ? '#FFFFFF' : '#FFFDF9',
-            guideColor: highContrast ? '#FFFFFF' : '#EDE7DC',
-            inkColor: highContrast ? '#000000' : '#18181B',
-            strokeWidth: highContrast ? 3.2 : 2.6,
-            showGuides: !highContrast,
+            ...inkPalette({ theme: h.props.effectiveTheme, eink: highContrast }),
           },
         })
 
         return h.div.class('flex flex-col gap-3').children(
           hasStrokes &&
-            h.div
-              .class(
-                'eink-card overflow-hidden rounded-xl border',
-                highContrast ? 'border-[#000000] bg-[#FFFFFF]' : 'border-[#E7E2D8] bg-[#FFFDF9]'
-              )
-              .children(
-                Canvas.view(h, {
-                  width: INK_SCENE_WIDTH,
-                  height: INK_SCENE_HEIGHT,
-                  pixelRatio: 'auto',
-                  shapes,
-                })
-                  .class('ink-scene')
-                  .style(inkCanvasLayoutStyle)
-                  .attr('aria-label', `Pinned ink note for ${h.props.dateIso}`)
-                  .children('Handwritten day note')
-              ),
-          hasText &&
-            h.p
-              .class('whitespace-pre-wrap text-lg leading-relaxed', highContrast ? 'text-[#000000]' : 'text-[#18181B]')
-              .children(note.text),
-          !hasStrokes &&
-            !hasText &&
-            h.p.class('eink-muted text-lg text-[#71717A]').children('No ink note pinned for today.')
+            h.div.class('eink-card overflow-hidden rounded-xl border border-rule bg-ink-paper').children(
+              Canvas.view(h, {
+                width: INK_SCENE_WIDTH,
+                height: INK_SCENE_HEIGHT,
+                pixelRatio: 'auto',
+                shapes,
+              })
+                .class('ink-scene')
+                .style(inkCanvasLayoutStyle)
+                .attr('aria-label', `Pinned ink note for ${h.props.dateIso}`)
+                .children('Handwritten day note')
+            ),
+          hasText && h.p.class('whitespace-pre-wrap text-lg leading-relaxed text-ink').children(note.text),
+          !hasStrokes && !hasText && h.p.class('text-lg text-muted').children('No ink note pinned for today.')
         )
       },
     })

@@ -15,6 +15,7 @@ import { dateIsoFromEpochMs, localOffsetMinutes } from './calendar-math.js'
 import { AppRoute } from './routes.js'
 import { AppServicesLayer } from './services.js'
 import serviceWorkerUrl from './sw.js?url&no-inline'
+import { initialBrowserTheme } from './theme.js'
 
 const registerServiceWorker = Effect.sync(() => {
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
@@ -33,6 +34,7 @@ const initialProps = Effect.gen(function* () {
     todayIso,
     offsetMinutes,
     initialNowMs,
+    initialTheme: initialBrowserTheme(),
   }
 })
 

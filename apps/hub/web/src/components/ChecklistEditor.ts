@@ -25,9 +25,9 @@ const Message = UiSchema.TaggedEnum({
 
 const Events = UiSchema.TaggedEnum({ Closed: {} })
 
-const fieldClass = 'touch-target w-full rounded-lg border border-[#D3CAB9] bg-[#FFFFFF] px-3 py-2'
+const fieldClass = 'touch-target w-full rounded-lg border border-rule-strong bg-paper px-3 py-2'
 const buttonClass =
-  'touch-target rounded-lg border border-[#D3CAB9] px-3 font-medium hover:bg-[#F3EFE8] disabled:opacity-60'
+  'touch-target rounded-lg border border-rule-strong px-3 font-medium hover:bg-surface disabled:opacity-60'
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const ChecklistEditor = Html.component({
@@ -116,7 +116,7 @@ export const ChecklistEditor = Html.component({
       .modal(true)
       .attr('aria-labelledby', 'checklist-editor-title')
       .class(
-        'paper-card m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto p-5 backdrop:bg-[#18181B]/45 sm:p-6'
+        'paper-card m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto p-5 backdrop:bg-scrim/45 sm:p-6'
       )
       .on('cancel', Message.CloseRequested())
       .children(
@@ -169,7 +169,7 @@ export const ChecklistEditor = Html.component({
             h.label.class('touch-target flex w-fit cursor-pointer items-center gap-2.5 font-semibold').children(
               h.input
                 .attr('type', 'checkbox')
-                .class('size-5 accent-[#18181B]')
+                .class('size-5 accent-action')
                 .disabled(model.busy)
                 .checked(model.pinnedToBoard)
                 .on('change', ({ checked }) => Message.UpdatedPin({ checked })),
@@ -186,15 +186,15 @@ export const ChecklistEditor = Html.component({
                 .on('input', ({ value }) => Message.UpdatedItems({ value })),
               h.span
                 .id('checklist-items-hint')
-                .class('text-[#52525B]')
+                .class('text-secondary')
                 .children('One reminder per line. Renaming a reminder clears its past checks.')
             ),
             Option.match(model.error, {
               onNone: () => undefined,
-              onSome: (error) => h.p.attr('role', 'alert').class('text-[#8C3B22]').children(error),
+              onSome: (error) => h.p.attr('role', 'alert').class('text-danger').children(error),
             }),
             model.confirmingDelete
-              ? h.div.class('grid gap-3 border-t border-[#E7E2D8] pt-4').children(
+              ? h.div.class('grid gap-3 border-t border-rule pt-4').children(
                   h.p.attr('role', 'status').children('Delete this checklist and all of its saved checks?'),
                   h.div.class('flex flex-wrap justify-end gap-2').children(
                     h.button
@@ -205,17 +205,19 @@ export const ChecklistEditor = Html.component({
                       .children('Keep checklist'),
                     h.button
                       .attr('type', 'button')
-                      .class('touch-target rounded-lg bg-[#8C3B22] px-4 font-semibold text-white disabled:opacity-60')
+                      .class(
+                        'touch-target rounded-lg bg-danger-action px-4 font-semibold text-on-danger disabled:opacity-60'
+                      )
                       .disabled(model.busy)
                       .on('click', Message.ConfirmedDelete())
                       .children(model.busy ? 'Deleting…' : 'Delete checklist')
                   )
                 )
-              : h.div.class('flex flex-wrap justify-end gap-2 border-t border-[#E7E2D8] pt-4').children(
+              : h.div.class('flex flex-wrap justify-end gap-2 border-t border-rule pt-4').children(
                   isEditing &&
                     h.button
                       .attr('type', 'button')
-                      .class(`${buttonClass} mr-auto text-[#8C3B22]`)
+                      .class(`${buttonClass} mr-auto text-danger`)
                       .disabled(model.busy)
                       .on('click', Message.DeleteRequested())
                       .children('Delete…'),
@@ -227,7 +229,7 @@ export const ChecklistEditor = Html.component({
                     .children('Cancel'),
                   h.button
                     .attr('type', 'submit')
-                    .class('touch-target rounded-lg bg-[#18181B] px-4 font-semibold text-white disabled:opacity-60')
+                    .class('touch-target rounded-lg bg-action px-4 font-semibold text-on-action disabled:opacity-60')
                     .disabled(model.busy)
                     .children(model.busy ? 'Saving…' : 'Save checklist')
                 )
