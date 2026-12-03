@@ -14,9 +14,10 @@ export {
   CalendarValidationError,
 } from './errors.js'
 export { CalendarSyncProvider, calendarSyncDisabled, syncCalendars } from './google.js'
-export { calendarHandlers } from './handlers.js'
+export { calendarHandlers, calendarHandlersWithChange, calendarRpcHandlersLayer } from './handlers.js'
 export { CalendarRepo, demoMembers, localSourceId, seedDemoCalendar } from './repo.js'
 export type { CalendarSyncBatch, CalendarSyncChange, GoogleSourceConfig } from './repo.js'
+export { CalendarRpcGroup } from './rpc.js'
 export {
   CalendarEvent,
   CalendarEventWrite,

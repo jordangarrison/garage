@@ -21,6 +21,7 @@ import * as Path from 'effect/Path'
 import * as Str from 'effect/String'
 
 import { hubConfig } from './config.js'
+import { HubEventBus } from './events.js'
 import { externalFeedDisabled } from './feed.js'
 import { buildHubRouter } from './server.js'
 
@@ -46,7 +47,13 @@ const app = Effect.gen(function* () {
   })
   const routes = buildHubRouter({ demoMode, webDist })
   const server = HttpRouter.serve(routes, { disableListenLog: true }).pipe(
-    Layer.provide([storage, sync, externalFeedDisabled, BunHttpServer.layer({ hostname: host, port })])
+    Layer.provide([
+      storage,
+      sync,
+      externalFeedDisabled,
+      HubEventBus.layer,
+      BunHttpServer.layer({ hostname: host, port }),
+    ])
   )
   const urlHost = Str.includes(':')(host) && !Str.startsWith('[')(host) ? `[${host}]` : host
   const startupLog = Effect.logInfo('Hub listening').pipe(Effect.annotateLogs({ url: `http://${urlHost}:${port}` }))

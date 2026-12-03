@@ -1,28 +1,15 @@
 import * as BunHttpServer from '@effect/platform-bun/BunHttpServer'
-import * as SqliteClient from '@effect/sql-sqlite-bun/SqliteClient'
 import { assert, it } from '@effect/vitest'
 import {
   CalendarEvent,
   CalendarEventWrite,
-  CalendarRepo,
-  calendarSyncDisabled,
   DayNote,
   DayNoteWrite,
   demoMembers,
   ListEventsResponse,
-  seedDemoCalendar,
 } from '@garage/calendar'
-import {
-  Checklist,
-  ChecklistCheck,
-  ChecklistRepo,
-  ChecklistWrite,
-  ListChecklistsResponse,
-  seedDemoChecklists,
-  ToggleCheckWrite,
-} from '@garage/checklists'
+import { Checklist, ChecklistCheck, ChecklistWrite, ListChecklistsResponse, ToggleCheckWrite } from '@garage/checklists'
 import * as Arr from 'effect/Array'
-import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as HttpRouter from 'effect/http/HttpRouter'
@@ -33,27 +20,11 @@ import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
 import { HubBootstrap, HubHealth } from '../src/api.js'
-import { ExternalFeed, externalFeedDisabled } from '../src/feed.js'
-import { buildHubRouter } from '../src/server.js'
+import { ExternalFeed } from '../src/feed.js'
+import { hubTestRoutes } from './fixtures.js'
 
-const repos = Layer.merge(CalendarRepo.layer, ChecklistRepo.layer).pipe(
-  Layer.provide([SqliteClient.layer({ filename: ':memory:' }), SecureRandom.layerWebCrypto])
-)
-
-const makeClient = Effect.fn('hub.test.makeClient')(function* ({
-  demoMode = true,
-  webDist = Option.none<string>(),
-  feed = externalFeedDisabled,
-}: {
-  demoMode?: boolean
-  webDist?: Option.Option<string>
-  feed?: Layer.Layer<ExternalFeed>
-} = {}) {
-  const seedDemo = Effect.andThen(seedDemoCalendar(), seedDemoChecklists())
-  const storage = Layer.effectDiscard(demoMode ? seedDemo : Effect.void).pipe(Layer.provideMerge(repos))
-  const routes = buildHubRouter({ demoMode, webDist }).pipe(
-    Layer.provide([storage, calendarSyncDisabled, feed, BunHttpServer.layerHttpServices])
-  )
+const makeClient = Effect.fn('hub.test.makeClient')(function* (options?: Parameters<typeof hubTestRoutes>[0]) {
+  const routes = hubTestRoutes(options)
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
     ({ dispose }) => Effect.promise(dispose)
@@ -252,6 +223,8 @@ it.effect('serves PWA files and browser navigation without replacing API or asse
 
     const unknownApi = yield* send('/api/hub/unknown', browserRequest)
     assert.strictEqual(unknownApi.status, 404)
+    const unknownRpc = yield* send('/rpc/unknown', browserRequest)
+    assert.strictEqual(unknownRpc.status, 404)
     const missingAsset = yield* send('/missing.js', browserRequest)
     assert.strictEqual(missingAsset.status, 404)
     const outsideAsset = yield* send('/outside.txt')

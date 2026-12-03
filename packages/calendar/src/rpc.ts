@@ -1,0 +1,57 @@
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
+import * as Schema from 'effect/Schema'
+
+import {
+  CalendarNotFoundError,
+  CalendarReadOnlyError,
+  CalendarRepoError,
+  CalendarSyncError,
+  CalendarValidationError,
+} from './errors.js'
+import {
+  CalendarEvent,
+  CalendarEventWrite,
+  DateIso,
+  DayNote,
+  DayNoteParams,
+  DayNoteWrite,
+  EventIdParams,
+  EventRange,
+  ListEventsResponse,
+  ListSourcesResponse,
+  TriggerSyncResponse,
+} from './schema.js'
+
+const writeErrors = Schema.Union([CalendarRepoError, CalendarValidationError])
+
+export const CalendarRpcGroup = RpcGroup.make(
+  Rpc.make('calendar.listEvents', { payload: EventRange, success: ListEventsResponse, error: writeErrors }),
+  Rpc.make('calendar.getEvent', {
+    payload: EventIdParams,
+    success: CalendarEvent,
+    error: Schema.Union([CalendarNotFoundError, CalendarRepoError]),
+  }),
+  Rpc.make('calendar.createEvent', { payload: CalendarEventWrite, success: CalendarEvent, error: writeErrors }),
+  Rpc.make('calendar.updateEvent', {
+    payload: Schema.Struct({ id: EventIdParams.fields.id, event: CalendarEventWrite }),
+    success: CalendarEvent,
+    error: Schema.Union([CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError, CalendarValidationError]),
+  }),
+  Rpc.make('calendar.deleteEvent', {
+    payload: EventIdParams,
+    success: Schema.Void,
+    error: Schema.Union([CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError]),
+  }),
+  Rpc.make('calendar.getDayNote', { payload: DayNoteParams, success: Schema.NullOr(DayNote), error: writeErrors }),
+  Rpc.make('calendar.upsertDayNote', {
+    payload: Schema.Struct({ dateIso: DateIso, note: DayNoteWrite }),
+    success: DayNote,
+    error: writeErrors,
+  }),
+  Rpc.make('calendar.listSources', { success: ListSourcesResponse, error: CalendarRepoError }),
+  Rpc.make('calendar.triggerSync', {
+    success: TriggerSyncResponse,
+    error: Schema.Union([CalendarRepoError, CalendarSyncError]),
+  })
+)
