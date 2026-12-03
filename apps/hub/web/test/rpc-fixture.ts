@@ -16,7 +16,14 @@ import { defaultHubSettings, HubRpcGroup } from '../src/rpc.js'
 
 const unexpected = Effect.die(new Error('Unexpected RPC call in test'))
 const defaults = HubRpcGroup.of({
-  'hub.bootstrap': () => Effect.succeed({ members: [], settings: defaultHubSettings, demoMode: false, feeds: [] }),
+  'hub.bootstrap': () =>
+    Effect.succeed({
+      members: [],
+      settings: defaultHubSettings,
+      demoMode: false,
+      googleOAuthConfigured: false,
+      feeds: [],
+    }),
   'hub.saveMember': () => unexpected,
   'hub.deleteMember': () => unexpected,
   'hub.updateSettings': () => unexpected,
@@ -30,6 +37,8 @@ const defaults = HubRpcGroup.of({
   'calendar.upsertDayNote': () => unexpected,
   'calendar.listSources': () => Effect.succeed([]),
   'calendar.triggerSync': () => unexpected,
+  'calendar.updateSource': () => unexpected,
+  'calendar.disconnectSource': () => unexpected,
   'checklists.list': () => Effect.succeed([]),
   'checklists.create': () => unexpected,
   'checklists.update': () => unexpected,

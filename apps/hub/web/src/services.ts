@@ -3,12 +3,14 @@ import * as Layer from 'effect/Layer'
 import {
   DeleteChecklistCommand,
   DeleteMemberCommand,
+  DisconnectSourceCommand,
   HubQueriesLayer,
   SaveChecklistCommand,
   SaveMemberCommand,
   ToggleChecklistCheckCommand,
   TriggerSyncCommand,
   UpdateHubSettingsCommand,
+  UpdateSourceCommand,
 } from './api.js'
 import { CreateEventCommand, DeleteEventCommand, UpdateEventCommand } from './components/EventModal.js'
 import { SaveDayNoteCommand } from './components/InkScratchpad.js'
@@ -22,6 +24,8 @@ export const AppServicesLayer = Layer.mergeAll(
   UpdateEventCommand.layer,
   DeleteEventCommand.layer,
   TriggerSyncCommand.layer,
+  UpdateSourceCommand.layer,
+  DisconnectSourceCommand.layer,
   SaveChecklistCommand.layer,
   DeleteChecklistCommand.layer,
   ToggleChecklistCheckCommand.layer,

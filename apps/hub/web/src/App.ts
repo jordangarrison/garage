@@ -107,7 +107,11 @@ export const App = Html.component({
             effectiveTheme,
           },
         }),
-      Settings: () => SettingsPage(h, { props: { preference, effectiveTheme }, onEmit: onThemePreferenceChanged }),
+      Settings: ({ search }) =>
+        SettingsPage(h, {
+          props: { preference, effectiveTheme, googleConnected: search.google === 'connected' },
+          onEmit: onThemePreferenceChanged,
+        }),
       NotFound: () =>
         h.div
           .class('flex min-h-screen items-center justify-center bg-canvas p-6')

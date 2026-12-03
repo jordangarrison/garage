@@ -125,7 +125,7 @@ it.effect('keeps the header, Appearance settings, and browser theme in sync with
       )
     )
     const play = yield* HtmlPlay.make(App, {
-      route: AppRoute.Settings(),
+      route: AppRoute.Settings({ search: {} }),
       todayIso: '2026-12-05',
       offsetMinutes: 0,
       initialNowMs: 1_796_472_000_000,

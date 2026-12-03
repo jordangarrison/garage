@@ -11,7 +11,7 @@ const homeHref = AppRoute.print(AppRoute.Home())
 const calendarHref = AppRoute.print(AppRoute.Calendar())
 const remindersHref = AppRoute.print(AppRoute.Reminders())
 const boardHref = AppRoute.print(AppRoute.Board())
-const settingsHref = AppRoute.print(AppRoute.Settings())
+const settingsHref = AppRoute.print(AppRoute.Settings({ search: {} }))
 const themeIcons = { system: '◐', light: '☀︎', dark: '☾' }
 
 const navLinkClass = (isActive: boolean): string =>

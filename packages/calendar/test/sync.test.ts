@@ -7,6 +7,7 @@ import * as Option from 'effect/Option'
 import {
   CalendarReadOnlyError,
   CalendarRepo,
+  CalendarSyncError,
   CalendarSyncProvider,
   CalendarValidationError,
   calendarSyncDisabled,
@@ -99,6 +100,22 @@ it.effect('commits a sync cursor only with its entire batch and rejects stale up
     assert.lengthOf(previousEvents, 1)
     assert.deepStrictEqual(eventsAfterFailure, previousEvents)
     assert.deepStrictEqual(sourcesAfterFailure, updatedSources)
+  }).pipe(Effect.provide(repoLayer))
+)
+
+it.effect('syncs other active calendars when a source fails', () =>
+  Effect.gen(function* () {
+    const repo = yield* CalendarRepo
+    yield* repo.upsertGoogleSource({ ...source, id: 'test-revoked', name: 'A revoked source' })
+    yield* repo.upsertGoogleSource(source)
+    const provider = Layer.succeed(CalendarSyncProvider, {
+      pull: ({ id }) =>
+        id === source.id
+          ? Effect.succeedSome({ mode: 'replace', syncToken: 'test-cursor', changes: [] })
+          : Effect.fail(CalendarSyncError.make({ message: 'Revoked credential' })),
+    })
+    const result = yield* syncCalendars.pipe(Effect.provide(provider))
+    assert.deepEqual(result, { syncedSources: 1, skippedSources: 1 })
   }).pipe(Effect.provide(repoLayer))
 )
 

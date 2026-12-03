@@ -27,6 +27,9 @@ export class CalendarSyncError extends Schema.TaggedError<CalendarSyncError, { r
   { httpApiStatus: 502 }
 ) {}
 
+// Provider failures can contain authentication data. Do not attach them to public RPC errors.
+export const googleError = (message: string) => () => CalendarSyncError.make({ message })
+
 export class CalendarCryptoError extends Schema.TaggedError<CalendarCryptoError, { readonly brand: unique symbol }>()(
   'CalendarCryptoError',
   { message: Schema.String }

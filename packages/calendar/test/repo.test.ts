@@ -1,9 +1,14 @@
+import * as SqliteClient from '@effect/sql-sqlite-bun/SqliteClient'
 import { assert, it } from '@effect/vitest'
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlClient from 'effect/sql/SqlClient'
 
 import {
   CalendarNotFoundError,
@@ -14,6 +19,42 @@ import {
   seedDemoCalendar,
 } from '../src/index.js'
 import { event, repoLayer } from './fixtures.js'
+
+it.effect('adds the OAuth columns to a pre-OAuth database and leaves existing sources in place on restart', () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE calendar_sources (
+      id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, provider TEXT NOT NULL, externalCalendarId TEXT,
+      syncToken TEXT, lastSyncAt INTEGER, isActive INTEGER NOT NULL
+    )`
+    yield* sql`INSERT INTO calendar_sources VALUES ('test-old', 'Existing', 'google', 'test-calendar', 'test-cursor', 42, 1)`
+    const repoLayer = CalendarRepo.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+    const first = yield* Layer.build(repoLayer)
+    const repo = Context.get(first, CalendarRepo)
+    const sources = yield* repo.listSources()
+    assert.deepInclude(sources, {
+      id: 'test-old',
+      name: 'Existing',
+      provider: 'google',
+      externalCalendarId: 'test-calendar',
+      syncToken: 'test-cursor',
+      lastSyncAt: 42,
+      isActive: true,
+      ownerMemberId: null,
+    })
+    const empty = yield* repo.getSourceRefreshToken('test-old')
+    assert.deepEqual(empty, Option.none())
+    const blob = new Uint8Array([4, 2])
+    yield* repo.setSourceRefreshToken('test-old', blob)
+    yield* repo.updateSource({ id: 'test-old', isActive: false, ownerMemberId: 'test-member' })
+    const rebuilt = yield* Layer.build(repoLayer)
+    const reopened = Context.get(rebuilt, CalendarRepo)
+    const restored = yield* reopened.getSourceRefreshToken('test-old').pipe(Effect.flatMap(Effect.fromOption))
+    assert.deepEqual(new Uint8Array(restored), blob)
+    const source = yield* reopened.getGoogleSource('test-old')
+    assert.include(source, { syncToken: 'test-cursor', isActive: false, ownerMemberId: 'test-member' })
+  }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })))
+)
 
 it.effect('creates, reads, changes, and removes local events using half-open overlap', () =>
   Effect.gen(function* () {

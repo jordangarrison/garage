@@ -42,6 +42,7 @@ export const HubBootstrap = Schema.Struct({
   members: Schema.Array(CalendarMember),
   settings: HubSettings,
   demoMode: Schema.Boolean,
+  googleOAuthConfigured: Schema.Boolean,
   feeds: Schema.Array(ExternalFeedItem),
 })
 

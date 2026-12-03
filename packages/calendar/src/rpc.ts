@@ -20,7 +20,9 @@ import {
   EventRange,
   ListEventsResponse,
   ListSourcesResponse,
+  SourceIdParams,
   TriggerSyncResponse,
+  UpdateSource,
 } from './schema.js'
 
 const writeErrors = Schema.Union([CalendarRepoError, CalendarValidationError])
@@ -32,16 +34,26 @@ export const CalendarRpcGroup = RpcGroup.make(
     success: CalendarEvent,
     error: Schema.Union([CalendarNotFoundError, CalendarRepoError]),
   }),
-  Rpc.make('calendar.createEvent', { payload: CalendarEventWrite, success: CalendarEvent, error: writeErrors }),
+  Rpc.make('calendar.createEvent', {
+    payload: CalendarEventWrite,
+    success: CalendarEvent,
+    error: Schema.Union([CalendarNotFoundError, CalendarRepoError, CalendarSyncError, CalendarValidationError]),
+  }),
   Rpc.make('calendar.updateEvent', {
     payload: Schema.Struct({ id: EventIdParams.fields.id, event: CalendarEventWrite }),
     success: CalendarEvent,
-    error: Schema.Union([CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError, CalendarValidationError]),
+    error: Schema.Union([
+      CalendarNotFoundError,
+      CalendarReadOnlyError,
+      CalendarRepoError,
+      CalendarSyncError,
+      CalendarValidationError,
+    ]),
   }),
   Rpc.make('calendar.deleteEvent', {
     payload: EventIdParams,
     success: Schema.Void,
-    error: Schema.Union([CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError]),
+    error: Schema.Union([CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError, CalendarSyncError]),
   }),
   Rpc.make('calendar.getDayNote', { payload: DayNoteParams, success: Schema.NullOr(DayNote), error: writeErrors }),
   Rpc.make('calendar.upsertDayNote', {
@@ -50,6 +62,16 @@ export const CalendarRpcGroup = RpcGroup.make(
     error: writeErrors,
   }),
   Rpc.make('calendar.listSources', { success: ListSourcesResponse, error: CalendarRepoError }),
+  Rpc.make('calendar.updateSource', {
+    payload: UpdateSource,
+    success: Schema.Void,
+    error: Schema.Union([CalendarNotFoundError, CalendarRepoError]),
+  }),
+  Rpc.make('calendar.disconnectSource', {
+    payload: SourceIdParams,
+    success: Schema.Void,
+    error: Schema.Union([CalendarNotFoundError, CalendarRepoError]),
+  }),
   Rpc.make('calendar.triggerSync', {
     success: TriggerSyncResponse,
     error: Schema.Union([CalendarRepoError, CalendarSyncError]),

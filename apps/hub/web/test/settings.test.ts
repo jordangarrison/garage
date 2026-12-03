@@ -2,7 +2,7 @@ import { Router } from '@effect/ui'
 import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing'
 import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
-import type { CalendarMember } from '@garage/calendar'
+import type { CalendarMember, UpdateSource } from '@garage/calendar'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -25,7 +25,7 @@ it('builds trimmed member writes and keeps the existing palette accent when edit
 })
 
 it('distinguishes local, paused, and synced calendar sources', () => {
-  const source = { id: 'sample', name: 'Example source', isActive: true, lastSyncAt: null }
+  const source = { id: 'sample', name: 'Example source', isActive: true, lastSyncAt: null, ownerMemberId: null }
   assert.strictEqual(calendarSourceStatus({ ...source, provider: 'local' }), 'On this Hub')
   assert.strictEqual(calendarSourceStatus({ ...source, provider: 'google', isActive: false }), 'Paused')
   assert.strictEqual(calendarSourceStatus({ ...source, provider: 'google' }), 'Not synced yet')
@@ -39,12 +39,18 @@ it.effect('edits members and display settings from /settings and syncs calendar 
         let member = Option.none<CalendarMember>()
         let settings = defaultHubSettings
         let lastSyncAt = Option.none<number>()
+        let source: Option.Option<UpdateSource> = Option.some({
+          id: 'sample-source',
+          isActive: true,
+          ownerMemberId: null,
+        })
         return {
           'hub.bootstrap': () =>
             Effect.sync(() => ({
               members: Option.toArray(member),
               settings,
               demoMode: false,
+              googleOAuthConfigured: true,
               feeds: [],
             })),
           'hub.saveMember': (write) =>
@@ -72,15 +78,25 @@ it.effect('edits members and display settings from /settings and syncs calendar 
               return settings
             }),
           'calendar.listSources': () =>
-            Effect.sync(() => [
-              {
-                id: 'sample-source',
-                name: 'Example source',
-                provider: 'google',
-                isActive: true,
-                lastSyncAt: Option.getOrNull(lastSyncAt),
-              },
-            ]),
+            Effect.sync(() =>
+              Option.toArray(
+                Option.map(source, (settings) => ({
+                  ...settings,
+                  name: 'Example source',
+                  provider: 'google' as const,
+                  lastSyncAt: Option.getOrNull(lastSyncAt),
+                }))
+              )
+            ),
+          'calendar.updateSource': (write) =>
+            Effect.sync(() => {
+              source = Option.some(write)
+            }),
+          'calendar.disconnectSource': ({ id }) =>
+            Effect.sync(() => {
+              assert.equal(id, 'sample-source')
+              source = Option.none()
+            }),
           'calendar.triggerSync': () =>
             Effect.sync(() => {
               lastSyncAt = Option.some(100)
@@ -91,7 +107,7 @@ it.effect('edits members and display settings from /settings and syncs calendar 
     )
     const services = AppServicesLayer.pipe(Layer.provideMerge(api))
     const context = yield* Layer.build(
-      Layer.mergeAll(Router.memory({ routes: AppRoute, url: '/settings' }), TestHost.layer(), services)
+      Layer.mergeAll(Router.memory({ routes: AppRoute, url: '/settings?google=connected' }), TestHost.layer(), services)
     )
     const props = Router.currentRoute(AppRoute).pipe(
       Effect.map((route) => ({
@@ -102,18 +118,23 @@ it.effect('edits members and display settings from /settings and syncs calendar 
       }))
     )
     const play = yield* HtmlPlay.make(App, props).pipe(Effect.provide(context))
+    const connect = HtmlLocator.role('link', { name: 'Connect Google Calendar' })
+    yield* play.expect(connect).toHaveAttribute('href', '/api/auth/google/start')
+    yield* play.expect(connect).toHaveAttribute('target', '_top')
+    yield* play.expect(Locator.text('Google Calendar connected.', { exact: true })).toHaveCount(1)
     const name = HtmlLocator.label('Name', { exact: true })
     yield* play.submit(name)
     yield* play.expect(HtmlLocator.role('alert')).toHaveText('Enter a name.')
     yield* play.type(name, '  Member 1  ')
     yield* play.click('Plum')
     yield* play.submit(name)
-    yield* play.expect(Locator.text('Member 1', { exact: true })).toHaveCount(1)
+    const assignment = HtmlLocator.role('combobox', { name: 'Family member for Example source' })
+    yield* play.change(assignment, 'sample-member')
+    yield* play.expect(assignment).toHaveValue('sample-member')
     yield* play.click(HtmlLocator.role('button', { name: 'Edit Member 1' }))
     yield* play.expect(name).toHaveValue('Member 1')
     yield* play.type(name, 'Member 2')
     yield* play.submit(name)
-    yield* play.expect(Locator.text('Member 2', { exact: true })).toHaveCount(1)
     yield* play.click(HtmlLocator.role('button', { name: 'Delete Member 2' }))
     yield* play.click('Confirm Delete')
     yield* play.expect(Locator.text('Member 2', { exact: true })).toBeAbsent()
@@ -133,5 +154,11 @@ it.effect('edits members and display settings from /settings and syncs calendar 
     yield* play.click('Sync Now')
     yield* play.expect(Locator.text('Synced', { exact: true })).toHaveCount(1)
     yield* play.expect(Locator.text('Synced 1 source', { exact: true })).toHaveCount(1)
+    yield* play.change(HtmlLocator.role('checkbox', { name: 'Sync Example source' }), { checked: false })
+    yield* play.expect(Locator.text('Paused', { exact: true })).toHaveCount(1)
+    yield* play.click(HtmlLocator.role('button', { name: 'Disconnect Example source' }))
+    yield* play.click('Confirm Disconnect')
+    yield* play.expect(Locator.text('Calendar disconnected.', { exact: true })).toHaveCount(1)
+    yield* play.expect(Locator.text('Example source', { exact: true })).toBeAbsent()
   })
 )

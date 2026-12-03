@@ -31,6 +31,7 @@ const sourceSummaryFields = {
   provider: Schema.Literals(['local', 'google']),
   lastSyncAt: Schema.NullOr(EpochMillis),
   isActive: Schema.Boolean,
+  ownerMemberId: Schema.NullOr(Id),
 }
 export const CalendarSourceSummary = Schema.Struct(sourceSummaryFields)
 export type CalendarSourceSummary = typeof CalendarSourceSummary.Type
@@ -63,7 +64,9 @@ const checkEventTimes = Schema.makeFilter(
   }
 )
 
-export const CalendarEventWrite = Schema.Struct(eventFields).check(checkEventTimes)
+export const CalendarEventWrite = Schema.Struct({ ...eventFields, sourceId: Schema.optionalKey(Id) }).check(
+  checkEventTimes
+)
 export type CalendarEventWrite = typeof CalendarEventWrite.Type
 export const CalendarEvent = Schema.Struct({
   id: Id,
@@ -89,6 +92,9 @@ export const EventRange = Schema.Struct({ startAtMs: EpochMillis, endAtMs: Epoch
 )
 export type EventRange = typeof EventRange.Type
 export const EventIdParams = Schema.Struct({ id: Id })
+export const SourceIdParams = Schema.Struct({ id: Id })
+export const UpdateSource = Schema.Struct({ id: Id, isActive: Schema.Boolean, ownerMemberId: Schema.NullOr(Id) })
+export type UpdateSource = typeof UpdateSource.Type
 export const DayNoteParams = Schema.Struct({ dateIso: DateIso })
 export const ListEventsResponse = Schema.Array(CalendarEvent)
 export const ListSourcesResponse = Schema.Array(CalendarSourceSummary)

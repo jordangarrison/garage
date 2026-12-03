@@ -1,6 +1,6 @@
 import { Command, Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
-import { CalendarMember } from '@garage/calendar'
+import { CalendarMember, UpdateSource } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -10,11 +10,13 @@ import * as Str from 'effect/String'
 
 import {
   DeleteMemberCommand,
+  DisconnectSourceCommand,
   GetBootstrap,
   ListSources,
   SaveMemberCommand,
   TriggerSyncCommand,
   UpdateHubSettingsCommand,
+  UpdateSourceCommand,
 } from '../api.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { HubSettings, MemberColorToken } from '../rpc.js'
@@ -57,6 +59,11 @@ const Message = UiSchema.TaggedEnum({
   DisplayWriteFailed: { message: Schema.String },
   SyncSources: {},
   FinishedSync: { feedback: Feedback },
+  UpdateSource: { source: UpdateSource },
+  ConfirmDisconnect: { id: Schema.String },
+  CancelDisconnect: {},
+  DisconnectSource: { id: Schema.String },
+  FinishedSourceWrite: { feedback: Feedback },
 })
 
 const card = 'paper-card flex flex-col gap-4 p-4 sm:p-6'
@@ -69,7 +76,11 @@ const primary =
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const SettingsPage = Html.component({
   name: 'SettingsPage',
-  props: Schema.Struct({ preference: ThemePreference, effectiveTheme: EffectiveTheme }),
+  props: Schema.Struct({
+    preference: ThemePreference,
+    effectiveTheme: EffectiveTheme,
+    googleConnected: Schema.Boolean,
+  }),
   model: Schema.Struct({
     member: MemberDraft,
     deleteId: Schema.Option(Schema.String),
@@ -77,6 +88,8 @@ export const SettingsPage = Html.component({
     memberFeedback: Schema.Option(Feedback),
     displayFeedback: Schema.Option(Feedback),
     syncFeedback: Schema.Option(Feedback),
+    disconnectId: Schema.Option(Schema.String),
+    sourceFeedback: Schema.Option(Feedback),
   }),
   message: Message,
   events: ThemeEvents,
@@ -92,6 +105,8 @@ export const SettingsPage = Html.component({
     memberFeedback: Option.none(),
     displayFeedback: Option.none(),
     syncFeedback: Option.none(),
+    disconnectId: Option.none(),
+    sourceFeedback: Option.none(),
   }),
   update: ($, message) =>
     Message.match(message, {
@@ -169,6 +184,32 @@ export const SettingsPage = Html.component({
           )
         ),
       FinishedSync: ({ feedback }) => $.evolve({ syncFeedback: Option.some(feedback) }),
+      UpdateSource: ({ source }) =>
+        $.evolve({ sourceFeedback: Option.none() }).run(
+          UpdateSourceCommand.make(source).pipe(
+            Command.match({
+              onSuccess: () =>
+                Message.FinishedSourceWrite({ feedback: { failed: false, message: 'Calendar source updated.' } }),
+              onFailure: (error) => Message.FinishedSourceWrite({ feedback: { failed: true, message: error.message } }),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        ),
+      ConfirmDisconnect: ({ id }) => $.evolve({ disconnectId: Option.some(id), sourceFeedback: Option.none() }),
+      CancelDisconnect: () => $.evolve({ disconnectId: Option.none() }),
+      DisconnectSource: ({ id }) =>
+        $.run(
+          DisconnectSourceCommand.make({ id }).pipe(
+            Command.match({
+              onSuccess: () =>
+                Message.FinishedSourceWrite({ feedback: { failed: false, message: 'Calendar disconnected.' } }),
+              onFailure: (error) => Message.FinishedSourceWrite({ feedback: { failed: true, message: error.message } }),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        ),
+      FinishedSourceWrite: ({ feedback }) =>
+        $.evolve({ sourceFeedback: Option.some(feedback), disconnectId: Option.none() }),
     }),
   head: () => [Head.title('Settings')],
   view: (h, model) => {
@@ -177,6 +218,9 @@ export const SettingsPage = Html.component({
     const memberBusy = h.isRunning(SaveMemberCommand) || h.isRunning(DeleteMemberCommand)
     const displayBusy = h.isRunning(UpdateHubSettingsCommand)
     const syncing = h.isRunning(TriggerSyncCommand)
+    const sourceBusy = h.isRunning(UpdateSourceCommand) || h.isRunning(DisconnectSourceCommand)
+    const sourceToDisconnect = Option.getOrUndefined(model.disconnectId)
+    const members = metadata?.members ?? []
     const editingMember = model.member.id !== undefined
     const confirmingId = Option.getOrUndefined(model.deleteId)
     const display = metadata === undefined ? undefined : { ...metadata.settings, ...model.display }
@@ -426,6 +470,22 @@ export const SettingsPage = Html.component({
             .on('click', Message.SyncSources())
             .children(syncing ? 'Syncing…' : 'Sync Now')
         ),
+        h.props.googleConnected &&
+          h.p.attr('role', 'status').class('text-sm text-success').children('Google Calendar connected.'),
+        metadata?.googleOAuthConfigured === true
+          ? h.a
+              .attr('href', '/api/auth/google/start')
+              // This is an HTTP endpoint, not a route for the SPA's catch-all router.
+              .attr('target', '_top')
+              .class(`${primary} inline-flex items-center self-start`)
+              .children('Connect Google Calendar')
+          : metadata === undefined
+            ? undefined
+            : h.p
+                .class('text-sm text-secondary')
+                .children(
+                  'To connect Google Calendar, set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL, and ENCRYPTION_KEY on the Hub server.'
+                ),
         Match.valueTags(h.queries.sources, {
           Initial: () =>
             h.p.attr('role', 'status').class('text-sm text-secondary').children('Loading calendar sources…'),
@@ -438,20 +498,93 @@ export const SettingsPage = Html.component({
                   Arr.map(value, (source) =>
                     h.li
                       .key(source.id)
-                      .class('flex flex-wrap items-center justify-between gap-2 py-3 text-sm')
+                      .class('grid gap-2 py-3 text-sm')
                       .children(
-                        h.span.class('font-semibold').children(source.name),
-                        h.span
-                          .class('rounded-full bg-surface px-3 py-1 text-xs font-medium')
-                          .children(calendarSourceStatus(source))
+                        h.div
+                          .class('flex flex-wrap items-center justify-between gap-2')
+                          .children(
+                            h.span.class('font-semibold').children(source.name),
+                            h.span
+                              .class('rounded-full bg-surface px-3 py-1 text-xs font-medium')
+                              .children(calendarSourceStatus(source))
+                          ),
+                        source.provider === 'google' &&
+                          h.div.class('flex flex-wrap items-end gap-3').children(
+                            h.label.class('touch-target flex items-center gap-2').children(
+                              h.input
+                                .attr('type', 'checkbox')
+                                .class('size-5 accent-action')
+                                .attr('aria-label', `Sync ${source.name}`)
+                                .checked(source.isActive)
+                                .disabled(sourceBusy)
+                                .on('change', ({ checked }) =>
+                                  Message.UpdateSource({
+                                    source: { id: source.id, isActive: checked, ownerMemberId: source.ownerMemberId },
+                                  })
+                                ),
+                              'Sync calendar'
+                            ),
+                            h.label.class('grid min-w-36 flex-1 gap-1.5').children(
+                              'Family member',
+                              h.select
+                                .class(field)
+                                .attr('aria-label', `Family member for ${source.name}`)
+                                .disabled(sourceBusy || metadata === undefined)
+                                .on('change', ({ value }) =>
+                                  Message.UpdateSource({
+                                    source: {
+                                      id: source.id,
+                                      isActive: source.isActive,
+                                      ownerMemberId: value === '' ? null : value,
+                                    },
+                                  })
+                                )
+                                .children(
+                                  h.option
+                                    .attr('value', '')
+                                    .selected(!Arr.some(members, (member) => member.id === source.ownerMemberId))
+                                    .children('Unassigned'),
+                                  Arr.map(members, (member) =>
+                                    h.option
+                                      .key(member.id)
+                                      .attr('value', member.id)
+                                      .selected(source.ownerMemberId === member.id)
+                                      .children(member.displayName)
+                                  )
+                                )
+                            ),
+                            sourceToDisconnect === source.id
+                              ? h.div.class('flex flex-wrap items-center gap-2').children(
+                                  h.span
+                                    .class('text-secondary')
+                                    .children('Remove from Hub? Events stay in Google Calendar.'),
+                                  h.button
+                                    .attr('type', 'button')
+                                    .class(button)
+                                    .disabled(sourceBusy)
+                                    .on('click', Message.CancelDisconnect())
+                                    .children('Keep'),
+                                  h.button
+                                    .attr('type', 'button')
+                                    .class(button)
+                                    .disabled(sourceBusy)
+                                    .on('click', Message.DisconnectSource({ id: source.id }))
+                                    .children('Confirm Disconnect')
+                                )
+                              : h.button
+                                  .attr('type', 'button')
+                                  .attr('aria-label', `Disconnect ${source.name}`)
+                                  .class(button)
+                                  .disabled(sourceBusy)
+                                  .on('click', Message.ConfirmDisconnect({ id: source.id }))
+                                  .children('Disconnect')
+                          )
                       )
                   )
                 ),
         }),
-        h.p
-          .class('text-sm text-secondary')
-          .children('Configure Google Calendar OAuth credentials in NixOS or with environment variables.'),
-        feedback(model.syncFeedback)
+        feedback(model.syncFeedback),
+        feedback(model.sourceFeedback)
       )
     )
     return renderAppShell({

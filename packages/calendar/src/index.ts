@@ -12,7 +12,14 @@ export {
   CalendarSyncError,
   CalendarValidationError,
 } from './errors.js'
-export { CalendarSyncProvider, calendarSyncDisabled, syncCalendars } from './google.js'
+export {
+  CalendarSyncProvider,
+  calendarSyncDisabled,
+  listRemoteCalendars,
+  prepareCalendarSync,
+  syncCalendars,
+} from './google.js'
+export { GoogleOAuthClient, GoogleOAuthConfig } from './oauth.js'
 export { calendarRpcHandlersLayer } from './rpc-handlers.js'
 export { CalendarRepo, demoMembers, localSourceId, seedDemoCalendar } from './repo.js'
 export type { CalendarSyncBatch, CalendarSyncChange, GoogleSourceConfig } from './repo.js'
@@ -33,5 +40,7 @@ export {
   InkStroke,
   ListEventsResponse,
   ListSourcesResponse,
+  SourceIdParams,
   TriggerSyncResponse,
+  UpdateSource,
 } from './schema.js'

@@ -47,6 +47,7 @@ it.effect('live updates refetch only the affected queries, including after the s
               members: [],
               settings: { ...defaultHubSettings, hubTitle: bootstrap > 1 ? 'Updated Hub' : 'Original Hub' },
               demoMode: false,
+              googleOAuthConfigured: false,
               feeds: [],
             }))
           ),

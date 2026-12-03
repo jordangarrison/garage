@@ -24,10 +24,11 @@ const bootstrap = {
   members: [],
   settings: defaultHubSettings,
   demoMode: false,
+  googleOAuthConfigured: false,
   feeds: [{ id: 'sample-feed', title: 'Example item' }],
 }
 const sources = ListSourcesResponse.make([
-  { id: 'local', name: 'Local', provider: 'local', lastSyncAt: null, isActive: true },
+  { id: 'local', name: 'Local', provider: 'local', lastSyncAt: null, isActive: true, ownerMemberId: null },
 ])
 const synced = { syncedSources: 0, skippedSources: 1 }
 

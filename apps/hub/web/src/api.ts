@@ -1,5 +1,13 @@
 import { Command, Query } from '@effect/ui'
-import { CalendarMember, DayNote, ListEventsResponse, ListSourcesResponse, TriggerSyncResponse } from '@garage/calendar'
+import {
+  CalendarMember,
+  DayNote,
+  ListEventsResponse,
+  ListSourcesResponse,
+  SourceIdParams,
+  TriggerSyncResponse,
+  UpdateSource,
+} from '@garage/calendar'
 import type { CalendarEventWrite, DayNoteWrite, EventRange } from '@garage/calendar'
 import {
   Checklist,
@@ -97,6 +105,16 @@ export class HubApi extends Context.Service<HubApi>()('@garage/hub-web/api/HubAp
         Effect.mapError(apiError('load calendar sources')),
         Effect.withSpan('hubWeb.listSources')
       ),
+      updateSource: (source: UpdateSource) =>
+        client('calendar.updateSource', source).pipe(
+          Effect.mapError(apiError('update calendar source')),
+          Effect.withSpan('hubWeb.updateSource')
+        ),
+      disconnectSource: (source: typeof SourceIdParams.Type) =>
+        client('calendar.disconnectSource', source).pipe(
+          Effect.mapError(apiError('disconnect calendar source')),
+          Effect.withSpan('hubWeb.disconnectSource')
+        ),
       triggerSync: client('calendar.triggerSync', undefined).pipe(
         Effect.mapError(apiError('sync calendars')),
         Effect.withSpan('hubWeb.triggerSync')
@@ -295,6 +313,26 @@ export class DeleteChecklistCommand extends Command.Service<DeleteChecklistComma
       return ({ id }) => api.deleteChecklist(id)
     })
   )
+}
+
+export class UpdateSourceCommand extends Command.Service<UpdateSourceCommand>()('hub/UpdateSource', {
+  args: UpdateSource.fields,
+  success: Schema.Void,
+  error: HubApiError,
+  mode: 'queue',
+  invalidates: () => [CalendarEventsTag, CalendarSourcesTag],
+}) {
+  static readonly layer = this.toLayer(Effect.map(HubApi, (api) => api.updateSource))
+}
+
+export class DisconnectSourceCommand extends Command.Service<DisconnectSourceCommand>()('hub/DisconnectSource', {
+  args: SourceIdParams.fields,
+  success: Schema.Void,
+  error: HubApiError,
+  mode: 'queue',
+  invalidates: () => [CalendarEventsTag, CalendarSourcesTag],
+}) {
+  static readonly layer = this.toLayer(Effect.map(HubApi, (api) => api.disconnectSource))
 }
 
 export class TriggerSyncCommand extends Command.Service<TriggerSyncCommand>()('hub/TriggerSync', {

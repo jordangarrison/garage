@@ -4,13 +4,15 @@ import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as MutableHashMap from 'effect/MutableHashMap'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Semaphore from 'effect/Semaphore'
 import * as SqlClient from 'effect/sql/SqlClient'
 
 import { CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError, CalendarValidationError } from './errors.js'
 import { CalendarEvent, CalendarSource, DateIso, DayNote, EventRange } from './schema.js'
-import type { CalendarEventWrite, CalendarMember, DayNoteWrite } from './schema.js'
+import type { CalendarEventWrite, CalendarMember, DayNoteWrite, UpdateSource } from './schema.js'
 
 export const localSourceId = 'local'
 
@@ -24,6 +26,7 @@ export interface GoogleSourceConfig {
   readonly name: string
   readonly externalCalendarId: string
   readonly isActive: boolean
+  readonly encryptedRefreshToken?: Uint8Array
 }
 
 export type CalendarSyncChange =
@@ -46,14 +49,23 @@ const SourceRows = Schema.Array(
     isActive: Schema.Literals([0, 1]),
   }))
 )
+const TokenRows = Schema.Array(Schema.Struct({ encrypted_refresh_token: Schema.NullOr(Schema.Uint8Array) }))
+
+// Length-prefix the source ID so compound IDs cannot collide with each other or local UUIDs.
+const googleEventId = (sourceId: string, externalId: string) => `google:${sourceId.length}:${sourceId}:${externalId}`
 
 const storageError = (operation: string) => CalendarRepoError.make({ message: `Could not ${operation}` })
 const invalid = (message: string) => CalendarValidationError.make({ message })
+const sourceNotFound = () => CalendarNotFoundError.make({ message: 'Google calendar source not found' })
+const requireUpdatedSource = (rows: ReadonlyArray<unknown>) =>
+  Arr.isReadonlyArrayEmpty(rows) ? Effect.fail(sourceNotFound()) : Effect.void
 
 export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calendar/repo/CalendarRepo', {
   make: Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const random = yield* SecureRandom.SecureRandom
+    // Do not apply a pull made before a concurrent Google write or disconnect.
+    const googleOperations = yield* Semaphore.make(1)
 
     // Bun's SQLite layer enables WAL by default; the composition root owns the connection.
     yield* sql`PRAGMA foreign_keys = ON`.pipe(Effect.mapError(() => storageError('enable calendar foreign keys')))
@@ -67,8 +79,17 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         externalCalendarId TEXT,
         syncToken TEXT,
         lastSyncAt INTEGER,
-        isActive INTEGER NOT NULL CHECK (isActive IN (0, 1))
+        isActive INTEGER NOT NULL CHECK (isActive IN (0, 1)),
+        encrypted_refresh_token BLOB,
+        owner_member_id TEXT
       )`
+          const columns = yield* sql<{ name: string }>`PRAGMA table_info(calendar_sources)`
+          if (!Arr.some(columns, ({ name }) => name === 'encrypted_refresh_token')) {
+            yield* sql`ALTER TABLE calendar_sources ADD COLUMN encrypted_refresh_token BLOB`
+          }
+          if (!Arr.some(columns, ({ name }) => name === 'owner_member_id')) {
+            yield* sql`ALTER TABLE calendar_sources ADD COLUMN owner_member_id TEXT`
+          }
           yield* sql`CREATE TABLE IF NOT EXISTS calendar_events (
         id TEXT PRIMARY KEY NOT NULL,
         sourceId TEXT NOT NULL REFERENCES calendar_sources (id),
@@ -90,12 +111,21 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       .pipe(Effect.mapError(() => storageError('migrate calendar tables')))
 
     const listSources = Effect.fn('calendar.repo.listSources')(function* () {
-      const rows = yield* sql`SELECT id, name, provider, externalCalendarId, syncToken, lastSyncAt, isActive
-        FROM calendar_sources ORDER BY name, id`.pipe(
+      const rows = yield* sql`SELECT id, name, provider, externalCalendarId, syncToken, lastSyncAt, isActive,
+        owner_member_id AS ownerMemberId FROM calendar_sources ORDER BY name, id`.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(SourceRows)),
         Effect.mapError(() => storageError('list calendar sources'))
       )
       return Arr.map(rows, (row) => ({ ...row, isActive: row.isActive === 1 }))
+    })
+
+    const getGoogleSource = Effect.fn('calendar.repo.getGoogleSource')(function* (id: string) {
+      const sources = yield* listSources()
+      const source = Arr.findFirst(sources, (item) => item.id === id && item.provider === 'google')
+      if (Option.isNone(source)) {
+        return yield* sourceNotFound()
+      }
+      return source.value
     })
 
     const listEvents = Effect.fn('calendar.repo.listEvents')(function* (range: EventRange) {
@@ -143,16 +173,11 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
 
     const createEvent = Effect.fn('calendar.repo.createEvent')(function* (event: CalendarEventWrite) {
       const id = yield* random.uuidV4()
-      const data = { ...event, id, sourceId: localSourceId, externalId: null }
-      const json = yield* Schema.encodeEffect(EventJson)(data).pipe(
-        Effect.mapError(() => invalid('Invalid calendar event'))
-      )
-      yield* sql`INSERT INTO calendar_events (id, sourceId, startAtMs, endAtMs, data)
-        VALUES (${id}, ${localSourceId}, ${event.startAtMs}, ${event.endAtMs}, ${json})`.pipe(
-        Effect.mapError(() => storageError('create calendar event'))
-      )
-      return data
+      return yield* saveEvent({ ...event, id, sourceId: localSourceId, externalId: null }, 'update')
     })
+
+    const saveGoogleEvent = (sourceId: string, externalId: string, event: CalendarEventWrite) =>
+      saveEvent({ ...event, id: googleEventId(sourceId, externalId), sourceId, externalId }, 'update')
 
     const requireLocalEvent = Effect.fn('calendar.repo.requireLocalEvent')(function* (id: string) {
       const event = yield* getEvent(id)
@@ -182,6 +207,12 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         .pipe(Effect.catchTag('SqlError', () => Effect.fail(storageError('delete calendar event'))))
     })
 
+    const removeGoogleEvent = Effect.fn('calendar.repo.removeGoogleEvent')(function* (id: string) {
+      yield* sql`DELETE FROM calendar_events WHERE id = ${id} AND externalId IS NOT NULL`.pipe(
+        Effect.mapError(() => storageError('delete Google calendar event'))
+      )
+    })
+
     const getDayNote = Effect.fn('calendar.repo.getDayNote')(function* (dateIso: string) {
       yield* Schema.decodeEffect(DateIso)(dateIso).pipe(Effect.mapError(() => invalid('Invalid day note date')))
       const [row] = yield* sql`SELECT data FROM calendar_day_notes WHERE dateIso = ${dateIso}`.pipe(
@@ -202,6 +233,50 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       return data
     })
 
+    const setSourceRefreshToken = Effect.fn('calendar.repo.setSourceRefreshToken')(function* (
+      id: string,
+      encryptedBlob: Uint8Array
+    ) {
+      yield* sql`UPDATE calendar_sources SET encrypted_refresh_token = ${encryptedBlob}
+        WHERE id = ${id} AND provider = 'google' RETURNING id`.pipe(
+        Effect.mapError(() => storageError('save encrypted calendar token')),
+        Effect.flatMap(requireUpdatedSource)
+      )
+    })
+
+    const getSourceRefreshToken = Effect.fn('calendar.repo.getSourceRefreshToken')(function* (id: string) {
+      const [row] = yield* sql`SELECT encrypted_refresh_token FROM calendar_sources WHERE id = ${id}`.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(TokenRows)),
+        Effect.mapError(() => storageError('read encrypted calendar token'))
+      )
+      return Option.fromNullishOr(row?.encrypted_refresh_token)
+    })
+
+    const updateSource = Effect.fn('calendar.repo.updateSource')(function* ({
+      id,
+      isActive,
+      ownerMemberId,
+    }: UpdateSource) {
+      yield* sql`UPDATE calendar_sources SET isActive = ${isActive ? 1 : 0}, owner_member_id = ${ownerMemberId}
+        WHERE id = ${id} AND provider = 'google' RETURNING id`.pipe(
+        Effect.mapError(() => storageError('update calendar source')),
+        Effect.flatMap(requireUpdatedSource)
+      )
+    })
+
+    const disconnectSource = Effect.fn('calendar.repo.disconnectSource')(function* (id: string) {
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM calendar_events WHERE sourceId = ${id} AND sourceId <> ${localSourceId}`
+            yield* sql`DELETE FROM calendar_sources WHERE id = ${id} AND provider = 'google' RETURNING id`.pipe(
+              Effect.flatMap(requireUpdatedSource)
+            )
+          })
+        )
+        .pipe(Effect.catchTag('SqlError', () => Effect.fail(storageError('disconnect calendar source'))))
+    })
+
     const upsertGoogleSource = Effect.fn('calendar.repo.upsertGoogleSource')(function* (config: GoogleSourceConfig) {
       if (config.id === localSourceId) {
         return yield* invalid('The local source ID is reserved')
@@ -210,6 +285,7 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         ...config,
         lastSyncAt: null,
         syncToken: null,
+        ownerMemberId: null,
         provider: 'google',
       }).pipe(Effect.mapError(() => invalid('Invalid Google source')))
       yield* sql
@@ -220,10 +296,16 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         )`
             yield* sql`INSERT INTO calendar_sources (id, name, provider, externalCalendarId, isActive)
           VALUES (${source.id}, ${source.name}, 'google', ${source.externalCalendarId}, ${source.isActive ? 1 : 0})
-          ON CONFLICT (id) DO UPDATE SET name = excluded.name, isActive = excluded.isActive,
+          ON CONFLICT (id) DO UPDATE SET name = excluded.name,
+            isActive = CASE WHEN ${config.encryptedRefreshToken !== undefined ? 1 : 0} = 1
+              AND externalCalendarId = excluded.externalCalendarId THEN isActive ELSE excluded.isActive END,
             syncToken = CASE WHEN externalCalendarId = excluded.externalCalendarId THEN syncToken END,
             lastSyncAt = CASE WHEN externalCalendarId = excluded.externalCalendarId THEN lastSyncAt END,
+            encrypted_refresh_token = CASE WHEN externalCalendarId = excluded.externalCalendarId THEN encrypted_refresh_token END,
             externalCalendarId = excluded.externalCalendarId`
+            if (config.encryptedRefreshToken !== undefined) {
+              yield* setSourceRefreshToken(source.id, config.encryptedRefreshToken)
+            }
           })
         )
         .pipe(Effect.mapError(() => storageError('configure Google calendar source')))
@@ -246,7 +328,15 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         if (updated === undefined) {
           return false
         }
+        const priorMembers = MutableHashMap.empty<string, ReadonlyArray<string>>()
         if (batch.mode === 'replace') {
+          const rows = yield* sql`SELECT data FROM calendar_events WHERE sourceId = ${source.id}`.pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(EventRows)),
+            Effect.mapError(() => storageError('read previous Google calendar events'))
+          )
+          for (const { data } of rows) {
+            MutableHashMap.set(priorMembers, data.id, data.memberIds)
+          }
           yield* sql`DELETE FROM calendar_events WHERE sourceId = ${source.id}`
         }
         yield* Effect.forEach(
@@ -258,16 +348,20 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
                 Effect.mapError(() => storageError('remove imported event'))
               )
             }
-            // Length-prefix the source ID so that compound IDs cannot collide with each other or local UUIDs.
-            return saveEvent(
-              {
+            return Effect.gen(function* () {
+              const id = googleEventId(source.id, change.externalId)
+              const memberIds =
+                batch.mode === 'replace'
+                  ? MutableHashMap.get(priorMembers, id).pipe(Option.getOrUndefined)
+                  : yield* getEvent(id).pipe(
+                      Effect.map((event) => event.memberIds),
+                      Effect.catchTag('CalendarNotFoundError', () => Effect.undefined)
+                    )
+              yield* saveGoogleEvent(source.id, change.externalId, {
                 ...change.event,
-                id: `google:${source.id.length}:${source.id}:${change.externalId}`,
-                sourceId: source.id,
-                externalId: change.externalId,
-              },
-              'update'
-            ).pipe(Effect.asVoid)
+                memberIds: memberIds ?? change.event.memberIds,
+              })
+            })
           },
           { concurrency: 1, discard: true }
         )
@@ -330,11 +424,19 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
 
     return {
       listSources,
+      getGoogleSource,
+      setSourceRefreshToken,
+      getSourceRefreshToken,
+      updateSource,
+      disconnectSource,
+      withGoogleOperation: <A, E, R>(operation: Effect.Effect<A, E, R>) => googleOperations.withPermit(operation),
       listEvents,
       getEvent,
       createEvent,
       updateEvent,
       deleteEvent,
+      saveGoogleEvent,
+      removeGoogleEvent,
       getDayNote,
       upsertDayNote,
       upsertGoogleSource,

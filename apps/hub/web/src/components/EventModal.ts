@@ -4,13 +4,15 @@ import { CalendarEvent, CalendarEventWrite, CalendarMember, localSourceId } from
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 
-import { CalendarEventsTag, HubApi } from '../api.js'
+import { CalendarEventsTag, HubApi, ListSources } from '../api.js'
 import { buildEventWrite, defaultEventDraft, draftFromEvent } from '../calendar-math.js'
 import { memberAccentForToken, toggleStringInList } from '../view-helpers.js'
 
 export const EventModalMessage = UiSchema.TaggedEnum({
+  UpdatedSource: { value: Schema.String },
   UpdatedTitle: { value: Schema.String },
   UpdatedLocation: { value: Schema.String },
   UpdatedDescription: { value: Schema.String },
@@ -108,6 +110,7 @@ export const EventModal = Html.component({
     members: Schema.Array(CalendarMember),
   }),
   model: Schema.Struct({
+    sourceId: Schema.String,
     title: Schema.String,
     description: Schema.String,
     location: Schema.String,
@@ -122,6 +125,7 @@ export const EventModal = Html.component({
   }),
   message: EventModalMessage,
   events: EventModalEvents,
+  queries: { sources: { query: ListSources, args: () => ({}) } },
 }).make({
   init: ($) => {
     const draft = Option.match($.props.event, {
@@ -137,12 +141,14 @@ export const EventModal = Html.component({
     })
     return {
       ...draft,
+      sourceId: localSourceId,
       confirmingDelete: false,
       errorText: Option.none(),
     }
   },
   update: ($, message) =>
     EventModalMessage.match(message, {
+      UpdatedSource: ({ value }) => $.evolve({ sourceId: value }),
       UpdatedTitle: ({ value }) => $.evolve({ title: value, errorText: Option.none() }),
       UpdatedLocation: ({ value }) => $.evolve({ location: value }),
       UpdatedDescription: ({ value }) => $.evolve({ description: value }),
@@ -173,7 +179,13 @@ export const EventModal = Html.component({
           return $.evolve({ errorText: Option.some(result.error) })
         }
         return Option.match($.props.event, {
-          onNone: () => $.evolve({ errorText: Option.none() }).run(CreateEventCommand.make({ payload: result.value })),
+          onNone: () =>
+            $.evolve({ errorText: Option.none() }).run(
+              CreateEventCommand.make({
+                payload:
+                  $.model.sourceId === localSourceId ? result.value : { ...result.value, sourceId: $.model.sourceId },
+              })
+            ),
           onSome: (existing) =>
             $.evolve({ errorText: Option.none() }).run(
               UpdateEventCommand.make({ id: existing.id, payload: result.value })
@@ -188,10 +200,10 @@ export const EventModal = Html.component({
     }),
   view: (h, model) => {
     const isEditing = Option.isSome(h.props.event)
-    const isReadOnly = Option.match(h.props.event, {
-      onNone: () => false,
-      onSome: (existing) => existing.sourceId !== localSourceId,
-    })
+    const sources = h.queries.sources
+    const activeGoogle = Predicate.isTagged(sources, 'Success')
+      ? Arr.filter(sources.value, (source) => source.provider === 'google' && source.isActive)
+      : []
     const isBusy = h.isRunning(CreateEventCommand) || h.isRunning(UpdateEventCommand) || h.isRunning(DeleteEventCommand)
 
     const inputClass =
@@ -211,7 +223,7 @@ export const EventModal = Html.component({
               .children(
                 h.h2
                   .class('text-lg font-semibold tracking-tight text-ink')
-                  .children(isEditing ? (isReadOnly ? 'Synced Event' : 'Edit Event') : 'New Event'),
+                  .children(isEditing ? 'Edit Event' : 'New Event'),
                 h.button
                   .attr('type', 'button')
                   .attr('aria-label', 'Close modal')
@@ -221,10 +233,6 @@ export const EventModal = Html.component({
                   .on('click', EventModalMessage.ClickedCancel())
                   .children('Close')
               ),
-            isReadOnly &&
-              h.p
-                .class('mb-4 rounded-xl border border-notice-rule bg-notice-surface px-3.5 py-2.5 text-xs text-notice')
-                .children('This event comes from an external synced calendar and is read-only here.'),
             Option.match(model.errorText, {
               onNone: () => undefined,
               onSome: (err) =>
@@ -240,13 +248,35 @@ export const EventModal = Html.component({
               .class('flex flex-col gap-4')
               .on('submit', EventModalMessage.SubmittedForm(), { preventDefault: true })
               .children(
+                !isEditing &&
+                  Arr.isArrayNonEmpty(activeGoogle) &&
+                  h.label.class('grid gap-1.5').children(
+                    h.span.class('text-xs font-medium text-secondary').children('Calendar'),
+                    h.select
+                      .class(inputClass)
+                      .disabled(isBusy)
+                      .on('change', ({ value }) => EventModalMessage.UpdatedSource({ value }))
+                      .children(
+                        h.option
+                          .attr('value', localSourceId)
+                          .selected(model.sourceId === localSourceId)
+                          .children('Local'),
+                        Arr.map(activeGoogle, (source) =>
+                          h.option
+                            .key(source.id)
+                            .attr('value', source.id)
+                            .selected(model.sourceId === source.id)
+                            .children(source.name)
+                        )
+                      )
+                  ),
                 h.div.class('flex flex-col gap-1.5').children(
                   h.label.attr('for', 'event-title').class('text-xs font-medium text-secondary').children('Title'),
                   h.input
                     .id('event-title')
                     .attr('type', 'text')
                     .attr('placeholder', 'Family dinner, dentist, soccer practice...')
-                    .disabled(isReadOnly)
+                    .disabled(isBusy)
                     .class(inputClass)
                     .value(model.title)
                     .on('input', ({ value }) => EventModalMessage.UpdatedTitle({ value }))
@@ -256,7 +286,7 @@ export const EventModal = Html.component({
                   .children(
                     h.input
                       .attr('type', 'checkbox')
-                      .disabled(isReadOnly)
+                      .disabled(isBusy)
                       .class('h-5 w-5 rounded border-rule-strong accent-action')
                       .checked(model.allDay)
                       .on('change', ({ checked }) => EventModalMessage.ToggledAllDay({ checked })),
@@ -271,7 +301,7 @@ export const EventModal = Html.component({
                     h.input
                       .id('event-start-date')
                       .attr('type', 'date')
-                      .disabled(isReadOnly)
+                      .disabled(isBusy)
                       .class(inputClass)
                       .value(model.startDateIso)
                       .on('input', ({ value }) => EventModalMessage.UpdatedStartDate({ value }))
@@ -285,7 +315,7 @@ export const EventModal = Html.component({
                       h.input
                         .id('event-start-time')
                         .attr('type', 'time')
-                        .disabled(isReadOnly)
+                        .disabled(isBusy)
                         .class(inputClass)
                         .value(model.startTimeHm)
                         .on('input', ({ value }) => EventModalMessage.UpdatedStartTime({ value }))
@@ -298,7 +328,7 @@ export const EventModal = Html.component({
                     h.input
                       .id('event-end-date')
                       .attr('type', 'date')
-                      .disabled(isReadOnly)
+                      .disabled(isBusy)
                       .class(inputClass)
                       .value(model.endDateIso)
                       .on('input', ({ value }) => EventModalMessage.UpdatedEndDate({ value }))
@@ -312,7 +342,7 @@ export const EventModal = Html.component({
                       h.input
                         .id('event-end-time')
                         .attr('type', 'time')
-                        .disabled(isReadOnly)
+                        .disabled(isBusy)
                         .class(inputClass)
                         .value(model.endTimeHm)
                         .on('input', ({ value }) => EventModalMessage.UpdatedEndTime({ value }))
@@ -328,7 +358,7 @@ export const EventModal = Html.component({
                         .key(member.id)
                         .attr('type', 'button')
                         .attr('aria-pressed', selected ? 'true' : 'false')
-                        .disabled(isReadOnly)
+                        .disabled(isBusy)
                         .class(
                           'touch-target inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium'
                         )
@@ -354,7 +384,7 @@ export const EventModal = Html.component({
                     .id('event-location')
                     .attr('type', 'text')
                     .attr('placeholder', 'Optional address or room')
-                    .disabled(isReadOnly)
+                    .disabled(isBusy)
                     .class(inputClass)
                     .value(model.location)
                     .on('input', ({ value }) => EventModalMessage.UpdatedLocation({ value }))
@@ -368,7 +398,7 @@ export const EventModal = Html.component({
                     .id('event-description')
                     .attr('rows', '3')
                     .attr('placeholder', 'Optional details...')
-                    .disabled(isReadOnly)
+                    .disabled(isBusy)
                     .class(inputClass)
                     .value(model.description)
                     .on('input', ({ value }) => EventModalMessage.UpdatedDescription({ value }))
@@ -376,7 +406,7 @@ export const EventModal = Html.component({
                 h.div
                   .class('mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4')
                   .children(
-                    isEditing && !isReadOnly
+                    isEditing
                       ? model.confirmingDelete
                         ? h.div
                             .class('flex items-center gap-2')
@@ -414,14 +444,13 @@ export const EventModal = Html.component({
                         )
                         .on('click', EventModalMessage.ClickedCancel())
                         .children('Cancel'),
-                      !isReadOnly &&
-                        h.button
-                          .attr('type', 'submit')
-                          .disabled(isBusy)
-                          .class(
-                            'touch-target inline-flex items-center justify-center rounded-lg bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-40'
-                          )
-                          .children(isBusy ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Event')
+                      h.button
+                        .attr('type', 'submit')
+                        .disabled(isBusy)
+                        .class(
+                          'touch-target inline-flex items-center justify-center rounded-lg bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-40'
+                        )
+                        .children(isBusy ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Event')
                     )
                   )
               )

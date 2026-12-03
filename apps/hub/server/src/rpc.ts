@@ -24,6 +24,7 @@ const HubBootstrap = Schema.Struct({
   members: Schema.Array(CalendarMember),
   settings: HubSettings,
   demoMode: Schema.Boolean,
+  googleOAuthConfigured: Schema.Boolean,
   feeds: Schema.Array(ExternalFeedItem),
 })
 
@@ -63,10 +64,12 @@ const rpcOriginGuard = HttpRouter.middleware((next) =>
 
 export const hubRpcRoutes = ({
   demoMode,
+  googleOAuthConfigured,
   bus,
   household,
 }: {
   demoMode: boolean
+  googleOAuthConfigured: boolean
   bus: HubEventBus['Service']
   household: HouseholdRepo['Service']
 }) => {
@@ -75,7 +78,7 @@ export const hubRpcRoutes = ({
     calendarRpcHandlersLayer(bus.publish),
     checklistRpcHandlersLayer(() => bus.publish('checklists')),
     HubMetaRpcGroup.toLayer(
-      Effect.map(hubBootstrapHandler(demoMode, household), (bootstrap) => ({
+      Effect.map(hubBootstrapHandler(demoMode, googleOAuthConfigured, household), (bootstrap) => ({
         'hub.bootstrap': bootstrap,
         'hub.saveMember': (write) => household.saveMember(write).pipe(Effect.tap(publishHousehold)),
         'hub.deleteMember': ({ id }) => household.deleteMember(id).pipe(Effect.tap(publishHousehold)),

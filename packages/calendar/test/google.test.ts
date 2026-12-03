@@ -8,13 +8,14 @@ import * as Redacted from 'effect/Redacted'
 
 import { CalendarSyncError, CalendarSyncProvider, googleCalendarAccessTokenLayer } from '../src/index.js'
 import type { CalendarSource } from '../src/index.js'
-import { source } from './fixtures.js'
+import { repoLayer, source } from './fixtures.js'
 
 const configured = {
   ...source,
   provider: 'google',
   syncToken: 'cursor-expired',
   lastSyncAt: null,
+  ownerMemberId: null,
 } satisfies CalendarSource
 
 const fakeHttp = HttpClient.make((request, url) =>
@@ -67,6 +68,7 @@ const fakeHttp = HttpClient.make((request, url) =>
 
 const googleLayer = CalendarSyncProvider.layer.pipe(
   Layer.provide([
+    repoLayer,
     Layer.succeed(HttpClient.HttpClient, fakeHttp),
     googleCalendarAccessTokenLayer({ accessToken: Redacted.make('sample-access-token') }),
   ])

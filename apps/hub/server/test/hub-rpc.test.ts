@@ -80,6 +80,7 @@ it.effect('shares calendar, checklist, and bootstrap data across the WebSocket a
       ],
       settings: defaultHubSettings,
       demoMode: true,
+      googleOAuthConfigured: false,
       feeds: [],
     })
 
@@ -107,7 +108,13 @@ it.effect('bootstraps the configured feed and excludes demo data outside demo mo
     })
     const rpc = yield* makeHttpClient(httpUrl)
     const metadata = yield* rpc('hub.bootstrap', undefined)
-    assert.deepStrictEqual(metadata, { members: [], settings: defaultHubSettings, demoMode: false, feeds })
+    assert.deepStrictEqual(metadata, {
+      members: [],
+      settings: defaultHubSettings,
+      demoMode: false,
+      googleOAuthConfigured: false,
+      feeds,
+    })
     const checklists = yield* rpc('checklists.list', undefined)
     assert.deepStrictEqual(checklists, [])
     const events = yield* rpc('calendar.listEvents', { startAtMs: 0, endAtMs: 8_640_000_000_000_000 })
@@ -150,6 +157,7 @@ it.effect('stores household members and display settings and returns them in boo
       members: [editedSeed, secondMember, edited],
       settings: updated,
       demoMode: true,
+      googleOAuthConfigured: false,
       feeds: [],
     })
 
@@ -178,7 +186,7 @@ it.effect('persists the household across server restarts and does not seed over 
         const http = yield* makeHttpClient(httpUrl)
         const member = yield* http('hub.saveMember', { displayName: 'Member 1', colorToken: 'green' })
         const settings = yield* http('hub.updateSettings', { ...defaultHubSettings, hubTitle: 'Example Hub' })
-        return { members: [member], settings, feeds: [], demoMode: true }
+        return { members: [member], settings, feeds: [], demoMode: true, googleOAuthConfigured: false }
       })
     )
     const { httpUrl } = yield* makeServer({ databasePath })

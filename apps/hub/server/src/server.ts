@@ -12,6 +12,7 @@ import * as Str from 'effect/String'
 import { HubApi } from './api.js'
 import { HubEventBus } from './events.js'
 import { HouseholdRepo } from './household.js'
+import { prepareGoogleOAuthRoutes } from './oauth-routes.js'
 import { hubRpcRoutes } from './rpc.js'
 
 const hubMetaHandlers = (demoMode: boolean) =>
@@ -100,7 +101,8 @@ export const buildHubRouter = ({ demoMode, webDist }: { demoMode: boolean; webDi
       const bus = yield* HubEventBus
       const household = yield* HouseholdRepo
       const api = HttpApiBuilder.layer(HubApi).pipe(Layer.provide(hubMetaHandlers(demoMode)))
-      const routes = Layer.merge(api, hubRpcRoutes({ demoMode, bus, household }))
+      const { routes: oauth, googleOAuthConfigured } = yield* prepareGoogleOAuthRoutes
+      const routes = Layer.mergeAll(api, oauth, hubRpcRoutes({ demoMode, googleOAuthConfigured, bus, household }))
       return Option.isSome(webDist) ? Layer.merge(routes, staticRoutes(webDist.value)) : routes
     })
   )

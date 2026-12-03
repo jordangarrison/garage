@@ -1,5 +1,6 @@
 import { Router } from '@effect/ui'
 import { HtmlServer } from '@effect/ui/html'
+import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing'
 import { TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
@@ -57,6 +58,60 @@ it.effect('follows week, month, and day routes and shows an ink scratchpad only 
   })
 )
 
+it.effect('shows the settings setup hint before Google OAuth is configured', () =>
+  Effect.gen(function* () {
+    const page = yield* renderRoute('/settings')
+    assert.include(page.html, 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL, and ENCRYPTION_KEY')
+    assert.notInclude(page.html, 'Connect Google Calendar')
+  })
+)
+
+it.effect('sends a new event to the selected active Google calendar', () =>
+  Effect.gen(function* () {
+    const google = {
+      id: 'test-active',
+      name: 'Shared calendar',
+      provider: 'google' as const,
+      isActive: true,
+      lastSyncAt: null,
+      ownerMemberId: null,
+    }
+    const api = hubTestApi(
+      Effect.succeed({
+        'calendar.listSources': () =>
+          Effect.succeed([google, { ...google, id: 'test-paused', name: 'Paused calendar', isActive: false }]),
+        'calendar.createEvent': (payload) =>
+          Effect.sync(() => {
+            assert.equal(payload.sourceId, google.id)
+            return { ...payload, id: 'test-created', sourceId: google.id, externalId: 'test-remote-id' }
+          }),
+      })
+    )
+    const context = yield* Layer.build(
+      Layer.mergeAll(
+        Router.memory({ routes: AppRoute, url: '/' }),
+        TestHost.layer(),
+        AppServicesLayer.pipe(Layer.provideMerge(api))
+      )
+    )
+    const play = yield* HtmlPlay.make(App, {
+      route: AppRoute.Home(),
+      todayIso: dateIso,
+      initialNowMs,
+      offsetMinutes: 0,
+    }).pipe(Effect.provide(context))
+    yield* play.click('+ Add Event')
+    const calendar = HtmlLocator.role('combobox', { name: 'Calendar' })
+    yield* play.expect(HtmlLocator.role('option', { name: 'Local' })).toHaveCount(1)
+    yield* play.expect(HtmlLocator.role('option', { name: 'Paused calendar' })).toBeAbsent()
+    yield* play.change(calendar, google.id)
+    const title = HtmlLocator.label('Title', { exact: true })
+    yield* play.type(title, 'Example event')
+    yield* play.submit(title)
+    yield* play.expect(HtmlLocator.role('dialog', { name: 'New event' })).toBeAbsent()
+  })
+)
+
 it.effect('renders the wall board with its E-Ink control and pinned note', () =>
   Effect.gen(function* () {
     const page = yield* renderRoute('/board')
@@ -88,6 +143,7 @@ it.effect('applies the stored title, 24-hour clock, E-Ink default, and visibilit
             members: [],
             feeds: [],
             demoMode: false,
+            googleOAuthConfigured: false,
             settings: {
               ...defaultHubSettings,
               hubTitle: 'Example Hub',
