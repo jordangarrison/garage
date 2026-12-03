@@ -78,8 +78,14 @@ it.effect('renders the wall board with its E-Ink control and pinned note', () =>
     assert.include(page.html, 'border-[#D6CEC0]')
     // 2026-12-05 is Saturday. The next 7 days are a 1-day weekend, a 5-day weekday run, and a 1-day weekend.
     assert.include(page.html, 'sm:grid-cols-3')
+    assert.include(page.html, 'lg:h-dvh')
+    assert.include(page.html, 'lg:overflow-hidden')
+    assert.include(page.html, 'lg:col-span-4')
+    assert.include(page.html, 'lg:col-span-8')
     assert.notInclude(page.html, 'sm:grid-cols-2')
     assert.notInclude(page.html, 'xl:grid-cols-2')
+    assert.notInclude(page.html, 'lg:text-5xl')
+    assert.notInclude(page.html, 'lg:text-6xl')
   })
 )
 

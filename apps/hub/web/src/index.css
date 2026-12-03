@@ -228,6 +228,70 @@
   color: var(--chart-paper);
 }
 
+.checklist-card-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.checklist-card-compact .checklist-header {
+  gap: 0.5rem;
+  padding: 0;
+}
+
+.checklist-card-compact .checklist-title {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.checklist-card-compact .checklist-subtitle,
+.checklist-card-compact .checklist-status {
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.checklist-card-compact .checklist-subtitle {
+  margin-top: 0;
+}
+
+.checklist-card-compact .checklist-status {
+  padding: 0.25rem 0;
+}
+
+.checklist-card-compact .checklist-scroll {
+  border-radius: 4px;
+}
+
+.checklist-card-compact .checklist-item,
+.checklist-card-compact .checklist-day {
+  padding: 0.25rem 0.375rem;
+  font-size: 0.75rem;
+}
+
+@media (width >= 64rem) {
+  .checklist-card-compact .checklist-item,
+  .checklist-card-compact .checklist-day {
+    font-size: 0.875rem;
+  }
+}
+
+.checklist-card-compact .checklist-cell {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.checklist-card-compact .checklist-mark {
+  width: 1rem;
+  height: 1rem;
+  font-size: 0.75rem;
+}
+
+.checklist-card-compact .checklist-number {
+  margin-inline-end: 0.25rem;
+}
+
 .ink-scene {
   display: block;
   width: 100%;

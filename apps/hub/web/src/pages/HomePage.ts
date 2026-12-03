@@ -338,7 +338,7 @@ export const HomePage = Html.component({
           })
         )
       ),
-      PinnedChecklists(h, { props: { todayIso, highContrast: false, showManageLink: true } }),
+      PinnedChecklists(h, { props: { todayIso, highContrast: false, showManageLink: true, compact: false } }),
       modalNode
     )
 

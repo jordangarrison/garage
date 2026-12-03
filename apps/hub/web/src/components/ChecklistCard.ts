@@ -27,6 +27,7 @@ export const ChecklistCard = Html.component({
     todayIso: Schema.String,
     editable: Schema.Boolean,
     highContrast: Schema.Boolean,
+    compact: Schema.Boolean,
   }),
   model: Schema.Struct({ writeFailed: Schema.Boolean }),
   message: Message,
@@ -61,12 +62,12 @@ export const ChecklistCard = Html.component({
         ),
     }),
   view: (h, model) => {
-    const { checklist, editable, highContrast, todayIso, weekStartIso } = h.props
+    const { checklist, compact, editable, highContrast, todayIso, weekStartIso } = h.props
     const dates = checklistWeekDates(weekStartIso, checklist.schedule)
     const weekLabel = `Week of ${formatDayLong(weekStartIso)}`
 
     return h.article
-      .class('checklist-card')
+      .class('checklist-card', compact && 'checklist-card-compact flex flex-col gap-2 p-3')
       .attr('data-high-contrast', highContrast ? 'true' : undefined)
       .children(
         h.header
@@ -75,10 +76,11 @@ export const ChecklistCard = Html.component({
             h.div
               .class('min-w-0 flex-1')
               .children(
-                h.h3.class('checklist-title').children(checklist.title),
-                Str.isNonEmpty(checklist.subtitle) && h.p.class('checklist-subtitle').children(checklist.subtitle)
+                h.h3.class('checklist-title', compact && 'text-base font-bold').children(checklist.title),
+                Str.isNonEmpty(checklist.subtitle) &&
+                  h.p.class('checklist-subtitle', compact && 'text-xs').children(checklist.subtitle)
               ),
-            h.span.class('checklist-week').children(weekLabel),
+            !compact && h.span.class('checklist-week').children(weekLabel),
             editable &&
               h.button
                 .attr('type', 'button')
@@ -132,7 +134,11 @@ export const ChecklistCard = Html.component({
                                     .attr('type', 'button')
                                     .attr('aria-label', `${item.label}, ${formatDayLong(dateIso)}`)
                                     .attr('aria-pressed', checked ? 'true' : 'false')
-                                    .class('checklist-cell touch-target')
+                                    .class(
+                                      compact
+                                        ? 'checklist-cell min-h-[32px] min-w-[32px]'
+                                        : 'checklist-cell touch-target'
+                                    )
                                     .disabled(pending)
                                     .on('click', Message.TappedCell({ itemId: item.id, dateIso, checked: !checked }))
                                     .children(

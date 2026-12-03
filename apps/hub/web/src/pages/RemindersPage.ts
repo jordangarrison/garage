@@ -95,7 +95,7 @@ export const RemindersPage = Html.component({
             : Arr.map(value, (checklist) =>
                 ChecklistCard(h, {
                   key: checklist.id,
-                  props: { checklist, weekStartIso, todayIso, editable: true, highContrast: false },
+                  props: { checklist, weekStartIso, todayIso, editable: true, highContrast: false, compact: false },
                   onEmit: () => Message.OpenedEditor({ checklist: Option.some(checklist) }),
                 })
               ),

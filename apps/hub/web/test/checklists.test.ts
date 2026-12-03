@@ -176,6 +176,8 @@ it.effect('shows pinned checklists on Home and Wall Board and keeps checks touch
     const board = yield* playRoute('/board')
     yield* board.expect(Locator.text('Desk Reset', { exact: true })).toHaveCount(1)
     yield* board.expect(Locator.text('Supply Check', { exact: true })).toBeAbsent()
+    yield* board.expect(HtmlLocator.role('heading', { name: 'Daily Reminders' })).toBeAbsent()
+    yield* board.expect(Locator.text('Week of')).toBeAbsent()
     yield* board.click('E-Ink Mode')
     yield* board.expect(Locator.attr('data-high-contrast', 'true')).toHaveCount(1)
     yield* board.click(HtmlLocator.role('button', { name: 'Wipe desk, Saturday, December 5, 2026' }))
