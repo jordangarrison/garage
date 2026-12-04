@@ -45,7 +45,7 @@ const backgroundSync = Layer.effectDiscard(
 )
 
 const app = Effect.gen(function* () {
-  const { host, port, databasePath, demoMode, webDist, googleAccessToken, googleOAuth, googleRedirectUrl } =
+  const { host, port, databasePath, demoMode, webDist, mcpToken, googleAccessToken, googleOAuth, googleRedirectUrl } =
     yield* hubConfig
   if (databasePath !== ':memory:') {
     const fs = yield* FileSystem.FileSystem
@@ -76,7 +76,7 @@ const app = Effect.gen(function* () {
   const services = (googleEnabled ? CalendarSyncProvider.layer : calendarSyncDisabled).pipe(
     Layer.provideMerge([storage, oauth, staticToken, FetchHttpClient.layer, externalFeedDisabled, HubEventBus.layer])
   )
-  const routes = buildHubRouter({ demoMode, webDist })
+  const routes = buildHubRouter({ demoMode, webDist, mcpToken })
   const server = HttpRouter.serve(routes, { disableListenLog: true }).pipe(
     Layer.provide(BunHttpServer.layer({ hostname: host, port }))
   )

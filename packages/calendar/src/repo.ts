@@ -312,6 +312,19 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       return data
     })
 
+    const setDayNoteText = Effect.fn('calendar.repo.setDayNoteText')(function* (dateIso: string, text: string) {
+      // Read and write in one transaction so a concurrent ink edit is not lost.
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const existing = yield* getDayNote(dateIso)
+            const strokes = Option.match(existing, { onNone: () => [], onSome: (note) => note.strokes })
+            return yield* upsertDayNote(dateIso, { text, strokes })
+          })
+        )
+        .pipe(Effect.catchTag('SqlError', () => Effect.fail(storageError('save day note text'))))
+    })
+
     const setSourceRefreshToken = Effect.fn('calendar.repo.setSourceRefreshToken')(function* (
       id: string,
       encryptedBlob: Uint8Array
@@ -556,6 +569,7 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       removeGoogleEvent,
       getDayNote,
       upsertDayNote,
+      setDayNoteText,
       upsertGoogleSource,
       applySync,
       seedDemo,

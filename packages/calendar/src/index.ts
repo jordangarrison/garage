@@ -19,6 +19,7 @@ export {
   prepareCalendarSync,
   syncCalendars,
 } from './google.js'
+export { CalendarToolkit, calendarMcpTools } from './mcp.js'
 export { GoogleOAuthClient, GoogleOAuthConfig } from './oauth.js'
 export { calendarRpcHandlersLayer } from './rpc-handlers.js'
 export { CalendarRepo, demoMembers, localSourceId, seedDemoCalendar } from './repo.js'

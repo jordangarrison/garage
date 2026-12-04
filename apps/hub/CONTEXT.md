@@ -19,5 +19,14 @@ routing. The web app owns navigation and presentation. It uses the same-origin
 both route prefixes in development. A packaged Hub can serve the built web app
 from the server.
 
-The Hub does not authenticate callers. Bind to loopback by default; put access
-controls in front of the Hub before exposing it to an untrusted network.
+MCP clients use Streamable HTTP at `POST /mcp` with the request-scoped
+`2026-07-28` protocol. This endpoint does not support older, session-based MCP
+revisions. It exposes Calendar, Checklist, and read-only Household tools.
+Calendar and Checklist mutations publish changes on the same bus as RPC, so
+connected Wall Boards and other web clients can refresh.
+
+`HUB_MCP_TOKEN` requires an `Authorization: Bearer <token>` header on `/mcp`
+when set. Leave it unset only on trusted networks or for local development.
+The other Hub routes do not authenticate callers. Bind to loopback by
+default; put access controls in front of the Hub before exposing it to an
+untrusted network.

@@ -7,11 +7,13 @@ import * as HttpServerResponse from 'effect/http/HttpServerResponse'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Path from 'effect/Path'
+import type * as Redacted from 'effect/Redacted'
 import * as Str from 'effect/String'
 
 import { HubApi } from './api.js'
 import { HubEventBus } from './events.js'
 import { HouseholdRepo } from './household.js'
+import { hubMcpRoutes } from './mcp.js'
 import { prepareGoogleOAuthRoutes } from './oauth-routes.js'
 import { hubRpcRoutes } from './rpc.js'
 
@@ -67,12 +69,14 @@ const staticRoutes = (webDist: string) =>
             return notFound
           }
           const relative = path.relative(root, candidate.value)
-          // API and RPC paths must never return the SPA shell.
+          // API, RPC, and MCP paths must never return the SPA shell.
           if (
             relative === 'api' ||
             Str.startsWith(`api${path.sep}`)(relative) ||
             relative === 'rpc' ||
-            Str.startsWith(`rpc${path.sep}`)(relative)
+            Str.startsWith(`rpc${path.sep}`)(relative) ||
+            relative === 'mcp' ||
+            Str.startsWith(`mcp${path.sep}`)(relative)
           ) {
             return notFound
           }
@@ -95,14 +99,27 @@ const staticRoutes = (webDist: string) =>
     })
   )
 
-export const buildHubRouter = ({ demoMode, webDist }: { demoMode: boolean; webDist: Option.Option<string> }) =>
+export const buildHubRouter = ({
+  demoMode,
+  webDist,
+  mcpToken,
+}: {
+  demoMode: boolean
+  webDist: Option.Option<string>
+  mcpToken: Option.Option<Redacted.Redacted<string>>
+}) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const bus = yield* HubEventBus
       const household = yield* HouseholdRepo
       const api = HttpApiBuilder.layer(HubApi).pipe(Layer.provide(hubMetaHandlers(demoMode)))
       const { routes: oauth, googleOAuthConfigured } = yield* prepareGoogleOAuthRoutes
-      const routes = Layer.mergeAll(api, oauth, hubRpcRoutes({ demoMode, googleOAuthConfigured, bus, household }))
+      const routes = Layer.mergeAll(
+        api,
+        oauth,
+        hubRpcRoutes({ demoMode, googleOAuthConfigured, bus, household }),
+        hubMcpRoutes({ bus, token: mcpToken })
+      )
       return Option.isSome(webDist) ? Layer.merge(routes, staticRoutes(webDist.value)) : routes
     })
   )

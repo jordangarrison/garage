@@ -13,6 +13,7 @@ export const hubConfig = Config.all({
   databasePath: Config.NonEmptyString('DATABASE_PATH').pipe(Config.withDefault('./data/hub.sqlite')),
   demoMode: Config.Boolean('HUB_DEMO_MODE').pipe(Config.withDefault(false)),
   webDist: Config.NonEmptyString('HUB_WEB_DIST').pipe(Config.option),
+  mcpToken: Config.schema(Schema.NonEmptyString.pipe(Schema.Redacted), 'HUB_MCP_TOKEN').pipe(Config.option),
   googleAccessToken: Config.Redacted('GOOGLE_ACCESS_TOKEN').pipe(Config.option),
   googleClientId: Config.NonEmptyString('GOOGLE_CLIENT_ID').pipe(Config.option),
   googleClientSecret: Config.schema(Schema.NonEmptyString.pipe(Schema.Redacted), 'GOOGLE_CLIENT_SECRET').pipe(
