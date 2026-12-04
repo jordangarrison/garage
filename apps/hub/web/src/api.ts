@@ -8,7 +8,7 @@ import {
   TriggerSyncResponse,
   UpdateSource,
 } from '@garage/calendar'
-import type { CalendarEventWrite, DayNoteWrite, EventRange } from '@garage/calendar'
+import type { CalendarEventUpdate, CalendarEventWrite, DayNoteWrite, EventRange } from '@garage/calendar'
 import {
   Checklist,
   ChecklistCheck,
@@ -81,7 +81,7 @@ export class HubApi extends Context.Service<HubApi>()('@garage/hub-web/api/HubAp
           Effect.mapError(apiError('create calendar event')),
           Effect.withSpan('hubWeb.createEvent')
         ),
-      updateEvent: (id: string, event: CalendarEventWrite) =>
+      updateEvent: (id: string, event: CalendarEventUpdate) =>
         client('calendar.updateEvent', { id, event }).pipe(
           Effect.mapError(apiError('update calendar event')),
           Effect.withSpan('hubWeb.updateEvent')

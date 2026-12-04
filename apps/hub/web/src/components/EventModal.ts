@@ -1,6 +1,6 @@
 import { Command, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
-import { CalendarEvent, CalendarEventWrite, CalendarMember, localSourceId } from '@garage/calendar'
+import { CalendarEvent, CalendarEventUpdate, CalendarEventWrite, CalendarMember, localSourceId } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -29,6 +29,7 @@ export const EventModalMessage = UiSchema.TaggedEnum({
   UpdatedEndTime: { value: Schema.String },
   ToggledAllDay: { checked: Schema.Boolean },
   ToggledMember: { memberId: Schema.String },
+  ToggledApplyMembersToSeries: { checked: Schema.Boolean },
   SubmittedForm: {},
   ClickedCancel: {},
   ClickedDeletePrompt: {},
@@ -67,7 +68,7 @@ export class CreateEventCommand extends Command.Service<CreateEventCommand>()('h
 }
 
 export class UpdateEventCommand extends Command.Service<UpdateEventCommand>()('hub/UpdateEvent', {
-  args: { id: Schema.String, payload: CalendarEventWrite },
+  args: { id: Schema.String, payload: CalendarEventUpdate },
   success: EventModalMessage,
   mode: 'queue',
   invalidates: () => [CalendarEventsTag],
@@ -127,6 +128,7 @@ export const EventModal = Html.component({
     endTimeHm: Schema.String,
     allDay: Schema.Boolean,
     memberIds: Schema.Array(Schema.String),
+    applyMembersToSeries: Schema.Boolean,
     confirmingDelete: Schema.Boolean,
     errorText: Schema.Option(Schema.String),
   }),
@@ -149,6 +151,7 @@ export const EventModal = Html.component({
     return {
       ...draft,
       sourceId: Option.none(),
+      applyMembersToSeries: true,
       confirmingDelete: false,
       errorText: Option.none(),
     }
@@ -171,6 +174,7 @@ export const EventModal = Html.component({
       ToggledAllDay: ({ checked }) => $.evolve({ allDay: checked, errorText: Option.none() }),
       ToggledMember: ({ memberId }) =>
         $.evolve({ memberIds: (ids) => toggleStringInList({ items: ids, target: memberId }) }),
+      ToggledApplyMembersToSeries: ({ checked }) => $.evolve({ applyMembersToSeries: checked }),
       ClickedCancel: () => $.emit(EventModalEvents.Closed()),
       ClickedDeletePrompt: () => $.evolve({ confirmingDelete: true, errorText: Option.none() }),
       ClickedDeleteCancel: () => $.evolve({ confirmingDelete: false }),
@@ -196,7 +200,13 @@ export const EventModal = Html.component({
             ),
           onSome: (existing) =>
             $.evolve({ errorText: Option.none() }).run(
-              UpdateEventCommand.make({ id: existing.id, payload: result.value })
+              UpdateEventCommand.make({
+                id: existing.id,
+                payload:
+                  existing.recurringEventId === null
+                    ? result.value
+                    : { ...result.value, applyMembersToSeries: $.model.applyMembersToSeries },
+              })
             ),
         })
       },
@@ -208,6 +218,7 @@ export const EventModal = Html.component({
     }),
   view: (h, model) => {
     const isEditing = Option.isSome(h.props.event)
+    const isRecurring = Option.exists(h.props.event, (event) => event.recurringEventId !== null)
     const sources = h.queries.sources
     const loadedSources = Predicate.isTagged(sources, 'Success') ? sources.value : []
     const activeGoogle = Arr.filter(loadedSources, (source) => source.provider === 'google' && source.isActive)
@@ -411,7 +422,21 @@ export const EventModal = Html.component({
                           member.displayName
                         )
                     })
-                  )
+                  ),
+                  isRecurring &&
+                    h.label
+                      .class('touch-target inline-flex cursor-pointer items-center gap-3 self-start rounded-lg pr-2')
+                      .children(
+                        h.input
+                          .attr('type', 'checkbox')
+                          .disabled(isBusy)
+                          .class('h-5 w-5 rounded border-rule-strong accent-action')
+                          .checked(model.applyMembersToSeries)
+                          .on('change', ({ checked }) => EventModalMessage.ToggledApplyMembersToSeries({ checked })),
+                        h.span
+                          .class('text-sm font-medium text-ink')
+                          .children('Apply members to all occurrences in this series')
+                      )
                 ),
                 h.div.class('flex flex-col gap-1.5').children(
                   h.label

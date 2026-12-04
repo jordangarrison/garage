@@ -6,9 +6,17 @@ import { CalendarSyncError, CalendarValidationError } from './errors.js'
 import { CalendarSyncProvider, prepareCalendarSync } from './google.js'
 import { CalendarRepo, localSourceId } from './repo.js'
 import { CalendarRpcGroup } from './rpc.js'
-import type { CalendarEventWrite, CalendarSource } from './schema.js'
+import type { CalendarEventUpdate, CalendarEventWrite } from './schema.js'
 
 const unavailable = () => CalendarSyncError.make({ message: 'Google Calendar writes are unavailable' })
+
+const googleFieldsChanged = (current: CalendarEventWrite, next: CalendarEventWrite) =>
+  current.title !== next.title ||
+  current.description !== next.description ||
+  current.location !== next.location ||
+  current.startAtMs !== next.startAtMs ||
+  current.endAtMs !== next.endAtMs ||
+  current.allDay !== next.allDay
 
 export const calendarRpcHandlersLayer = (onChange: (scope: 'calendar' | 'dayNote') => Effect.Effect<void>) => {
   const calendarChanged = () => onChange('calendar')
@@ -34,37 +42,27 @@ export const calendarRpcHandlersLayer = (onChange: (scope: 'calendar' | 'dayNote
             )
       }
 
-      const withGoogleEvent = <A, E>(
-        id: string,
-        operation: (
-          provider: NonNullable<typeof writes>,
-          source: CalendarSource,
-          externalId: string
-        ) => Effect.Effect<A, E>
-      ) =>
-        repo.withGoogleOperation(
-          Effect.gen(function* () {
-            const current = yield* repo.getEvent(id)
-            if (writes === undefined || current.externalId === null) {
-              return yield* unavailable()
-            }
-            const source = yield* repo.getGoogleSource(current.sourceId)
-            return yield* operation(writes, source, current.externalId)
-          })
-        )
-
-      const updateEvent = Effect.fn('calendar.rpc.updateEvent')(function* (id: string, event: CalendarEventWrite) {
-        const current = yield* repo.getEvent(id)
-        if (event.sourceId !== undefined && event.sourceId !== current.sourceId) {
-          return yield* CalendarValidationError.make({ message: 'An event cannot move between calendar sources' })
-        }
-        if (current.sourceId === localSourceId) {
+      const updateEvent = Effect.fn('calendar.rpc.updateEvent')(function* (id: string, event: CalendarEventUpdate) {
+        const existing = yield* repo.getEvent(id)
+        if (existing.sourceId === localSourceId) {
           return yield* repo.updateEvent(id, event)
         }
-        return yield* withGoogleEvent(id, (remote, source, externalId) =>
-          remote
-            .update(source, externalId, event)
-            .pipe(Effect.andThen(repo.saveGoogleEvent(source.id, externalId, event)))
+        return yield* repo.withGoogleOperation(
+          Effect.gen(function* () {
+            const current = yield* repo.getEvent(id)
+            if (event.sourceId !== undefined && event.sourceId !== current.sourceId) {
+              return yield* CalendarValidationError.make({ message: 'An event cannot move between calendar sources' })
+            }
+            // Member assignments live only in Hub, even on Google events.
+            if (googleFieldsChanged(current, event)) {
+              if (writes === undefined || current.externalId === null) {
+                return yield* unavailable()
+              }
+              const source = yield* repo.getGoogleSource(current.sourceId)
+              yield* writes.update(source, current.externalId, event)
+            }
+            return yield* repo.updateEvent(id, event)
+          })
         )
       })
 
@@ -73,8 +71,16 @@ export const calendarRpcHandlersLayer = (onChange: (scope: 'calendar' | 'dayNote
         if (current.sourceId === localSourceId) {
           return yield* repo.deleteEvent(id)
         }
-        return yield* withGoogleEvent(id, (remote, source, externalId) =>
-          remote.delete(source, externalId).pipe(Effect.andThen(repo.removeGoogleEvent(id)))
+        return yield* repo.withGoogleOperation(
+          Effect.gen(function* () {
+            const event = yield* repo.getEvent(id)
+            if (writes === undefined || event.externalId === null) {
+              return yield* unavailable()
+            }
+            const source = yield* repo.getGoogleSource(event.sourceId)
+            yield* writes.delete(source, event.externalId)
+            yield* repo.removeGoogleEvent(id)
+          })
         )
       })
 

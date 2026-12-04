@@ -11,6 +11,7 @@ import {
 } from './errors.js'
 import {
   CalendarEvent,
+  CalendarEventUpdate,
   CalendarEventWrite,
   DateIso,
   DayNote,
@@ -40,7 +41,7 @@ export const CalendarRpcGroup = RpcGroup.make(
     error: Schema.Union([CalendarNotFoundError, CalendarRepoError, CalendarSyncError, CalendarValidationError]),
   }),
   Rpc.make('calendar.updateEvent', {
-    payload: Schema.Struct({ id: EventIdParams.fields.id, event: CalendarEventWrite }),
+    payload: Schema.Struct({ id: EventIdParams.fields.id, event: CalendarEventUpdate }),
     success: CalendarEvent,
     error: Schema.Union([
       CalendarNotFoundError,

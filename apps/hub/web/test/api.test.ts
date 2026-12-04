@@ -16,7 +16,7 @@ const eventWrite = CalendarEventWrite.make({
   allDay: false,
   memberIds: [],
 })
-const event = { ...eventWrite, id: 'sample/event', sourceId: 'local', externalId: null }
+const event = { ...eventWrite, id: 'sample/event', sourceId: 'local', externalId: null, recurringEventId: null }
 const edited = { ...eventWrite, title: 'Updated example' }
 const dayNote = DayNoteWrite.make({ text: 'Example note', strokes: [[{ x: 0.2, y: 0.3 }]] })
 const savedNote = { ...dayNote, dateIso: '2026-12-05', updatedAtMs: 300 }

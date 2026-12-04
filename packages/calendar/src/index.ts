@@ -26,6 +26,7 @@ export type { CalendarSyncBatch, CalendarSyncChange, GoogleSourceConfig } from '
 export { CalendarRpcGroup } from './rpc.js'
 export {
   CalendarEvent,
+  CalendarEventUpdate,
   CalendarEventWrite,
   CalendarMember,
   CalendarSource,

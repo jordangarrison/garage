@@ -69,10 +69,16 @@ export const CalendarEventWrite = Schema.Struct({ ...eventFields, sourceId: Sche
   checkEventTimes
 )
 export type CalendarEventWrite = typeof CalendarEventWrite.Type
+export const CalendarEventUpdate = CalendarEventWrite.mapFields((fields) => ({
+  ...fields,
+  applyMembersToSeries: Schema.optionalKey(Schema.Boolean),
+})).check(checkEventTimes)
+export type CalendarEventUpdate = typeof CalendarEventUpdate.Type
 export const CalendarEvent = Schema.Struct({
   id: Id,
   sourceId: Id,
   externalId: Schema.NullOr(Id),
+  recurringEventId: Schema.NullOr(Id),
   ...eventFields,
 }).check(checkEventTimes)
 export type CalendarEvent = typeof CalendarEvent.Type

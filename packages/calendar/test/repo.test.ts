@@ -82,12 +82,80 @@ it.effect('migrates older sources and keeps their tokens and custom colors on re
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })))
 )
 
+it.effect('backfills recurring IDs after a one-time cursor reset and preserves existing assignments', () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE calendar_sources (
+      id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, provider TEXT NOT NULL, externalCalendarId TEXT,
+      syncToken TEXT, lastSyncAt INTEGER, isActive INTEGER NOT NULL
+    )`
+    yield* sql`CREATE TABLE calendar_events (
+      id TEXT PRIMARY KEY NOT NULL, sourceId TEXT NOT NULL, externalId TEXT,
+      startAtMs INTEGER NOT NULL, endAtMs INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE (sourceId, externalId)
+    )`
+    const id = 'google:11:test-source:test-occurrence'
+    const legacy = {
+      ...event,
+      id,
+      sourceId: 'test-source',
+      externalId: 'test-occurrence',
+      memberIds: ['test-member'],
+    }
+    yield* sql`INSERT INTO calendar_sources VALUES
+      ('test-source', 'Example', 'google', 'test-calendar', 'test-old-cursor', 42, 1),
+      ('local', 'Local', 'local', NULL, 'test-local-cursor', NULL, 1)`
+    const legacyJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(legacy)
+    yield* sql`INSERT INTO calendar_events VALUES
+      (${id}, ${legacy.sourceId}, ${legacy.externalId}, ${legacy.startAtMs}, ${legacy.endAtMs}, ${legacyJson})`
+
+    const layer = CalendarRepo.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+    const first = yield* Layer.build(layer)
+    const repo = Context.get(first, CalendarRepo)
+    const migrated = yield* repo.getGoogleSource(legacy.sourceId)
+    assert.include(migrated, { syncToken: null, lastSyncAt: 42 })
+    const sources = yield* repo.listSources()
+    assert.deepInclude(sources, {
+      id: localSourceId,
+      name: 'Local',
+      provider: 'local',
+      externalCalendarId: null,
+      syncToken: 'test-local-cursor',
+      lastSyncAt: null,
+      isActive: true,
+      ownerMemberId: null,
+      colorToken: 'blue',
+    })
+    const oldEvent = yield* repo.getEvent(id)
+    assert.deepEqual(oldEvent, { ...legacy, recurringEventId: null })
+
+    const recurringEventId = 'test-series'
+    yield* repo.applySync(migrated, {
+      mode: 'replace',
+      syncToken: 'test-new-cursor',
+      changes: [
+        { kind: 'upsert', externalId: legacy.externalId, recurringEventId, event: { ...event, memberIds: [] } },
+      ],
+    })
+    const rebuilt = yield* Layer.build(layer)
+    const reopened = Context.get(rebuilt, CalendarRepo)
+    assert.equal((yield* reopened.getGoogleSource(legacy.sourceId)).syncToken, 'test-new-cursor')
+    const backfilled = yield* reopened.getEvent(id)
+    assert.deepEqual(backfilled, { ...legacy, recurringEventId })
+  }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })))
+)
+
 it.effect('creates, reads, changes, and removes local events using half-open overlap', () =>
   Effect.gen(function* () {
     const repo = yield* CalendarRepo
     const created = yield* repo.createEvent(event)
     const read = yield* repo.getEvent(created.id)
-    assert.deepStrictEqual(read, { ...event, id: created.id, sourceId: localSourceId, externalId: null })
+    assert.deepStrictEqual(read, {
+      ...event,
+      id: created.id,
+      sourceId: localSourceId,
+      externalId: null,
+      recurringEventId: null,
+    })
 
     const overlap = yield* repo.listEvents({ startAtMs: 199, endAtMs: 201 })
     const before = yield* repo.listEvents({ startAtMs: 99, endAtMs: 100 })

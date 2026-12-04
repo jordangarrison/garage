@@ -56,6 +56,7 @@ const fakeHttp = HttpClient.make((request, url) =>
         items: [
           {
             id: 'demo-timed',
+            recurringEventId: 'demo-series',
             summary: 'Family brunch',
             start: { dateTime: '2025-01-02T12:00:00+01:00' },
             end: { dateTime: '2025-01-02T13:00:00+01:00' },
@@ -88,6 +89,7 @@ it.effect('restarts after a 410, reads all pages, and keeps the final cursor', (
           {
             kind: 'upsert',
             externalId: 'demo-timed',
+            recurringEventId: 'demo-series',
             event: {
               title: 'Family brunch',
               startAtMs: 1_735_815_600_000,
@@ -101,6 +103,7 @@ it.effect('restarts after a 410, reads all pages, and keeps the final cursor', (
           {
             kind: 'upsert',
             externalId: 'demo-all-day',
+            recurringEventId: null,
             event: {
               title: 'Untitled event',
               startAtMs: 1_735_776_000_000,
@@ -187,6 +190,7 @@ it.effect('normalizes a zero-duration timed event to one minute', () =>
           {
             kind: 'upsert',
             externalId: 'demo-zero',
+            recurringEventId: null,
             event: {
               title: 'Check in',
               startAtMs,
@@ -225,6 +229,7 @@ it.effect('normalizes a same-day all-day event to one day', () =>
           {
             kind: 'upsert',
             externalId: 'demo-milestone',
+            recurringEventId: null,
             event: {
               title: 'Milestone',
               startAtMs,
@@ -268,6 +273,7 @@ it.effect('defaults null summary, description, and location', () =>
           {
             kind: 'upsert',
             externalId: 'demo-nulls',
+            recurringEventId: null,
             event: {
               title: 'Untitled event',
               startAtMs,
@@ -308,6 +314,7 @@ it.effect('skips a stub event that has no start or end without failing sibling e
           {
             kind: 'upsert',
             externalId: 'demo-ok',
+            recurringEventId: null,
             event: {
               title: 'School pickup',
               startAtMs,

@@ -9,10 +9,11 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as SqlClient from 'effect/sql/SqlClient'
+import * as Str from 'effect/String'
 
 import { CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError, CalendarValidationError } from './errors.js'
 import { CalendarEvent, CalendarSource, DateIso, DayNote, EventRange } from './schema.js'
-import type { CalendarEventWrite, CalendarMember, DayNoteWrite, UpdateSource } from './schema.js'
+import type { CalendarEventUpdate, CalendarEventWrite, CalendarMember, DayNoteWrite, UpdateSource } from './schema.js'
 
 export const localSourceId = 'local'
 
@@ -30,7 +31,12 @@ export interface GoogleSourceConfig {
 }
 
 export type CalendarSyncChange =
-  | { readonly kind: 'upsert'; readonly externalId: string; readonly event: CalendarEventWrite }
+  | {
+      readonly kind: 'upsert'
+      readonly externalId: string
+      readonly recurringEventId?: CalendarEvent['recurringEventId']
+      readonly event: CalendarEventWrite
+    }
   | { readonly kind: 'delete'; readonly externalId: string }
 
 export interface CalendarSyncBatch {
@@ -42,6 +48,12 @@ export interface CalendarSyncBatch {
 const EventJson = Schema.fromJsonString(CalendarEvent)
 const NoteJson = Schema.fromJsonString(DayNote)
 const EventRows = Schema.Array(Schema.Struct({ data: EventJson }))
+// Track overrides separately so an explicit empty assignment survives a sync.
+const OccurrenceRow = Schema.Struct({ data: EventJson, member_override: Schema.Literals([0, 1]) })
+const OccurrenceRows = Schema.Array(OccurrenceRow)
+const MemberIdsJson = Schema.fromJsonString(CalendarEvent.fields.memberIds)
+const SeriesMemberRows = Schema.Array(Schema.Struct({ member_ids_json: MemberIdsJson }))
+const sameMemberIds = Arr.makeEquivalence(Str.Equivalence)
 const NoteRows = Schema.Array(Schema.Struct({ data: NoteJson }))
 const SourceRows = Schema.Array(
   CalendarSource.mapFields((fields) => ({
@@ -99,12 +111,34 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         id TEXT PRIMARY KEY NOT NULL,
         sourceId TEXT NOT NULL REFERENCES calendar_sources (id),
         externalId TEXT,
+        recurring_event_id TEXT,
+        member_override INTEGER NOT NULL DEFAULT 0 CHECK (member_override IN (0, 1)),
         startAtMs INTEGER NOT NULL,
         endAtMs INTEGER NOT NULL CHECK (endAtMs > startAtMs),
         data TEXT NOT NULL,
         UNIQUE (sourceId, externalId)
       )`
+          const eventColumns = yield* sql<{ name: string }>`PRAGMA table_info(calendar_events)`
+          if (!Arr.some(eventColumns, ({ name }) => name === 'recurring_event_id')) {
+            yield* sql`ALTER TABLE calendar_events ADD COLUMN recurring_event_id TEXT`
+            yield* sql`UPDATE calendar_events SET data = json_set(data, '$.recurringEventId', NULL)`
+            // A full pull discovers series IDs for events already imported under an incremental cursor.
+            yield* sql`UPDATE calendar_sources SET syncToken = NULL WHERE provider = 'google'`
+          }
+          if (!Arr.some(eventColumns, ({ name }) => name === 'member_override')) {
+            yield* sql`ALTER TABLE calendar_events ADD COLUMN member_override INTEGER NOT NULL DEFAULT 0
+              CHECK (member_override IN (0, 1))`
+            yield* sql`UPDATE calendar_events SET member_override = 1
+              WHERE externalId IS NOT NULL AND json_array_length(data, '$.memberIds') > 0`
+          }
           yield* sql`CREATE INDEX IF NOT EXISTS calendar_events_range ON calendar_events (startAtMs, endAtMs)`
+          yield* sql`CREATE INDEX IF NOT EXISTS calendar_events_series ON calendar_events (sourceId, recurring_event_id)`
+          yield* sql`CREATE TABLE IF NOT EXISTS calendar_series_members (
+        source_id TEXT NOT NULL REFERENCES calendar_sources (id),
+        recurring_event_id TEXT NOT NULL,
+        member_ids_json TEXT NOT NULL,
+        PRIMARY KEY (source_id, recurring_event_id)
+      )`
           yield* sql`CREATE TABLE IF NOT EXISTS calendar_day_notes (
         dateIso TEXT PRIMARY KEY NOT NULL,
         data TEXT NOT NULL
@@ -146,21 +180,24 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       return Arr.map(rows, (row) => row.data)
     })
 
-    const getEvent = Effect.fn('calendar.repo.getEvent')(function* (id: string) {
-      const [row] = yield* sql`SELECT e.data FROM calendar_events e JOIN calendar_sources s ON s.id = e.sourceId
-        WHERE e.id = ${id} AND s.isActive = 1`.pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(EventRows)),
+    const getOccurrence = Effect.fn('calendar.repo.getOccurrence')(function* (id: string) {
+      const [row] = yield* sql`SELECT e.data, e.member_override FROM calendar_events e
+        JOIN calendar_sources s ON s.id = e.sourceId WHERE e.id = ${id} AND s.isActive = 1`.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(OccurrenceRows)),
         Effect.mapError(() => storageError('read calendar event'))
       )
       if (row === undefined) {
         return yield* CalendarNotFoundError.make({ message: 'Calendar event not found' })
       }
-      return row.data
+      return row
     })
+
+    const getEvent = (id: string) => getOccurrence(id).pipe(Effect.map((row) => row.data))
 
     const saveEvent = Effect.fn('calendar.repo.saveEvent')(function* (
       event: CalendarEvent,
-      onConflict: 'ignore' | 'update'
+      onConflict: 'ignore' | 'update',
+      memberOverride: 0 | 1 = 0
     ) {
       const data = yield* Schema.encodeEffect(EventJson)(event).pipe(
         Effect.mapError(() => invalid('Invalid calendar event'))
@@ -168,9 +205,13 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       const conflict =
         onConflict === 'ignore'
           ? sql`ON CONFLICT (id) DO NOTHING`
-          : sql`ON CONFLICT (id) DO UPDATE SET startAtMs = excluded.startAtMs, endAtMs = excluded.endAtMs, data = excluded.data`
-      yield* sql`INSERT INTO calendar_events (id, sourceId, externalId, startAtMs, endAtMs, data)
-        VALUES (${event.id}, ${event.sourceId}, ${event.externalId}, ${event.startAtMs}, ${event.endAtMs}, ${data}) ${conflict}`.pipe(
+          : sql`ON CONFLICT (id) DO UPDATE SET startAtMs = excluded.startAtMs, endAtMs = excluded.endAtMs,
+              recurring_event_id = excluded.recurring_event_id, member_override = excluded.member_override,
+              data = excluded.data`
+      yield* sql`INSERT INTO calendar_events
+        (id, sourceId, externalId, recurring_event_id, member_override, startAtMs, endAtMs, data)
+        VALUES (${event.id}, ${event.sourceId}, ${event.externalId}, ${event.recurringEventId}, ${memberOverride},
+          ${event.startAtMs}, ${event.endAtMs}, ${data}) ${conflict}`.pipe(
         Effect.mapError(() => storageError('save calendar event'))
       )
       return event
@@ -178,11 +219,18 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
 
     const createEvent = Effect.fn('calendar.repo.createEvent')(function* (event: CalendarEventWrite) {
       const id = yield* random.uuidV4()
-      return yield* saveEvent({ ...event, id, sourceId: localSourceId, externalId: null }, 'update')
+      return yield* saveEvent(
+        { ...event, id, sourceId: localSourceId, externalId: null, recurringEventId: null },
+        'update'
+      )
     })
 
     const saveGoogleEvent = (sourceId: string, externalId: string, event: CalendarEventWrite) =>
-      saveEvent({ ...event, id: googleEventId(sourceId, externalId), sourceId, externalId }, 'update')
+      saveEvent(
+        { ...event, id: googleEventId(sourceId, externalId), sourceId, externalId, recurringEventId: null },
+        'update',
+        Arr.isReadonlyArrayEmpty(event.memberIds) ? 0 : 1
+      )
 
     const requireLocalEvent = Effect.fn('calendar.repo.requireLocalEvent')(function* (id: string) {
       const event = yield* getEvent(id)
@@ -192,10 +240,36 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       return event
     })
 
-    const updateEvent = Effect.fn('calendar.repo.updateEvent')(function* (id: string, event: CalendarEventWrite) {
+    const updateEvent = Effect.fn('calendar.repo.updateEvent')(function* (id: string, event: CalendarEventUpdate) {
       const update = Effect.gen(function* () {
-        yield* requireLocalEvent(id)
-        return yield* saveEvent({ ...event, id, sourceId: localSourceId, externalId: null }, 'update')
+        const { data: current, member_override } = yield* getOccurrence(id)
+        const { applyMembersToSeries, sourceId, ...fields } = event
+        if (sourceId !== undefined && sourceId !== current.sourceId) {
+          return yield* invalid('An event cannot move between calendar sources')
+        }
+        const recurringEventId = current.recurringEventId
+        const applyToSeries = recurringEventId !== null && applyMembersToSeries === true
+        const explicitOverride =
+          current.externalId !== null &&
+          ((recurringEventId !== null && applyMembersToSeries === false) ||
+            !sameMemberIds(fields.memberIds, current.memberIds))
+        const saved = yield* saveEvent(
+          { ...current, ...fields },
+          'update',
+          !applyToSeries && (explicitOverride || member_override === 1) ? 1 : 0
+        )
+        if (applyToSeries) {
+          const memberIdsJson = yield* Schema.encodeEffect(MemberIdsJson)(saved.memberIds).pipe(
+            Effect.mapError(() => invalid('Invalid calendar members'))
+          )
+          yield* sql`INSERT INTO calendar_series_members (source_id, recurring_event_id, member_ids_json)
+            VALUES (${saved.sourceId}, ${recurringEventId}, ${memberIdsJson})
+            ON CONFLICT (source_id, recurring_event_id) DO UPDATE SET member_ids_json = excluded.member_ids_json`
+          yield* sql`UPDATE calendar_events SET data = json_set(data, '$.memberIds', json(${memberIdsJson})),
+              member_override = 0
+            WHERE sourceId = ${saved.sourceId} AND recurring_event_id = ${recurringEventId} AND id <> ${id}`
+        }
+        return saved
       })
       return yield* sql
         .withTransaction(update)
@@ -281,6 +355,7 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         .withTransaction(
           Effect.gen(function* () {
             yield* sql`DELETE FROM calendar_events WHERE sourceId = ${id} AND sourceId <> ${localSourceId}`
+            yield* sql`DELETE FROM calendar_series_members WHERE source_id = ${id}`
             yield* sql`DELETE FROM calendar_sources WHERE id = ${id} AND provider = 'google' RETURNING id`.pipe(
               Effect.flatMap(requireUpdatedSource)
             )
@@ -307,6 +382,9 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
             yield* sql`DELETE FROM calendar_events WHERE sourceId IN (
           SELECT id FROM calendar_sources WHERE id = ${source.id} AND externalCalendarId <> ${source.externalCalendarId}
         )`
+            yield* sql`DELETE FROM calendar_series_members WHERE source_id IN (
+          SELECT id FROM calendar_sources WHERE id = ${source.id} AND externalCalendarId <> ${source.externalCalendarId}
+        )`
             yield* sql`INSERT INTO calendar_sources (id, name, provider, externalCalendarId, isActive, color_token)
           VALUES (${source.id}, ${source.name}, 'google', ${source.externalCalendarId}, ${source.isActive ? 1 : 0},
             ${source.colorToken})
@@ -326,6 +404,18 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         .pipe(Effect.mapError(() => storageError('configure Google calendar source')))
     })
 
+    const getSeriesMemberIds = Effect.fn('calendar.repo.getSeriesMemberIds')(function* (
+      sourceId: string,
+      recurringEventId: string
+    ) {
+      const [series] = yield* sql`SELECT member_ids_json FROM calendar_series_members
+        WHERE source_id = ${sourceId} AND recurring_event_id = ${recurringEventId}`.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(SeriesMemberRows)),
+        Effect.mapError(() => storageError('read calendar series members'))
+      )
+      return series?.member_ids_json
+    })
+
     const applySync = Effect.fn('calendar.repo.applySync')(function* (
       source: CalendarSource,
       batch: CalendarSyncBatch
@@ -343,14 +433,14 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         if (updated === undefined) {
           return false
         }
-        const priorMembers = MutableHashMap.empty<string, ReadonlyArray<string>>()
+        const priorOccurrences = MutableHashMap.empty<string, typeof OccurrenceRow.Type>()
         if (batch.mode === 'replace') {
-          const rows = yield* sql`SELECT data FROM calendar_events WHERE sourceId = ${source.id}`.pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(EventRows)),
+          const rows = yield* sql`SELECT data, member_override FROM calendar_events WHERE sourceId = ${source.id}`.pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(OccurrenceRows)),
             Effect.mapError(() => storageError('read previous Google calendar events'))
           )
-          for (const { data } of rows) {
-            MutableHashMap.set(priorMembers, data.id, data.memberIds)
+          for (const row of rows) {
+            MutableHashMap.set(priorOccurrences, row.data.id, row)
           }
           yield* sql`DELETE FROM calendar_events WHERE sourceId = ${source.id}`
         }
@@ -365,17 +455,28 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
             }
             return Effect.gen(function* () {
               const id = googleEventId(source.id, change.externalId)
-              const memberIds =
+              const previous =
                 batch.mode === 'replace'
-                  ? MutableHashMap.get(priorMembers, id).pipe(Option.getOrUndefined)
-                  : yield* getEvent(id).pipe(
-                      Effect.map((event) => event.memberIds),
-                      Effect.catchTag('CalendarNotFoundError', () => Effect.undefined)
-                    )
-              yield* saveGoogleEvent(source.id, change.externalId, {
-                ...change.event,
-                memberIds: memberIds ?? change.event.memberIds,
-              })
+                  ? MutableHashMap.get(priorOccurrences, id).pipe(Option.getOrUndefined)
+                  : yield* getOccurrence(id).pipe(Effect.catchTag('CalendarNotFoundError', () => Effect.undefined))
+              const recurringEventId = change.recurringEventId ?? null
+              const memberOverride = previous?.member_override ?? 0
+              const seriesMemberIds =
+                recurringEventId !== null && memberOverride === 0
+                  ? yield* getSeriesMemberIds(source.id, recurringEventId)
+                  : undefined
+              yield* saveEvent(
+                {
+                  ...change.event,
+                  id,
+                  sourceId: source.id,
+                  externalId: change.externalId,
+                  recurringEventId,
+                  memberIds: seriesMemberIds ?? previous?.data.memberIds ?? change.event.memberIds,
+                },
+                'update',
+                memberOverride
+              )
             })
           },
           { concurrency: 1, discard: true }
@@ -425,6 +526,7 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
                   ...sample,
                   sourceId: localSourceId,
                   externalId: null,
+                  recurringEventId: null,
                   description: '',
                   location: '',
                   allDay: false,

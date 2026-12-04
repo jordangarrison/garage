@@ -1,8 +1,10 @@
 import * as BunHttpServer from '@effect/platform-bun/BunHttpServer'
+import * as SqliteClient from '@effect/sql-sqlite-bun/SqliteClient'
 import { assert, it } from '@effect/vitest'
-import { CalendarEventWrite, DayNoteWrite, demoMembers } from '@garage/calendar'
+import { CalendarEventWrite, CalendarRepo, DayNoteWrite, demoMembers } from '@garage/calendar'
 import { ChecklistWrite } from '@garage/checklists'
 import * as Arr from 'effect/Array'
+import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
@@ -240,6 +242,55 @@ it.effect('loads seeded events and supports event CRUD, day notes, sources, and 
     )
     const sync = yield* rpc('calendar.triggerSync', undefined)
     assert.deepStrictEqual(sync, { syncedSources: 0, skippedSources: 0 })
+  })
+)
+
+it.effect('assigns an entire Google series without remote write credentials', () =>
+  Effect.gen(function* () {
+    const calendar = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const repo = yield* CalendarRepo
+        const id = 'test-calendar'
+        yield* repo.upsertGoogleSource({ id, name: 'Example', externalCalendarId: 'test-remote', isActive: true })
+        const source = yield* repo.getGoogleSource(id)
+        yield* repo.applySync(source, {
+          mode: 'replace',
+          syncToken: 'test-cursor',
+          changes: Arr.map(['test-first', 'test-second'], (externalId) => ({
+            kind: 'upsert' as const,
+            externalId,
+            recurringEventId: 'test-series',
+            event: exampleEvent,
+          })),
+        })
+      })
+    ).pipe(
+      Layer.provideMerge(CalendarRepo.layer),
+      Layer.provide([SqliteClient.layer({ filename: ':memory:' }), SecureRandom.layerWebCrypto])
+    )
+    const seeded = yield* Layer.build(calendar)
+    const { httpUrl } = yield* makeServer({ calendar: Layer.succeedContext(seeded), demoMode: false })
+    const rpc = yield* makeHttpClient(httpUrl)
+    const range = { startAtMs: 0, endAtMs: 300 }
+    const events = yield* rpc('calendar.listEvents', range)
+    const selected = yield* Effect.fromOption(Arr.head(events))
+    assert.equal(selected.recurringEventId, 'test-series')
+    const memberIds = ['test-member']
+    const event = { ...exampleEvent, memberIds, applyMembersToSeries: true }
+    yield* rpc('calendar.updateEvent', { id: selected.id, event })
+    const after = yield* rpc('calendar.listEvents', range)
+    assert.deepEqual(
+      after,
+      Arr.map(events, (current) => ({ ...current, memberIds }))
+    )
+
+    const failure = yield* rpc('calendar.updateEvent', {
+      id: selected.id,
+      event: { ...event, title: 'Changed title', memberIds: [] },
+    }).pipe(Effect.flip)
+    assert.equal(failure._tag, 'CalendarSyncError')
+    const unchanged = yield* rpc('calendar.listEvents', range)
+    assert.deepEqual(unchanged, after)
   })
 )
 

@@ -88,7 +88,13 @@ it.effect('sends a new event to the selected active Google calendar', () =>
         'calendar.createEvent': (payload) =>
           Effect.sync(() => {
             assert.equal(payload.sourceId, google.id)
-            return { ...payload, id: 'test-created', sourceId: google.id, externalId: 'test-remote-id' }
+            return {
+              ...payload,
+              id: 'test-created',
+              sourceId: google.id,
+              externalId: 'test-remote-id',
+              recurringEventId: null,
+            }
           }),
       })
     )
@@ -123,6 +129,7 @@ const timedEvent = (sourceId: string): CalendarEvent => ({
   id: 'example-event',
   sourceId,
   externalId: null,
+  recurringEventId: null,
   title: 'Example synced dinner',
   description: '',
   location: '',
@@ -285,6 +292,55 @@ it.effect('shows the calendar an existing event lives on before editing', () =>
     yield* play.expect(Locator.text('Google · Family Calendar (two-way sync)', { exact: true })).toHaveCount(1)
     yield* play.expect(Locator.text('Syncs to Google Calendar', { exact: true })).toHaveCount(1)
     yield* play.expect(HtmlLocator.role('combobox', { name: 'Calendar' })).toBeAbsent()
+    yield* play
+      .expect(HtmlLocator.role('checkbox', { name: 'Apply members to all occurrences in this series' }))
+      .toBeAbsent()
+  })
+)
+
+it.effect('defaults to a series member assignment and lets the user save only this occurrence', () =>
+  Effect.gen(function* () {
+    const seriesEvent = { ...timedEvent('test-source'), externalId: 'test-occurrence', recurringEventId: 'test-series' }
+    const checkbox = HtmlLocator.role('checkbox', { name: 'Apply members to all occurrences in this series' })
+    yield* Effect.forEach(
+      [true, false],
+      (applyToSeries) =>
+        Effect.gen(function* () {
+          const api = hubTestApi(
+            Effect.succeed({
+              'calendar.listEvents': () => Effect.succeed([seriesEvent]),
+              'calendar.updateEvent': ({ id, event }) =>
+                Effect.sync(() => {
+                  assert.equal(id, seriesEvent.id)
+                  assert.equal(event.applyMembersToSeries, applyToSeries)
+                  return seriesEvent
+                }),
+            })
+          )
+          const context = yield* Layer.build(
+            Layer.mergeAll(
+              Router.memory({ routes: AppRoute, url: '/' }),
+              TestHost.layer(),
+              AppServicesLayer.pipe(Layer.provideMerge(api))
+            )
+          )
+          const play = yield* HtmlPlay.make(App, {
+            route: AppRoute.Home(),
+            todayIso: dateIso,
+            initialNowMs,
+            offsetMinutes: 0,
+          }).pipe(Effect.provide(context))
+          yield* play.click(HtmlLocator.role('button', { name: /Example synced dinner/ }))
+          yield* play.expect(checkbox).toBeChecked()
+          if (!applyToSeries) {
+            yield* play.change(checkbox, { checked: false })
+            yield* play.expect(checkbox).toBeChecked(false)
+          }
+          yield* play.submit(HtmlLocator.label('Title', { exact: true }))
+          yield* play.expect(HtmlLocator.role('dialog', { name: 'Edit event' })).toBeAbsent()
+        }).pipe(Effect.scoped),
+      { concurrency: 1, discard: true }
+    )
   })
 )
 

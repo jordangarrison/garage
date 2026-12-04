@@ -37,6 +37,7 @@ const GoogleTime = Schema.Struct({
 
 const GoogleEvent = Schema.Struct({
   id: Schema.NonEmptyString,
+  recurringEventId: Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey),
   status: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
   summary: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
   description: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
@@ -108,7 +109,12 @@ const toChange = Effect.fn('calendar.google.toChange')(function* (item: typeof G
     yield* Effect.logWarning('Skipping Google Calendar event', { reason: 'invalid_event' })
     return Option.none<CalendarSyncChange>()
   }
-  return Option.some({ kind: 'upsert', externalId: item.id, event: decoded.success } satisfies CalendarSyncChange)
+  return Option.some({
+    kind: 'upsert',
+    externalId: item.id,
+    recurringEventId: item.recurringEventId ?? null,
+    event: decoded.success,
+  } satisfies CalendarSyncChange)
 })
 
 const missingCredentials = () => CalendarSyncError.make({ message: 'Google Calendar credentials are unavailable' })
