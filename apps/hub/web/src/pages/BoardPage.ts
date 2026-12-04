@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListEvents } from '../api.js'
+import { GetBootstrap, ListEvents, ListSources } from '../api.js'
 import {
   MILLIS_PER_DAY,
   addDaysIso,
@@ -24,11 +24,12 @@ import {
   nextDaysIso,
   utcMidnightMs,
 } from '../calendar-math.js'
+import { accentForSource } from '../calendar-source.js'
 import { InkPreview } from '../components/InkPreview.js'
+import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { PinnedChecklists } from '../components/PinnedChecklists.js'
 import { defaultHubSettings } from '../rpc.js'
 import { EffectiveTheme } from '../theme.js'
-import { primaryAccentForEvent, resolveEventMembers } from '../view-helpers.js'
 
 export const BoardPageMessage = UiSchema.TaggedEnum({
   ClockTicked: { nowMs: Schema.Finite },
@@ -81,6 +82,7 @@ export const BoardPage = Html.component({
       args: ({ model, props }) =>
         boardRange(dateIsoFromEpochMs({ epochMs: model.nowMs, offsetMinutes: props.offsetMinutes })),
     },
+    sources: { query: ListSources, args: () => ({}) },
   },
 }).make({
   init: ($) => ({
@@ -114,6 +116,7 @@ export const BoardPage = Html.component({
     const highContrast =
       bootstrap === undefined || model.defaultEink === settings.defaultEink ? model.highContrast : settings.defaultEink
     const members = bootstrap?.members ?? []
+    const sources = Predicate.isTagged(h.queries.sources, 'Success') ? h.queries.sources.value : []
     const { clockFormat } = settings
 
     const events = Match.valueTags(h.queries.events, {
@@ -148,7 +151,7 @@ export const BoardPage = Html.component({
             ? h.span.class('text-xs text-muted lg:text-sm').children('Open')
             : h.ul.class('flex min-w-0 flex-col gap-1').children(
                 Arr.map(Arr.take(dayEvents, 4), (event) => {
-                  const accent = primaryAccentForEvent({ event, members })
+                  const accent = accentForSource({ sourceId: event.sourceId, sources })
                   return h.li
                     .key(event.id)
                     .class('flex min-w-0 flex-col gap-0.5 overflow-hidden')
@@ -158,14 +161,17 @@ export const BoardPage = Html.component({
                           'flex min-w-0 items-start gap-1.5 break-words text-xs font-medium leading-snug lg:text-sm'
                         )
                         .children(
-                          h.span
-                            .class('mt-1 h-2 w-2 shrink-0 rounded-full')
-                            .style({ backgroundColor: highContrast ? 'var(--hub-ink)' : accent.dot }),
+                          h.span.class('mt-1 h-2 w-2 shrink-0 rounded-full').style({ backgroundColor: accent.dot }),
                           h.span.class('min-w-0 break-words').children(event.title)
                         ),
                       h.span
-                        .class('min-w-0 break-words pl-3.5 font-mono-tabular text-xs text-secondary lg:text-sm')
-                        .children(formatTimeRange({ event, offsetMinutes, clockFormat }))
+                        .class('flex min-w-0 flex-wrap items-center gap-x-1.5 pl-3.5')
+                        .children(
+                          h.span
+                            .class('min-w-0 break-words font-mono-tabular text-xs text-secondary lg:text-sm')
+                            .children(formatTimeRange({ event, offsetMinutes, clockFormat })),
+                          renderMemberAvatars({ h, event, members, highContrast })
+                        )
                     )
                 })
               )
@@ -226,8 +232,7 @@ export const BoardPage = Html.component({
                   ? h.p.class('py-6 text-xl text-muted').children('No scheduled events today.')
                   : h.ul.class('flex flex-col gap-3').children(
                       Arr.map(todayEvents, (event) => {
-                        const accent = primaryAccentForEvent({ event, members })
-                        const eventMembers = resolveEventMembers({ event, members })
+                        const accent = accentForSource({ sourceId: event.sourceId, sources })
                         return h.li
                           .key(event.id)
                           .class(
@@ -235,7 +240,7 @@ export const BoardPage = Html.component({
                           )
                           .style({
                             borderLeftWidth: '6px',
-                            borderLeftColor: highContrast ? 'var(--hub-ink)' : accent.dot,
+                            borderLeftColor: accent.dot,
                           })
                           .children(
                             h.div
@@ -250,19 +255,7 @@ export const BoardPage = Html.component({
                               ),
                             Str.isNonEmpty(event.location) &&
                               h.span.class('text-base text-muted').children(event.location),
-                            Arr.length(eventMembers) > 0 &&
-                              h.div
-                                .class('mt-1 flex flex-wrap gap-2')
-                                .children(
-                                  Arr.map(eventMembers, (member) =>
-                                    h.span
-                                      .key(member.id)
-                                      .class(
-                                        'rounded-full border border-rule bg-paper px-3 py-0.5 text-sm font-semibold text-ink'
-                                      )
-                                      .children(member.displayName)
-                                  )
-                                )
+                            renderMemberAvatars({ h, event, members, highContrast })
                           )
                       })
                     )

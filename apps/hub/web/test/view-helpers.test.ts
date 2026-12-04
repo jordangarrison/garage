@@ -1,42 +1,40 @@
 import { assert, it } from '@effect/vitest'
-import { demoMembers } from '@garage/calendar'
 import type { CalendarEvent } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import { describe } from 'vitest'
 
 import {
   filterEventsByMembers,
-  memberAccentForToken,
-  memberInitials,
-  primaryAccentForEvent,
+  accentForToken,
+  memberInitial,
   resolveEventMembers,
   toggleStringInList,
 } from '../src/view-helpers.js'
 
 const sampleEvents: ReadonlyArray<CalendarEvent> = [
   {
-    id: 'ev-alex',
+    id: 'ev-first',
     sourceId: 'local',
     externalId: null,
-    title: 'Alex Practice',
+    title: 'Practice',
     description: '',
     location: '',
     startAtMs: 1_000_000,
     endAtMs: 2_000_000,
     allDay: false,
-    memberIds: ['alex'],
+    memberIds: ['first-member'],
   },
   {
-    id: 'ev-sam',
+    id: 'ev-second',
     sourceId: 'local',
     externalId: null,
-    title: 'Sam Recital',
+    title: 'Recital',
     description: '',
     location: '',
     startAtMs: 2_000_000,
     endAtMs: 3_000_000,
     allDay: false,
-    memberIds: ['sam'],
+    memberIds: ['second-member'],
   },
   {
     id: 'ev-shared',
@@ -54,36 +52,39 @@ const sampleEvents: ReadonlyArray<CalendarEvent> = [
 
 describe('view-helpers', () => {
   it('maps color tokens to paper-and-studio pigments', () => {
-    assert.strictEqual(memberAccentForToken('blue').dot, 'var(--hub-blue-dot)')
-    assert.strictEqual(memberAccentForToken('green').dot, 'var(--hub-green-dot)')
-    assert.strictEqual(memberAccentForToken('terracotta').dot, 'var(--hub-terracotta-dot)')
-    assert.strictEqual(memberAccentForToken('amber').dot, 'var(--hub-ochre-dot)')
+    assert.strictEqual(accentForToken('blue').dot, 'var(--hub-blue-dot)')
+    assert.strictEqual(accentForToken('green').dot, 'var(--hub-green-dot)')
+    assert.strictEqual(accentForToken('terracotta').dot, 'var(--hub-terracotta-dot)')
+    assert.strictEqual(accentForToken('amber').dot, 'var(--hub-ochre-dot)')
   })
 
   it('filters events by member selection while keeping unassigned household events visible', () => {
     assert.strictEqual(Arr.length(filterEventsByMembers({ events: sampleEvents, selectedMemberIds: [] })), 3)
-    const alexOnly = filterEventsByMembers({ events: sampleEvents, selectedMemberIds: ['alex'] })
+    const filtered = filterEventsByMembers({ events: sampleEvents, selectedMemberIds: ['first-member'] })
     assert.deepStrictEqual(
-      Arr.map(alexOnly, (event) => event.id),
-      ['ev-alex', 'ev-shared']
+      Arr.map(filtered, (event) => event.id),
+      ['ev-first', 'ev-shared']
     )
   })
 
-  it('toggles filter IDs, resolves event members, and formats initials', () => {
-    assert.deepStrictEqual(toggleStringInList({ items: ['alex'], target: 'sam' }), ['alex', 'sam'])
-    assert.deepStrictEqual(toggleStringInList({ items: ['alex', 'sam'], target: 'alex' }), ['sam'])
+  it('toggles filter IDs and resolves event members', () => {
+    assert.deepStrictEqual(toggleStringInList({ items: ['first'], target: 'second' }), ['first', 'second'])
+    assert.deepStrictEqual(toggleStringInList({ items: ['first', 'second'], target: 'first' }), ['second'])
 
-    const firstEvent = sampleEvents[0]
-    if (firstEvent !== undefined) {
-      assert.deepStrictEqual(
-        Arr.map(resolveEventMembers({ event: firstEvent, members: demoMembers }), (m) => m.displayName),
-        ['Alex']
-      )
-      assert.strictEqual(primaryAccentForEvent({ event: firstEvent, members: demoMembers }).dot, 'var(--hub-blue-dot)')
-    }
+    const members = [
+      { id: 'first-member', displayName: 'First Member', colorToken: 'blue' },
+      { id: 'second-member', displayName: 'Second Member', colorToken: 'green' },
+    ] as const
+    assert.deepStrictEqual(
+      Arr.map(sampleEvents, (event) => resolveEventMembers({ event, members })),
+      [[members[0]], [members[1]], []]
+    )
+  })
 
-    assert.strictEqual(memberInitials('Alex Rivera'), 'AR')
-    assert.strictEqual(memberInitials('Sam'), 'S')
-    assert.strictEqual(memberInitials('   '), '?')
+  it('uses the first uppercase letter and falls back when there is no letter', () => {
+    assert.strictEqual(memberInitial('  first member'), 'F')
+    assert.strictEqual(memberInitial('e\u0301.'), 'E\u0301')
+    assert.strictEqual(memberInitial('   '), '?')
+    assert.strictEqual(memberInitial(''), '?')
   })
 })

@@ -90,13 +90,14 @@ export const calendarRpcHandlersLayer = (onChange: (scope: 'calendar' | 'dayNote
         'calendar.listSources': () =>
           repo.listSources().pipe(
             Effect.map(
-              Arr.map(({ id, name, provider, lastSyncAt, isActive, ownerMemberId }) => ({
+              Arr.map(({ id, name, provider, lastSyncAt, isActive, ownerMemberId, colorToken }) => ({
                 id,
                 name,
                 provider,
                 lastSyncAt,
                 isActive,
                 ownerMemberId,
+                colorToken,
               }))
             )
           ),

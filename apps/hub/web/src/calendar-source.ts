@@ -3,6 +3,8 @@ import type { CalendarSourceSummary } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 
+import { accentForToken } from './view-helpers.js'
+
 export const localCalendarLabel = 'Local · On this Hub'
 const googleCalendarSaveHint = 'Syncs to Google Calendar'
 const localCalendarSaveHint = 'Saved only on this Hub'
@@ -15,6 +17,16 @@ const findSource = (
   sourceId: string,
   sources: ReadonlyArray<CalendarSourceSummary>
 ): Option.Option<CalendarSourceSummary> => Arr.findFirst(sources, (source) => source.id === sourceId)
+
+export const accentForSource = (input: {
+  readonly sourceId: string
+  readonly sources: ReadonlyArray<CalendarSourceSummary>
+}) =>
+  findSource(input.sourceId, input.sources).pipe(
+    Option.map((source) => source.colorToken),
+    Option.getOrElse(() => 'blue'),
+    accentForToken
+  )
 
 /** The calendar a new event is saved to: an explicit choice, else the first active Google calendar, else Local. */
 export const resolveTargetCalendarId = (input: {

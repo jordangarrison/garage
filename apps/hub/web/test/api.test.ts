@@ -28,7 +28,15 @@ const bootstrap = {
   feeds: [{ id: 'sample-feed', title: 'Example item' }],
 }
 const sources = ListSourcesResponse.make([
-  { id: 'local', name: 'Local', provider: 'local', lastSyncAt: null, isActive: true, ownerMemberId: null },
+  {
+    id: 'local',
+    name: 'Local',
+    provider: 'local',
+    lastSyncAt: null,
+    isActive: true,
+    ownerMemberId: null,
+    colorToken: 'blue',
+  },
 ])
 const synced = { syncedSources: 0, skippedSources: 1 }
 

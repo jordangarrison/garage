@@ -20,7 +20,7 @@ import {
 } from '../src/index.js'
 import { event, repoLayer } from './fixtures.js'
 
-it.effect('adds the OAuth columns to a pre-OAuth database and leaves existing sources in place on restart', () =>
+it.effect('migrates older sources and keeps their tokens and custom colors on restart', () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`CREATE TABLE calendar_sources (
@@ -41,18 +41,44 @@ it.effect('adds the OAuth columns to a pre-OAuth database and leaves existing so
       lastSyncAt: 42,
       isActive: true,
       ownerMemberId: null,
+      colorToken: 'ochre',
+    })
+    assert.deepInclude(sources, {
+      id: localSourceId,
+      name: 'Local',
+      provider: 'local',
+      externalCalendarId: null,
+      syncToken: null,
+      lastSyncAt: null,
+      isActive: true,
+      ownerMemberId: null,
+      colorToken: 'blue',
     })
     const empty = yield* repo.getSourceRefreshToken('test-old')
     assert.deepEqual(empty, Option.none())
     const blob = new Uint8Array([4, 2])
     yield* repo.setSourceRefreshToken('test-old', blob)
+    yield* repo.updateSource({ id: 'test-old', isActive: true, ownerMemberId: null, colorToken: 'green' })
     yield* repo.updateSource({ id: 'test-old', isActive: false, ownerMemberId: 'test-member' })
+    const created = yield* repo.createEvent(event)
+    yield* repo.updateSource({ id: localSourceId, isActive: false, ownerMemberId: 'test-member', colorToken: 'plum' })
     const rebuilt = yield* Layer.build(repoLayer)
     const reopened = Context.get(rebuilt, CalendarRepo)
     const restored = yield* reopened.getSourceRefreshToken('test-old').pipe(Effect.flatMap(Effect.fromOption))
     assert.deepEqual(new Uint8Array(restored), blob)
     const source = yield* reopened.getGoogleSource('test-old')
-    assert.include(source, { syncToken: 'test-cursor', isActive: false, ownerMemberId: 'test-member' })
+    assert.include(source, {
+      syncToken: 'test-cursor',
+      isActive: false,
+      ownerMemberId: 'test-member',
+      colorToken: 'green',
+    })
+    const local = yield* reopened
+      .listSources()
+      .pipe(Effect.flatMap((sources) => Effect.fromOption(Arr.findFirst(sources, ({ id }) => id === localSourceId))))
+    assert.include(local, { isActive: true, ownerMemberId: null, colorToken: 'plum' })
+    const events = yield* reopened.listEvents({ startAtMs: 0, endAtMs: 300 })
+    assert.deepStrictEqual(events, [created])
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })))
 )
 

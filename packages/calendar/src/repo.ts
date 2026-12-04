@@ -81,7 +81,8 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         lastSyncAt INTEGER,
         isActive INTEGER NOT NULL CHECK (isActive IN (0, 1)),
         encrypted_refresh_token BLOB,
-        owner_member_id TEXT
+        owner_member_id TEXT,
+        color_token TEXT NOT NULL DEFAULT 'blue'
       )`
           const columns = yield* sql<{ name: string }>`PRAGMA table_info(calendar_sources)`
           if (!Arr.some(columns, ({ name }) => name === 'encrypted_refresh_token')) {
@@ -89,6 +90,10 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
           }
           if (!Arr.some(columns, ({ name }) => name === 'owner_member_id')) {
             yield* sql`ALTER TABLE calendar_sources ADD COLUMN owner_member_id TEXT`
+          }
+          if (!Arr.some(columns, ({ name }) => name === 'color_token')) {
+            yield* sql`ALTER TABLE calendar_sources ADD COLUMN color_token TEXT NOT NULL DEFAULT 'blue'`
+            yield* sql`UPDATE calendar_sources SET color_token = 'ochre' WHERE provider = 'google'`
           }
           yield* sql`CREATE TABLE IF NOT EXISTS calendar_events (
         id TEXT PRIMARY KEY NOT NULL,
@@ -112,7 +117,7 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
 
     const listSources = Effect.fn('calendar.repo.listSources')(function* () {
       const rows = yield* sql`SELECT id, name, provider, externalCalendarId, syncToken, lastSyncAt, isActive,
-        owner_member_id AS ownerMemberId FROM calendar_sources ORDER BY name, id`.pipe(
+        owner_member_id AS ownerMemberId, color_token AS colorToken FROM calendar_sources ORDER BY name, id`.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(SourceRows)),
         Effect.mapError(() => storageError('list calendar sources'))
       )
@@ -256,9 +261,15 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       id,
       isActive,
       ownerMemberId,
+      colorToken,
     }: UpdateSource) {
-      yield* sql`UPDATE calendar_sources SET isActive = ${isActive ? 1 : 0}, owner_member_id = ${ownerMemberId}
-        WHERE id = ${id} AND provider = 'google' RETURNING id`.pipe(
+      const update =
+        id === localSourceId && colorToken !== undefined
+          ? sql`UPDATE calendar_sources SET color_token = ${colorToken} WHERE id = ${id} RETURNING id`
+          : sql`UPDATE calendar_sources SET isActive = ${isActive ? 1 : 0}, owner_member_id = ${ownerMemberId},
+              color_token = COALESCE(${colorToken ?? null}, color_token)
+              WHERE id = ${id} AND provider = 'google' RETURNING id`
+      yield* update.pipe(
         Effect.mapError(() => storageError('update calendar source')),
         Effect.flatMap(requireUpdatedSource)
       )
@@ -287,6 +298,7 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         syncToken: null,
         ownerMemberId: null,
         provider: 'google',
+        colorToken: 'ochre',
       }).pipe(Effect.mapError(() => invalid('Invalid Google source')))
       yield* sql
         .withTransaction(
@@ -294,8 +306,9 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
             yield* sql`DELETE FROM calendar_events WHERE sourceId IN (
           SELECT id FROM calendar_sources WHERE id = ${source.id} AND externalCalendarId <> ${source.externalCalendarId}
         )`
-            yield* sql`INSERT INTO calendar_sources (id, name, provider, externalCalendarId, isActive)
-          VALUES (${source.id}, ${source.name}, 'google', ${source.externalCalendarId}, ${source.isActive ? 1 : 0})
+            yield* sql`INSERT INTO calendar_sources (id, name, provider, externalCalendarId, isActive, color_token)
+          VALUES (${source.id}, ${source.name}, 'google', ${source.externalCalendarId}, ${source.isActive ? 1 : 0},
+            ${source.colorToken})
           ON CONFLICT (id) DO UPDATE SET name = excluded.name,
             isActive = CASE WHEN ${config.encryptedRefreshToken !== undefined ? 1 : 0} = 1
               AND externalCalendarId = excluded.externalCalendarId THEN isActive ELSE excluded.isActive END,

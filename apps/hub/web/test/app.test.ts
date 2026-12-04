@@ -5,8 +5,10 @@ import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
 import { localSourceId } from '@garage/calendar'
 import type { CalendarEvent, CalendarSourceSummary } from '@garage/calendar'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Str from 'effect/String'
 
 import { App } from '../src/App.js'
 import { InkScratchpad, InkScratchpadMessage } from '../src/components/InkScratchpad.js'
@@ -77,6 +79,7 @@ it.effect('sends a new event to the selected active Google calendar', () =>
       isActive: true,
       lastSyncAt: null,
       ownerMemberId: null,
+      colorToken: 'ochre',
     }
     const api = hubTestApi(
       Effect.succeed({
@@ -133,6 +136,7 @@ const calendarSource = (fields: Pick<CalendarSourceSummary, 'id' | 'name' | 'pro
   lastSyncAt: null,
   isActive: true,
   ownerMemberId: null,
+  colorToken: 'blue',
   ...fields,
 })
 
@@ -153,6 +157,84 @@ it.effect('labels each event with its calendar when more than one source is conn
     assert.include(day.html, 'Google · Family Calendar')
     assert.include(week.html, 'Google · Family Calendar')
     assert.include(month.html, 'title="Google · Family Calendar"')
+  })
+)
+
+it.effect('shows source accents and every assigned member on Calendar, Home, and Wall Board', () =>
+  Effect.gen(function* () {
+    const local = { ...calendarSource({ id: localSourceId, name: 'Local', provider: 'local' }), colorToken: 'plum' }
+    const shared = {
+      ...calendarSource({ id: 'shared', name: 'Shared calendar', provider: 'google' }),
+      colorToken: 'ochre',
+    }
+    const members = [
+      { id: 'first-member', displayName: 'First Member', colorToken: 'blue' },
+      { id: 'second-member', displayName: 'Second Member', colorToken: 'green' },
+    ]
+    const today = { ...timedEvent(shared.id), memberIds: ['first-member', 'second-member'] }
+    const upcoming = {
+      ...timedEvent(local.id),
+      id: 'upcoming',
+      title: 'Example upcoming event',
+      startAtMs: Date.UTC(2026, 11, 6, 15),
+      endAtMs: Date.UTC(2026, 11, 6, 16),
+      memberIds: ['second-member'],
+    }
+    const api = (defaultEink: boolean) =>
+      hubTestApi(
+        Effect.succeed({
+          'hub.bootstrap': () =>
+            Effect.succeed({
+              members,
+              settings: { ...defaultHubSettings, defaultEink },
+              demoMode: false,
+              googleOAuthConfigured: false,
+              feeds: [],
+            }),
+          'calendar.listEvents': () => Effect.succeed([today, upcoming]),
+          'calendar.listSources': () => Effect.succeed([local, shared]),
+        })
+      )
+    const routeServices = AppServicesLayer.pipe(Layer.provideMerge(api(false)))
+    const views = [
+      `/calendar?view=week&date=${dateIso}`,
+      `/calendar?view=day&date=${dateIso}`,
+      `/calendar?view=month&date=${dateIso}`,
+      '/',
+      '/board',
+    ]
+    yield* Effect.forEach(
+      views,
+      (url) =>
+        Effect.gen(function* () {
+          const { html } = yield* renderRoute(url, routeServices)
+          assert.include(html, 'border-left-color:var(--hub-ochre-dot)', url)
+          assert.include(html, 'title="First Member" aria-label="First Member"', url)
+          assert.match(html, /aria-label="First Member"[^>]*>F<\/span>/u, url)
+          assert.match(html, /aria-label="Second Member"[^>]*>S<\/span>/u, url)
+          assert.include(html, 'color-mix(in srgb, var(--hub-blue-dot) 65%, black)', url)
+          assert.include(html, 'color-mix(in srgb, var(--hub-green-dot) 65%, black)', url)
+          if (url === '/' || url === '/board') {
+            assert.include(html, 'Example upcoming event', url)
+            const accent = url === '/' ? 'border-left-color' : 'background-color'
+            assert.include(html, `${accent}:var(--hub-plum-dot)`, url)
+            assert.lengthOf(Arr.fromIterable(Str.matchAll(/aria-label="Second Member"/gu)(html)), 2, url)
+          }
+        }),
+      { concurrency: 1, discard: true }
+    )
+    const eink = yield* renderRoute('/board', AppServicesLayer.pipe(Layer.provideMerge(api(true))))
+    assert.include(eink.html, 'data-eink="true"')
+    assert.match(
+      eink.html,
+      /aria-label="First Member"[^>]*background-color:#fff;border-color:#000;color:#000[^>]*>F<\/span>/u
+    )
+    assert.lengthOf(
+      Arr.fromIterable(
+        Str.matchAll(/aria-label="Second Member"[^>]*background-color:#fff;border-color:#000;color:#000/gu)(eink.html)
+      ),
+      2
+    )
   })
 )
 

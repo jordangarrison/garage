@@ -318,16 +318,29 @@ it.effect('broadcasts successful RPC mutations to both connected WebSocket subsc
     const missingMember = yield* http('hub.deleteMember', { id: 'missing-member' }).pipe(Effect.flip)
     assert.strictEqual(missingMember._tag, 'HouseholdNotFoundError')
     yield* http('calendar.createEvent', exampleEvent)
+    yield* http('calendar.updateSource', { id: 'local', isActive: true, ownerMemberId: null, colorToken: 'plum' })
+    const sources = yield* second('calendar.listSources', undefined)
+    assert.deepStrictEqual(sources, [
+      {
+        id: 'local',
+        name: 'Local',
+        provider: 'local',
+        lastSyncAt: null,
+        isActive: true,
+        ownerMemberId: null,
+        colorToken: 'plum',
+      },
+    ])
     yield* http('calendar.upsertDayNote', { dateIso: '2024-02-26', note: { text: 'Example note', strokes: [] } })
     const member = yield* http('hub.saveMember', { displayName: 'Member 1', colorToken: 'blue' })
     yield* second('hub.updateSettings', { ...defaultHubSettings, clockFormat: '24h' })
     yield* first('hub.deleteMember', { id: member.id })
-    const updates = yield* Queue.takeN(firstUpdates, 5)
+    const updates = yield* Queue.takeN(firstUpdates, 6)
     assert.deepStrictEqual(
       Arr.map(updates, ({ scope }) => scope),
-      ['calendar', 'dayNote', 'household', 'household', 'household']
+      ['calendar', 'calendar', 'dayNote', 'household', 'household', 'household']
     )
-    const otherUpdates = yield* Queue.takeN(secondUpdates, 5)
+    const otherUpdates = yield* Queue.takeN(secondUpdates, 6)
     assert.deepStrictEqual(otherUpdates, updates)
   })
 )

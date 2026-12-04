@@ -5,6 +5,7 @@ import * as Option from 'effect/Option'
 import { describe } from 'vitest'
 
 import {
+  accentForSource,
   calendarSourceEditLabel,
   calendarSourceEditLabelForId,
   calendarSourceOptionLabel,
@@ -19,6 +20,7 @@ const source = (
   lastSyncAt: null,
   isActive: true,
   ownerMemberId: null,
+  colorToken: 'blue',
   ...fields,
 })
 
@@ -27,6 +29,15 @@ const paused = source({ id: 'paused', name: 'Old Calendar', provider: 'google', 
 const family = source({ id: 'family', name: 'Family Calendar', provider: 'google' })
 const work = source({ id: 'work', name: 'Work', provider: 'google' })
 const sources = [local, paused, family, work]
+
+it('uses the chosen source color, even after pausing a calendar, and falls back to slate blue', () => {
+  const google = { ...paused, colorToken: 'ochre' }
+  const local = { ...source({ id: localSourceId, name: 'Local', provider: 'local' }), colorToken: 'plum' }
+  const sources = [google, local]
+  assert.strictEqual(accentForSource({ sourceId: google.id, sources }).dot, 'var(--hub-ochre-dot)')
+  assert.strictEqual(accentForSource({ sourceId: local.id, sources }).dot, 'var(--hub-plum-dot)')
+  assert.strictEqual(accentForSource({ sourceId: 'missing', sources }).dot, 'var(--hub-blue-dot)')
+})
 
 describe('resolveTargetCalendarId', () => {
   it('prefers the first active Google calendar over Local', () => {

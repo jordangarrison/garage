@@ -2,7 +2,8 @@ import { Router } from '@effect/ui'
 import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing'
 import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
-import type { CalendarMember, UpdateSource } from '@garage/calendar'
+import { localSourceId } from '@garage/calendar'
+import type { CalendarMember, CalendarSourceSummary } from '@garage/calendar'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -25,7 +26,14 @@ it('builds trimmed member writes and keeps the existing palette accent when edit
 })
 
 it('distinguishes local, paused, and synced calendar sources', () => {
-  const source = { id: 'sample', name: 'Example source', isActive: true, lastSyncAt: null, ownerMemberId: null }
+  const source = {
+    id: 'sample',
+    name: 'Example source',
+    isActive: true,
+    lastSyncAt: null,
+    ownerMemberId: null,
+    colorToken: 'blue',
+  }
   assert.strictEqual(calendarSourceStatus({ ...source, provider: 'local' }), 'On this Hub')
   assert.strictEqual(calendarSourceStatus({ ...source, provider: 'google', isActive: false }), 'Paused')
   assert.strictEqual(calendarSourceStatus({ ...source, provider: 'google' }), 'Not synced yet')
@@ -39,10 +47,21 @@ it.effect('edits members and display settings from /settings and syncs calendar 
         let member = Option.none<CalendarMember>()
         let settings = defaultHubSettings
         let lastSyncAt = Option.none<number>()
-        let source: Option.Option<UpdateSource> = Option.some({
-          id: 'sample-source',
+        let local: CalendarSourceSummary = {
+          id: localSourceId,
+          name: 'Local',
+          provider: 'local',
           isActive: true,
+          lastSyncAt: null,
           ownerMemberId: null,
+          colorToken: 'blue',
+        }
+        let source = Option.some<CalendarSourceSummary>({
+          ...local,
+          id: 'sample-source',
+          name: 'Example source',
+          provider: 'google',
+          colorToken: 'ochre',
         })
         return {
           'hub.bootstrap': () =>
@@ -78,19 +97,19 @@ it.effect('edits members and display settings from /settings and syncs calendar 
               return settings
             }),
           'calendar.listSources': () =>
-            Effect.sync(() =>
-              Option.toArray(
-                Option.map(source, (settings) => ({
-                  ...settings,
-                  name: 'Example source',
-                  provider: 'google' as const,
-                  lastSyncAt: Option.getOrNull(lastSyncAt),
-                }))
-              )
-            ),
+            Effect.sync(() => [
+              local,
+              ...Option.toArray(
+                Option.map(source, (saved) => ({ ...saved, lastSyncAt: Option.getOrNull(lastSyncAt) }))
+              ),
+            ]),
           'calendar.updateSource': (write) =>
             Effect.sync(() => {
-              source = Option.some(write)
+              if (write.id === local.id) {
+                local = { ...local, colorToken: write.colorToken ?? local.colorToken }
+                return
+              }
+              source = Option.map(source, (saved) => ({ ...saved, ...write }))
             }),
           'calendar.disconnectSource': ({ id }) =>
             Effect.sync(() => {
@@ -131,6 +150,13 @@ it.effect('edits members and display settings from /settings and syncs calendar 
     const assignment = HtmlLocator.role('combobox', { name: 'Family member for Example source' })
     yield* play.change(assignment, 'sample-member')
     yield* play.expect(assignment).toHaveValue('sample-member')
+    const localPlum = HtmlLocator.role('button', { name: 'Set Local event color to Plum' })
+    const googleGreen = HtmlLocator.role('button', { name: 'Set Example source event color to Sage green' })
+    yield* play.click(localPlum)
+    yield* play.click(googleGreen)
+    yield* play.expect(localPlum).toHaveAttribute('aria-pressed', 'true')
+    yield* play.expect(googleGreen).toHaveAttribute('aria-pressed', 'true')
+    yield* play.expect(assignment).toHaveValue('sample-member')
     yield* play.click(HtmlLocator.role('button', { name: 'Edit Member 1' }))
     yield* play.expect(name).toHaveValue('Member 1')
     yield* play.type(name, 'Member 2')
@@ -156,6 +182,7 @@ it.effect('edits members and display settings from /settings and syncs calendar 
     yield* play.expect(Locator.text('Synced 1 source', { exact: true })).toHaveCount(1)
     yield* play.change(HtmlLocator.role('checkbox', { name: 'Sync Example source' }), { checked: false })
     yield* play.expect(Locator.text('Paused', { exact: true })).toHaveCount(1)
+    yield* play.expect(googleGreen).toHaveAttribute('aria-pressed', 'true')
     yield* play.click(HtmlLocator.role('button', { name: 'Disconnect Example source' }))
     yield* play.click('Confirm Disconnect')
     yield* play.expect(Locator.text('Calendar disconnected.', { exact: true })).toHaveCount(1)

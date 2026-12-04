@@ -8,7 +8,7 @@ import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListEvents } from '../api.js'
+import { GetBootstrap, ListEvents, ListSources } from '../api.js'
 import {
   MILLIS_PER_DAY,
   addDaysIso,
@@ -19,13 +19,14 @@ import {
   nextDaysIso,
   utcMidnightMs,
 } from '../calendar-math.js'
+import { accentForSource } from '../calendar-source.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { EventModal, EventModalEvents } from '../components/EventModal.js'
 import { InkScratchpad } from '../components/InkScratchpad.js'
+import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { PinnedChecklists } from '../components/PinnedChecklists.js'
 import { AppRoute } from '../routes.js'
 import { EffectiveTheme, ThemeEvents, ThemePreference } from '../theme.js'
-import { memberAccentForToken, primaryAccentForEvent, resolveEventMembers } from '../view-helpers.js'
 
 export const HomePageMessage = UiSchema.TaggedEnum({
   AppearanceChanged: { preference: ThemePreference },
@@ -67,6 +68,7 @@ export const HomePage = Html.component({
       query: ListEvents,
       args: ({ props }) => homeRange(props.todayIso),
     },
+    sources: { query: ListSources, args: () => ({}) },
   },
 }).make({
   init: () => ({
@@ -85,6 +87,7 @@ export const HomePage = Html.component({
     const offsetMinutes = h.props.offsetMinutes
     const bootstrap = Predicate.isTagged(h.queries.bootstrap, 'Success') ? h.queries.bootstrap.value : undefined
     const members = bootstrap?.members ?? []
+    const sources = Predicate.isTagged(h.queries.sources, 'Success') ? h.queries.sources.value : []
     const events = Match.valueTags(h.queries.events, {
       Initial: () => [],
       Failure: () => [],
@@ -222,13 +225,12 @@ export const HomePage = Html.component({
                     )
                 : h.ul.class('flex flex-col gap-2.5').children(
                     Arr.map(todayEvents, (event) => {
-                      const accent = primaryAccentForEvent({ event, members })
-                      const eventMembers = resolveEventMembers({ event, members })
+                      const accent = accentForSource({ sourceId: event.sourceId, sources })
                       return h.li.key(event.id).children(
                         h.button
                           .attr('type', 'button')
                           .class(
-                            'touch-target flex w-full items-start justify-between gap-3 rounded-xl border border-rule bg-canvas px-4 py-3 text-left hover:border-rule-strong hover:bg-paper'
+                            'touch-target flex w-full flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-xl border border-rule bg-canvas px-4 py-3 text-left hover:border-rule-strong hover:bg-paper'
                           )
                           .style({ borderLeftWidth: '4px', borderLeftColor: accent.dot })
                           .on('click', HomePageMessage.OpenedEditEvent({ event }))
@@ -243,19 +245,7 @@ export const HomePage = Html.component({
                                 Str.isNonEmpty(event.location) &&
                                   h.span.class('text-xs text-muted').children(event.location)
                               ),
-                            h.div.class('flex shrink-0 items-center gap-1.5 pt-0.5').children(
-                              Arr.map(eventMembers, (member) => {
-                                const memberAccent = memberAccentForToken(member.colorToken)
-                                return h.span
-                                  .key(member.id)
-                                  .class('rounded-full px-2.5 py-0.5 text-xs font-medium')
-                                  .style({
-                                    backgroundColor: memberAccent.background,
-                                    color: memberAccent.foreground,
-                                  })
-                                  .children(member.displayName)
-                              })
-                            )
+                            renderMemberAvatars({ h, event, members })
                           )
                       )
                     })
@@ -295,22 +285,24 @@ export const HomePage = Html.component({
                         Arr.length(dayEvents) === 0
                           ? h.span.class('text-xs text-muted').children('Open day')
                           : Arr.map(dayEvents, (event) => {
-                              const accent = primaryAccentForEvent({ event, members })
+                              const accent = accentForSource({ sourceId: event.sourceId, sources })
                               return h.button
                                 .key(event.id)
                                 .attr('type', 'button')
                                 .class(
-                                  'touch-target inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-xs font-medium'
+                                  'touch-target inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border px-3 py-1.5 text-left text-xs font-medium'
                                 )
                                 .style({
                                   backgroundColor: accent.background,
                                   borderColor: accent.border,
+                                  borderLeftWidth: '3px',
+                                  borderLeftColor: accent.dot,
                                   color: accent.foreground,
                                 })
                                 .on('click', HomePageMessage.OpenedEditEvent({ event }))
                                 .children(
-                                  h.span.class('h-2 w-2 shrink-0 rounded-full').style({ backgroundColor: accent.dot }),
-                                  h.span.children(event.title)
+                                  h.span.class('min-w-0 break-words').children(event.title),
+                                  renderMemberAvatars({ h, event, members })
                                 )
                             })
                       ),

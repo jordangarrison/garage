@@ -234,7 +234,8 @@ it.effect('checks OAuth state, encrypts tokens, syncs the primary source, and wr
     assert.isNotNull(primary.lastSyncAt)
     assert.isFalse(secondary.isActive)
     assert.isNull(secondary.lastSyncAt)
-    assert.hasAllKeys(primary, ['id', 'name', 'provider', 'isActive', 'lastSyncAt', 'ownerMemberId'])
+    assert.hasAllKeys(primary, ['id', 'name', 'provider', 'isActive', 'lastSyncAt', 'ownerMemberId', 'colorToken'])
+    assert.equal(primary.colorToken, 'ochre')
     assert.notInclude(primary.id, 'test-primary')
     const cipher = yield* TokenCipher.pipe(Effect.provide(cipherLayer))
     yield* Effect.forEach(
@@ -270,9 +271,19 @@ it.effect('checks OAuth state, encrypts tokens, syncs the primary source, and wr
     assert.equal(deleted._tag, 'CalendarNotFoundError')
 
     const local = yield* rpc('calendar.createEvent', newEvent)
-    yield* rpc('calendar.updateSource', { id: primary.id, isActive: false, ownerMemberId: 'test-member' })
+    yield* rpc('calendar.updateSource', {
+      id: primary.id,
+      isActive: false,
+      ownerMemberId: 'test-member',
+      colorToken: 'green',
+    })
     const updatedSources = yield* rpc('calendar.listSources', undefined)
-    assert.deepInclude(updatedSources, { ...primary, isActive: false, ownerMemberId: 'test-member' })
+    assert.deepInclude(updatedSources, {
+      ...primary,
+      isActive: false,
+      ownerMemberId: 'test-member',
+      colorToken: 'green',
+    })
     const paused = yield* rpc('calendar.listEvents', range)
     assert.deepEqual(paused, [local])
     yield* rpc('calendar.disconnectSource', { id: primary.id })

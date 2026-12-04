@@ -5,7 +5,15 @@ import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { BootstrapTag, CalendarEventsTag, ChecklistWeekTag, ChecklistsTag, DayNotesTag, HubApi } from './api.js'
+import {
+  BootstrapTag,
+  CalendarEventsTag,
+  CalendarSourcesTag,
+  ChecklistWeekTag,
+  ChecklistsTag,
+  DayNotesTag,
+  HubApi,
+} from './api.js'
 import { HubChangeEvent } from './rpc.js'
 
 export class InvalidateHubQueries extends Command.Service<InvalidateHubQueries>()('hub/InvalidateQueries', {
@@ -14,7 +22,7 @@ export class InvalidateHubQueries extends Command.Service<InvalidateHubQueries>(
   mode: 'queue',
   invalidates: ({ scope }) =>
     Match.value(scope).pipe(
-      Match.when('calendar', () => [CalendarEventsTag]),
+      Match.when('calendar', () => [CalendarEventsTag, CalendarSourcesTag]),
       Match.when('dayNote', () => [DayNotesTag]),
       Match.when('checklists', () => [ChecklistsTag, ChecklistWeekTag]),
       Match.when('household', () => [BootstrapTag]),

@@ -16,7 +16,7 @@ import {
   localCalendarLabel,
   resolveTargetCalendarId,
 } from '../calendar-source.js'
-import { memberAccentForToken, toggleStringInList } from '../view-helpers.js'
+import { accentForToken, toggleStringInList } from '../view-helpers.js'
 
 export const EventModalMessage = UiSchema.TaggedEnum({
   UpdatedSource: { value: Schema.String },
@@ -391,7 +391,7 @@ export const EventModal = Html.component({
                   h.div.class('flex flex-wrap gap-2').children(
                     Arr.map(h.props.members, (member) => {
                       const selected = Arr.contains(model.memberIds, member.id)
-                      const accent = memberAccentForToken(member.colorToken)
+                      const accent = accentForToken(member.colorToken)
                       return h.button
                         .key(member.id)
                         .attr('type', 'button')

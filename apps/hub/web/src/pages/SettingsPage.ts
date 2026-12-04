@@ -28,7 +28,7 @@ import {
   MemberDraft,
 } from '../settings-helpers.js'
 import { EffectiveTheme, ThemeEvents, ThemePreference, themeLabels } from '../theme.js'
-import { memberAccentForToken, syncSummary } from '../view-helpers.js'
+import { accentForToken, syncSummary } from '../view-helpers.js'
 
 const DisplayForm = HubSettings.mapFields((fields) => ({ ...fields, hubTitle: Schema.String }))
 const DisplayDraft = DisplayForm.mapFields((fields) => ({
@@ -311,7 +311,7 @@ export const SettingsPage = Html.component({
                         .children(
                           h.span
                             .class('size-3 shrink-0 rounded-full')
-                            .style({ backgroundColor: memberAccentForToken(member.colorToken).dot }),
+                            .style({ backgroundColor: accentForToken(member.colorToken).dot }),
                           member.displayName
                         ),
                       confirmingId === member.id
@@ -368,7 +368,7 @@ export const SettingsPage = Html.component({
                 h.legend.class('mb-1.5').children('Color'),
                 h.div.class('flex flex-wrap gap-2').children(
                   Arr.map(MemberColorToken.literals, (colorToken) => {
-                    const accent = memberAccentForToken(colorToken)
+                    const accent = accentForToken(colorToken)
                     const selected = model.member.colorToken === colorToken
                     return h.button
                       .key(colorToken)
@@ -507,6 +507,44 @@ export const SettingsPage = Html.component({
                             h.span
                               .class('rounded-full bg-surface px-3 py-1 text-xs font-medium')
                               .children(calendarSourceStatus(source))
+                          ),
+                        h.div
+                          .attr('role', 'group')
+                          .attr('aria-label', `Event color for ${source.name}`)
+                          .class('flex flex-wrap items-center gap-x-2 gap-y-1')
+                          .children(
+                            h.span.class('text-xs font-medium text-secondary').children('Event color'),
+                            Arr.map(MemberColorToken.literals, (colorToken) => {
+                              const label = memberColorLabels[colorToken]
+                              const selected = source.colorToken === colorToken
+                              return h.button
+                                .key(colorToken)
+                                .attr('type', 'button')
+                                .attr('title', label)
+                                .attr('aria-label', `Set ${source.name} event color to ${label}`)
+                                .attr('aria-pressed', selected ? 'true' : 'false')
+                                .class(
+                                  'inline-flex size-8 items-center justify-center rounded-md border hover:bg-surface disabled:opacity-60',
+                                  selected ? 'border-rule-strong bg-surface' : 'border-transparent'
+                                )
+                                .disabled(sourceBusy)
+                                .on(
+                                  'click',
+                                  Message.UpdateSource({
+                                    source: {
+                                      id: source.id,
+                                      isActive: source.isActive,
+                                      ownerMemberId: source.ownerMemberId,
+                                      colorToken,
+                                    },
+                                  })
+                                )
+                                .children(
+                                  h.span.class('h-4 w-2 rounded-sm').style({
+                                    backgroundColor: accentForToken(colorToken).dot,
+                                  })
+                                )
+                            })
                           ),
                         source.provider === 'google' &&
                           h.div.class('flex flex-wrap items-end gap-3').children(

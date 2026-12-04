@@ -24,7 +24,7 @@ it.effect('live updates refetch only the affected queries, including after the s
     const publish = (update: Option.Option<typeof HubChangeEvent.Type>) =>
       Queue.offer(updates, update).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(TestHost.settle))
     const subscribed = yield* Queue.unbounded<void>()
-    const initial = { bootstrap: 0, calendar: 0, dayNote: 0, checklists: 0, checklistWeek: 0 }
+    const initial = { bootstrap: 0, calendar: 0, sources: 0, dayNote: 0, checklists: 0, checklistWeek: 0 }
     const calls = yield* Ref.make(initial)
     const count = (name: keyof typeof initial) =>
       Ref.update(calls, (current) => ({ ...current, [name]: current[name] + 1 }))
@@ -52,6 +52,7 @@ it.effect('live updates refetch only the affected queries, including after the s
             }))
           ),
         'calendar.listEvents': () => count('calendar').pipe(Effect.as([])),
+        'calendar.listSources': () => count('sources').pipe(Effect.as([])),
         'calendar.getDayNote': () => count('dayNote').pipe(Effect.as(null)),
         'checklists.list': () => count('checklists').pipe(Effect.as([pinned])),
         'checklists.getWeek': ({ id, weekStartIso }) =>
@@ -81,21 +82,22 @@ it.effect('live updates refetch only the affected queries, including after the s
         )
       yield* TestHost.settle
       yield* Queue.take(subscribed)
-      const baseline = { bootstrap: 1, calendar: 1, dayNote: 1, checklists: 1, checklistWeek: 1 }
+      const baseline = { bootstrap: 1, calendar: 1, sources: 1, dayNote: 1, checklists: 1, checklistWeek: 1 }
       yield* expectCalls(baseline)
       assert.include(root.text(), 'Original Hub')
 
       yield* publish(Option.some({ scope: 'calendar', atMs: 100 }))
-      yield* expectCalls({ ...baseline, calendar: 2 })
+      const calendarRefreshed = { ...baseline, calendar: 2, sources: 2 }
+      yield* expectCalls(calendarRefreshed)
 
       yield* publish(Option.some({ scope: 'dayNote', atMs: 200 }))
-      yield* expectCalls({ ...baseline, calendar: 2, dayNote: 2 })
+      yield* expectCalls({ ...calendarRefreshed, dayNote: 2 })
 
       yield* publish(Option.none())
       yield* TestClock.adjust('1 second')
       yield* Queue.take(subscribed)
       yield* publish(Option.some({ scope: 'checklists', atMs: 300 }))
-      const refreshed = { ...baseline, calendar: 2, dayNote: 2, checklists: 2, checklistWeek: 2 }
+      const refreshed = { ...calendarRefreshed, dayNote: 2, checklists: 2, checklistWeek: 2 }
       yield* expectCalls(refreshed)
 
       yield* publish(Option.some({ scope: 'household', atMs: 400 }))

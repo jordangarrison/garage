@@ -23,20 +23,14 @@ import {
   parseDateIso,
   weekDaysIso,
 } from '../calendar-math.js'
-import { calendarSourceOptionLabelForId } from '../calendar-source.js'
+import { accentForSource, calendarSourceOptionLabelForId } from '../calendar-source.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { EventModal, EventModalEvents } from '../components/EventModal.js'
 import { InkScratchpad } from '../components/InkScratchpad.js'
+import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { AppRoute, CalendarViewMode } from '../routes.js'
 import { EffectiveTheme, ThemeEvents, ThemePreference } from '../theme.js'
-import {
-  filterEventsByMembers,
-  memberAccentForToken,
-  primaryAccentForEvent,
-  resolveEventMembers,
-  toggleStringInList,
-  syncSummary,
-} from '../view-helpers.js'
+import { filterEventsByMembers, accentForToken, toggleStringInList, syncSummary } from '../view-helpers.js'
 
 const WEEKDAY_LABELS: ReadonlyArray<string> = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -230,7 +224,7 @@ export const CalendarPage = Html.component({
         .children(label)
 
     const renderEventChip = (event: CalendarEvent) => {
-      const accent = primaryAccentForEvent({ event, members })
+      const accent = accentForSource({ sourceId: event.sourceId, sources })
       return h.button
         .key(event.id)
         .attr('type', 'button')
@@ -248,7 +242,8 @@ export const CalendarPage = Html.component({
         .children(
           h.span.class('line-clamp-2 text-xs font-semibold leading-snug text-ink').children(event.title),
           sourceTag(event),
-          h.span.class('font-mono-tabular text-[11px] opacity-85').children(formatTimeRange({ event, offsetMinutes }))
+          h.span.class('font-mono-tabular text-[11px] opacity-85').children(formatTimeRange({ event, offsetMinutes })),
+          renderMemberAvatars({ h, event, members })
         )
     }
 
@@ -337,7 +332,7 @@ export const CalendarPage = Html.component({
                 ),
                 h.div.class('flex flex-col gap-1').children(
                   Arr.map(Arr.take(dayEvents, 3), (event) => {
-                    const accent = primaryAccentForEvent({ event, members })
+                    const accent = accentForSource({ sourceId: event.sourceId, sources })
                     return h.button
                       .key(event.id)
                       .attr('type', 'button')
@@ -348,17 +343,19 @@ export const CalendarPage = Html.component({
                           : undefined
                       )
                       .class(
-                        'touch-target flex w-full items-center gap-1.5 truncate rounded-md border px-2 py-1 text-left text-xs font-medium'
+                        'touch-target flex w-full min-w-0 flex-col items-start justify-center gap-0.5 rounded-md border px-1 py-1 text-left text-xs font-medium sm:px-2'
                       )
                       .style({
                         backgroundColor: accent.background,
                         borderColor: accent.border,
+                        borderLeftWidth: '3px',
+                        borderLeftColor: accent.dot,
                         color: accent.foreground,
                       })
                       .on('click', CalendarPageMessage.OpenedEditEvent({ event }))
                       .children(
-                        h.span.class('h-2 w-2 shrink-0 rounded-full').style({ backgroundColor: accent.dot }),
-                        h.span.class('truncate').children(event.title)
+                        h.span.class('max-w-full truncate').children(event.title),
+                        renderMemberAvatars({ h, event, members })
                       )
                   }),
                   Arr.length(dayEvents) > 3 &&
@@ -397,8 +394,7 @@ export const CalendarPage = Html.component({
                   .children('Nothing scheduled for this day.')
               : h.ul.class('flex flex-col gap-3').children(
                   Arr.map(dayEvents, (event) => {
-                    const accent = primaryAccentForEvent({ event, members })
-                    const eventMembers = resolveEventMembers({ event, members })
+                    const accent = accentForSource({ sourceId: event.sourceId, sources })
                     return h.li.key(event.id).children(
                       h.button
                         .attr('type', 'button')
@@ -425,20 +421,7 @@ export const CalendarPage = Html.component({
                             h.span.class('text-xs text-muted').children(`Location: ${event.location}`),
                           Str.isNonEmpty(event.description) &&
                             h.p.class('text-sm text-secondary').children(event.description),
-                          Arr.length(eventMembers) > 0 &&
-                            h.div.class('mt-1 flex flex-wrap gap-1.5').children(
-                              Arr.map(eventMembers, (member) => {
-                                const memberAccent = memberAccentForToken(member.colorToken)
-                                return h.span
-                                  .key(member.id)
-                                  .class('rounded-full px-2.5 py-0.5 text-xs font-medium')
-                                  .style({
-                                    backgroundColor: memberAccent.background,
-                                    color: memberAccent.foreground,
-                                  })
-                                  .children(member.displayName)
-                              })
-                            )
+                          renderMemberAvatars({ h, event, members })
                         )
                     )
                   })
@@ -578,7 +561,7 @@ export const CalendarPage = Html.component({
                 .children('All Members'),
               Arr.map(members, (member) => {
                 const active = Arr.contains(model.selectedMemberIds, member.id)
-                const accent = memberAccentForToken(member.colorToken)
+                const accent = accentForToken(member.colorToken)
                 return h.button
                   .key(member.id)
                   .attr('type', 'button')

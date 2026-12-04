@@ -30,7 +30,7 @@ export const memberColorForToken = (colorToken: string): MemberColor => {
   return Option.getOrElse(Arr.get(palette, index), () => 'blue')
 }
 
-export const memberAccentForToken = (colorToken: string) => {
+export const accentForToken = (colorToken: string) => {
   const pigment = `--hub-${memberColorForToken(colorToken)}`
   return {
     dot: `var(${pigment}-dot)`,
@@ -69,23 +69,13 @@ export const resolveEventMembers = (input: {
 }): ReadonlyArray<CalendarMember> =>
   Arr.filter(input.members, (member) => Arr.contains(input.event.memberIds, member.id))
 
-export const primaryAccentForEvent = (input: {
-  readonly event: CalendarEvent
-  readonly members: ReadonlyArray<CalendarMember>
-}) =>
-  Arr.head(resolveEventMembers(input)).pipe(
-    Option.map((member) => memberAccentForToken(member.colorToken)),
-    Option.getOrElse(() => memberAccentForToken('blue'))
-  )
-
 export const syncSummary = ({ syncedSources, skippedSources }: TriggerSyncResponse): string =>
   `Synced ${String(syncedSources)} ${syncedSources === 1 ? 'source' : 'sources'}${
     skippedSources > 0 ? ` (${String(skippedSources)} skipped)` : ''
   }`
 
-export const memberInitials = (displayName: string): string => {
-  const words = Arr.filter(Str.split(' ')(Str.trim(displayName)), Str.isNonEmpty)
-  const letters = Arr.map(Arr.take(words, 2), (word) => Str.toUpperCase(Str.slice(0, 1)(word)))
-  const joined = Arr.join(letters, '')
-  return Str.isNonEmpty(joined) ? joined : '?'
-}
+export const memberInitial = (displayName: string): string =>
+  Str.match(/\p{L}\p{M}*/u)(displayName).pipe(
+    Option.map(([letter]) => Str.toUpperCase(letter)),
+    Option.getOrElse(() => '?')
+  )

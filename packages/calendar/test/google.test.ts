@@ -16,6 +16,7 @@ const configured = {
   syncToken: 'cursor-expired',
   lastSyncAt: null,
   ownerMemberId: null,
+  colorToken: 'ochre',
 } satisfies CalendarSource
 
 const fakeHttp = HttpClient.make((request, url) =>
