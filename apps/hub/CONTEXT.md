@@ -19,9 +19,11 @@ routing. The web app owns navigation and presentation. It uses the same-origin
 both route prefixes in development. A packaged Hub can serve the built web app
 from the server.
 
-MCP clients use Streamable HTTP at `POST /mcp` with the request-scoped
-`2026-07-28` protocol. This endpoint does not support older, session-based MCP
-revisions. It exposes Calendar, Checklist, and read-only Household tools.
+MCP clients use Streamable HTTP at `POST /mcp`. The endpoint accepts the
+stateless `2026-07-28` protocol and the session-based `2025-11-25`,
+`2025-06-18`, and `2025-03-26` protocols. The root `.mcp.json` points a local
+client at `http://127.0.0.1:3000/mcp`. It exposes Calendar, Checklist, and
+read-only Household tools.
 Calendar and Checklist mutations publish changes on the same bus as RPC, so
 connected Wall Boards and other web clients can refresh.
 

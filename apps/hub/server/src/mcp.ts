@@ -67,11 +67,11 @@ export const hubMcpRoutes = ({
   bus: HubEventBus['Service']
   token: Option.Option<Redacted.Redacted<string>>
 }) =>
-  McpServer.layerHttpRequestScoped({
+  McpServer.layerHttp({
     name: 'garage-hub',
     version: '0.1.0',
     path: '/mcp',
-    protocols: [McpProtocol.v2026_07_28],
+    protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
     registrations: Layer.mergeAll(
       calendarMcpTools({ onChange: bus.publish }),
       checklistMcpTools({ onChange: () => bus.publish('checklists') }),

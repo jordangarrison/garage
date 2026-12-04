@@ -224,6 +224,100 @@ it.effect('requires the configured bearer token on MCP routes only', () =>
   })
 )
 
+const sessionProtocol = '2025-11-25'
+
+const postMcp = (
+  send: Effect.Success<ReturnType<typeof makeClient>>['send'],
+  message: Schema.Json,
+  headers?: Record<string, string>
+) =>
+  Schema.encodeEffect(Schema.fromJsonString(Schema.Json))(message).pipe(
+    Effect.flatMap((body) =>
+      send('/mcp', {
+        method: 'POST',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+          ...headers,
+        },
+        body,
+      })
+    )
+  )
+
+it.effect('completes a 2025-11-25 session handshake and calls get_hub_settings', () =>
+  Effect.gen(function* () {
+    const token = 'example-session-token'
+    const { mcpToken } = yield* hubConfig.parse(ConfigProvider.fromUnknown({ HUB_MCP_TOKEN: token }))
+    const { send } = yield* makeClient({ mcpToken })
+    const authorization = `Bearer ${token}`
+    const initialize = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: sessionProtocol,
+        capabilities: {},
+        clientInfo: { name: 'garage-test', version: '0.0.0' },
+      },
+    }
+
+    const missing = yield* postMcp(send, initialize)
+    assert.strictEqual(missing.status, 401)
+    assert.strictEqual(missing.headers.get('www-authenticate'), 'Bearer')
+
+    const opened = yield* postMcp(send, initialize, { authorization })
+    const openedBody = yield* readJson(
+      opened,
+      Schema.Struct({
+        result: Schema.Struct({
+          protocolVersion: Schema.Literal(sessionProtocol),
+          serverInfo: Schema.Struct({ name: Schema.Literal('garage-hub') }),
+        }),
+      })
+    )
+    assert.strictEqual(openedBody.result.protocolVersion, sessionProtocol)
+    const sessionId = opened.headers.get('mcp-session-id') ?? ''
+    assert.notStrictEqual(sessionId, '')
+
+    const initialized = yield* postMcp(
+      send,
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { authorization, 'mcp-session-id': sessionId, 'mcp-protocol-version': sessionProtocol }
+    )
+    assert.strictEqual(initialized.status, 202)
+
+    const listed = yield* postMcp(
+      send,
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { authorization, 'mcp-session-id': sessionId, 'mcp-protocol-version': sessionProtocol }
+    )
+    const { result: tools } = yield* readJson(listed, DiscoveredTools)
+    assert.include(
+      Arr.map(tools.tools, ({ name }) => name),
+      'get_hub_settings'
+    )
+
+    const called = yield* postMcp(
+      send,
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'get_hub_settings', arguments: {} },
+      },
+      { authorization, 'mcp-session-id': sessionId, 'mcp-protocol-version': sessionProtocol }
+    )
+    const { result } = yield* readJson(
+      called,
+      Schema.Struct({
+        result: Schema.Struct({ isError: Schema.Literal(false), structuredContent: HubSettings }),
+      })
+    )
+    assert.deepEqual(result.structuredContent, defaultHubSettings)
+  })
+)
+
 it.effect('rejects cross-origin requests and unexpected tool parameters', () =>
   Effect.gen(function* () {
     const { request } = yield* makeClient()
