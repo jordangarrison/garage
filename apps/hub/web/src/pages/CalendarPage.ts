@@ -192,17 +192,23 @@ export const CalendarPage = Html.component({
       Success: ({ value }) => value,
     })
     const showSourceTags = Arr.length(sources) > 1
-    const sourceTag = (event: CalendarEvent) => {
+    const sourceLabelFor = (event: CalendarEvent) =>
+      calendarSourceOptionLabelForId({ sourceId: event.sourceId, sources })
+    const compactSourceLabel = (event: CalendarEvent) =>
+      Arr.findFirst(sources, (source) => source.id === event.sourceId).pipe(
+        Option.map((source) => source.name),
+        Option.getOrElse(() => sourceLabelFor(event))
+      )
+    const daySourceBadge = (event: CalendarEvent) => {
       if (!showSourceTags) {
         return false
       }
-      const label = calendarSourceOptionLabelForId({ sourceId: event.sourceId, sources })
       return h.span
-        .attr('title', label)
+        .attr('title', sourceLabelFor(event))
         .class(
-          'inline-flex max-w-full truncate rounded-full bg-paper px-1.5 py-0.5 text-[10px] font-medium text-secondary'
+          'block max-w-full min-w-0 truncate rounded-full bg-paper px-1.5 py-0.5 text-[10px] font-medium text-secondary'
         )
-        .children(label)
+        .children(compactSourceLabel(event))
     }
 
     const selectedMemberIds = Arr.filter(model.selectedMemberIds, (id) =>
@@ -231,6 +237,7 @@ export const CalendarPage = Html.component({
         .class(
           'touch-target flex w-full flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left hover:opacity-95'
         )
+        .attr('title', showSourceTags ? sourceLabelFor(event) : undefined)
         .style({
           backgroundColor: accent.background,
           borderColor: accent.border,
@@ -241,7 +248,6 @@ export const CalendarPage = Html.component({
         .on('click', CalendarPageMessage.OpenedEditEvent({ event }))
         .children(
           h.span.class('line-clamp-2 text-xs font-semibold leading-snug text-ink').children(event.title),
-          sourceTag(event),
           h.span.class('font-mono-tabular text-[11px] opacity-85').children(formatTimeRange({ event, offsetMinutes })),
           renderMemberAvatars({ h, event, members })
         )
@@ -409,9 +415,9 @@ export const CalendarPage = Html.component({
                             .children(
                               h.span.class('text-base font-semibold text-ink').children(event.title),
                               h.span
-                                .class('flex flex-wrap items-center gap-2')
+                                .class('flex min-w-0 max-w-full flex-wrap items-center gap-2')
                                 .children(
-                                  sourceTag(event),
+                                  daySourceBadge(event),
                                   h.span
                                     .class('font-mono-tabular text-xs text-secondary')
                                     .children(formatTimeRange({ event, offsetMinutes }))

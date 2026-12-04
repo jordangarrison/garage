@@ -1,6 +1,6 @@
 import { Command, Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
-import { CalendarMember, UpdateSource } from '@garage/calendar'
+import { CalendarMember, CalendarSourceSummary, UpdateSource } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -39,6 +39,12 @@ const DisplayDraft = DisplayForm.mapFields((fields) => ({
   showRemindersOnBoard: Schema.optionalKey(fields.showRemindersOnBoard),
 }))
 const Feedback = Schema.Struct({ message: Schema.String, failed: Schema.Boolean })
+const SourceNameDrafts = Schema.Record(Schema.String, Schema.String)
+
+const withoutSourceNameDraft = (drafts: typeof SourceNameDrafts.Type, id: string) => {
+  const { [id]: _removed, ...rest } = drafts
+  return rest
+}
 
 const Message = UiSchema.TaggedEnum({
   AppearanceChanged: { preference: ThemePreference },
@@ -60,10 +66,12 @@ const Message = UiSchema.TaggedEnum({
   SyncSources: {},
   FinishedSync: { feedback: Feedback },
   UpdateSource: { source: UpdateSource },
+  ChangedSourceName: { id: Schema.String, name: Schema.String },
+  RenameSource: { source: CalendarSourceSummary, name: Schema.String },
   ConfirmDisconnect: { id: Schema.String },
   CancelDisconnect: {},
   DisconnectSource: { id: Schema.String },
-  FinishedSourceWrite: { feedback: Feedback },
+  FinishedSourceWrite: { feedback: Feedback, clearNameDraftId: Schema.NullOr(Schema.String) },
 })
 
 const card = 'paper-card flex flex-col gap-4 p-4 sm:p-6'
@@ -90,6 +98,7 @@ export const SettingsPage = Html.component({
     syncFeedback: Schema.Option(Feedback),
     disconnectId: Schema.Option(Schema.String),
     sourceFeedback: Schema.Option(Feedback),
+    sourceNameDrafts: SourceNameDrafts,
   }),
   message: Message,
   events: ThemeEvents,
@@ -107,6 +116,7 @@ export const SettingsPage = Html.component({
     syncFeedback: Option.none(),
     disconnectId: Option.none(),
     sourceFeedback: Option.none(),
+    sourceNameDrafts: {},
   }),
   update: ($, message) =>
     Message.match(message, {
@@ -184,13 +194,59 @@ export const SettingsPage = Html.component({
           )
         ),
       FinishedSync: ({ feedback }) => $.evolve({ syncFeedback: Option.some(feedback) }),
+      ChangedSourceName: ({ id, name }) =>
+        $.evolve({
+          sourceNameDrafts: { ...$.model.sourceNameDrafts, [id]: name },
+          sourceFeedback: Option.none(),
+        }),
+      RenameSource: ({ source, name }) => {
+        const trimmed = Str.trim(name)
+        if (!Str.isNonEmpty(trimmed)) {
+          return $.evolve({ sourceFeedback: Option.some({ failed: true, message: 'Enter a display name.' }) })
+        }
+        if (trimmed === source.name) {
+          return $.evolve({
+            sourceFeedback: Option.none(),
+            sourceNameDrafts: withoutSourceNameDraft($.model.sourceNameDrafts, source.id),
+          })
+        }
+        return $.evolve({ sourceFeedback: Option.none() }).run(
+          UpdateSourceCommand.make({
+            id: source.id,
+            isActive: source.isActive,
+            ownerMemberId: source.ownerMemberId,
+            name: trimmed,
+          }).pipe(
+            Command.match({
+              onSuccess: () =>
+                Message.FinishedSourceWrite({
+                  feedback: { failed: false, message: 'Calendar source updated.' },
+                  clearNameDraftId: source.id,
+                }),
+              onFailure: (error) =>
+                Message.FinishedSourceWrite({
+                  feedback: { failed: true, message: error.message },
+                  clearNameDraftId: null,
+                }),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        )
+      },
       UpdateSource: ({ source }) =>
         $.evolve({ sourceFeedback: Option.none() }).run(
           UpdateSourceCommand.make(source).pipe(
             Command.match({
               onSuccess: () =>
-                Message.FinishedSourceWrite({ feedback: { failed: false, message: 'Calendar source updated.' } }),
-              onFailure: (error) => Message.FinishedSourceWrite({ feedback: { failed: true, message: error.message } }),
+                Message.FinishedSourceWrite({
+                  feedback: { failed: false, message: 'Calendar source updated.' },
+                  clearNameDraftId: null,
+                }),
+              onFailure: (error) =>
+                Message.FinishedSourceWrite({
+                  feedback: { failed: true, message: error.message },
+                  clearNameDraftId: null,
+                }),
             }),
             Command.afterRefetch('5 seconds')
           )
@@ -202,14 +258,28 @@ export const SettingsPage = Html.component({
           DisconnectSourceCommand.make({ id }).pipe(
             Command.match({
               onSuccess: () =>
-                Message.FinishedSourceWrite({ feedback: { failed: false, message: 'Calendar disconnected.' } }),
-              onFailure: (error) => Message.FinishedSourceWrite({ feedback: { failed: true, message: error.message } }),
+                Message.FinishedSourceWrite({
+                  feedback: { failed: false, message: 'Calendar disconnected.' },
+                  clearNameDraftId: null,
+                }),
+              onFailure: (error) =>
+                Message.FinishedSourceWrite({
+                  feedback: { failed: true, message: error.message },
+                  clearNameDraftId: null,
+                }),
             }),
             Command.afterRefetch('5 seconds')
           )
         ),
-      FinishedSourceWrite: ({ feedback }) =>
-        $.evolve({ sourceFeedback: Option.some(feedback), disconnectId: Option.none() }),
+      FinishedSourceWrite: ({ feedback, clearNameDraftId }) =>
+        $.evolve({
+          sourceFeedback: Option.some(feedback),
+          disconnectId: Option.none(),
+          sourceNameDrafts:
+            clearNameDraftId === null
+              ? $.model.sourceNameDrafts
+              : withoutSourceNameDraft($.model.sourceNameDrafts, clearNameDraftId),
+        }),
     }),
   head: () => [Head.title('Settings')],
   view: (h, model) => {
@@ -503,10 +573,42 @@ export const SettingsPage = Html.component({
                         h.div
                           .class('flex flex-wrap items-center justify-between gap-2')
                           .children(
-                            h.span.class('font-semibold').children(source.name),
+                            h.span
+                              .class('min-w-0 truncate font-semibold')
+                              .attr('title', source.name)
+                              .children(source.name),
                             h.span
                               .class('rounded-full bg-surface px-3 py-1 text-xs font-medium')
                               .children(calendarSourceStatus(source))
+                          ),
+                        h.form
+                          .class('flex min-w-0 flex-wrap items-end gap-2')
+                          .on(
+                            'submit',
+                            Message.RenameSource({
+                              source,
+                              name: model.sourceNameDrafts[source.id] ?? source.name,
+                            }),
+                            { preventDefault: true }
+                          )
+                          .children(
+                            h.label.class('grid min-w-0 flex-1 gap-1').children(
+                              h.span.class('text-xs font-medium text-secondary').children('Display name'),
+                              h.input
+                                .attr('type', 'text')
+                                .attr('aria-label', `Display name for ${source.name}`)
+                                .attr('autocomplete', 'off')
+                                .class(field)
+                                .value(model.sourceNameDrafts[source.id] ?? source.name)
+                                .disabled(sourceBusy)
+                                .on('input', ({ value }) => Message.ChangedSourceName({ id: source.id, name: value }))
+                            ),
+                            h.button
+                              .attr('type', 'submit')
+                              .attr('aria-label', `Rename ${source.name}`)
+                              .class(button)
+                              .disabled(sourceBusy)
+                              .children('Rename')
                           ),
                         h.div
                           .attr('role', 'group')

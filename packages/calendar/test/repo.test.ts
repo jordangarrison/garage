@@ -18,7 +18,7 @@ import {
   localSourceId,
   seedDemoCalendar,
 } from '../src/index.js'
-import { event, repoLayer } from './fixtures.js'
+import { event, repoLayer, source } from './fixtures.js'
 
 it.effect('migrates older sources and keeps their tokens and custom colors on restart', () =>
   Effect.gen(function* () {
@@ -140,6 +140,29 @@ it.effect('rejects invalid UTC all-day intervals and saves a day note with ink',
     const invalidEvent = yield* Effect.flip(repo.createEvent({ ...event, allDay: true }))
     assert.instanceOf(invalidDate, CalendarValidationError)
     assert.instanceOf(invalidEvent, CalendarValidationError)
+  }).pipe(Effect.provide(repoLayer))
+)
+
+it.effect('renames a calendar and keeps that name when the same Google calendar reconnects', () =>
+  Effect.gen(function* () {
+    const repo = yield* CalendarRepo
+    yield* repo.upsertGoogleSource({ ...source, name: 'Remote summary' })
+    yield* repo.updateSource({ id: source.id, isActive: true, ownerMemberId: null, name: 'Family' })
+    yield* repo.updateSource({ id: localSourceId, isActive: false, ownerMemberId: null, name: 'Home' })
+    yield* repo.upsertGoogleSource({ ...source, name: 'Remote summary', isActive: false })
+    const renamed = yield* repo.listSources()
+    const google = yield* Effect.fromOption(Arr.findFirst(renamed, ({ id }) => id === source.id))
+    const local = yield* Effect.fromOption(Arr.findFirst(renamed, ({ id }) => id === localSourceId))
+    assert.include(google, { name: 'Family', isActive: false })
+    assert.include(local, { name: 'Home', isActive: true })
+    yield* repo.upsertGoogleSource({
+      ...source,
+      name: 'Other calendar',
+      externalCalendarId: 'other-calendar',
+    })
+    const replaced = yield* repo.listSources()
+    const rebound = yield* Effect.fromOption(Arr.findFirst(replaced, ({ id }) => id === source.id))
+    assert.strictEqual(rebound.name, 'Other calendar')
   }).pipe(Effect.provide(repoLayer))
 )
 

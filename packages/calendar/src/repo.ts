@@ -262,13 +262,14 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       isActive,
       ownerMemberId,
       colorToken,
+      name,
     }: UpdateSource) {
-      const update =
-        id === localSourceId && colorToken !== undefined
-          ? sql`UPDATE calendar_sources SET color_token = ${colorToken} WHERE id = ${id} RETURNING id`
-          : sql`UPDATE calendar_sources SET isActive = ${isActive ? 1 : 0}, owner_member_id = ${ownerMemberId},
-              color_token = COALESCE(${colorToken ?? null}, color_token)
-              WHERE id = ${id} AND provider = 'google' RETURNING id`
+      const update = sql`UPDATE calendar_sources SET
+          name = COALESCE(${name ?? null}, name),
+          color_token = COALESCE(${colorToken ?? null}, color_token),
+          isActive = CASE WHEN provider = 'google' THEN ${isActive ? 1 : 0} ELSE isActive END,
+          owner_member_id = CASE WHEN provider = 'google' THEN ${ownerMemberId} ELSE owner_member_id END
+        WHERE id = ${id} RETURNING id`
       yield* update.pipe(
         Effect.mapError(() => storageError('update calendar source')),
         Effect.flatMap(requireUpdatedSource)
@@ -309,7 +310,8 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
             yield* sql`INSERT INTO calendar_sources (id, name, provider, externalCalendarId, isActive, color_token)
           VALUES (${source.id}, ${source.name}, 'google', ${source.externalCalendarId}, ${source.isActive ? 1 : 0},
             ${source.colorToken})
-          ON CONFLICT (id) DO UPDATE SET name = excluded.name,
+          ON CONFLICT (id) DO UPDATE SET
+            name = CASE WHEN externalCalendarId = excluded.externalCalendarId THEN calendar_sources.name ELSE excluded.name END,
             isActive = CASE WHEN ${config.encryptedRefreshToken !== undefined ? 1 : 0} = 1
               AND externalCalendarId = excluded.externalCalendarId THEN isActive ELSE excluded.isActive END,
             syncToken = CASE WHEN externalCalendarId = excluded.externalCalendarId THEN syncToken END,

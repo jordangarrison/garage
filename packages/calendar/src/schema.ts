@@ -99,6 +99,7 @@ export const UpdateSource = Schema.Struct({
   isActive: Schema.Boolean,
   ownerMemberId: Schema.NullOr(Id),
   colorToken: Schema.optionalKey(Schema.NonEmptyString),
+  name: Schema.optionalKey(Schema.NonEmptyString),
 })
 export type UpdateSource = typeof UpdateSource.Type
 export const DayNoteParams = Schema.Struct({ dateIso: DateIso })
