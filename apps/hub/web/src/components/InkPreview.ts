@@ -1,5 +1,5 @@
 import { Canvas, Html } from '@effect/ui/html'
-import type { DayNote } from '@garage/calendar'
+import { DayNote } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -15,15 +15,22 @@ export const renderInkNoteCanvas = <Msg>(input: {
   readonly note: DayNote
   readonly effectiveTheme: typeof EffectiveTheme.Type
   readonly highContrast?: boolean
-  readonly size: 'month' | 'compact' | 'full'
+  readonly size: 'month' | 'day' | 'compact' | 'full'
 }) => {
   const { h, note, size } = input
   const highContrast = input.highContrast ?? false
   const palette = inkPalette({ theme: input.effectiveTheme, eink: highContrast })
+  const small = size === 'month' || size === 'day'
+  const pixelRatio = Match.value(size).pipe(
+    Match.when('day', () => 2),
+    Match.when('month', () => 1),
+    Match.orElse(() => 'auto' as const)
+  )
   return Canvas.view(h, {
     width: INK_SCENE_WIDTH,
     height: INK_SCENE_HEIGHT,
-    pixelRatio: size === 'month' ? 1 : 'auto',
+    // The day card scales this scene down to a short strip. A 2× bitmap keeps the pen colors sharp.
+    pixelRatio,
     shapes: strokesToCanvasShapes({
       ...note,
       activeStroke: [],
@@ -32,13 +39,19 @@ export const renderInkNoteCanvas = <Msg>(input: {
         height: INK_SCENE_HEIGHT,
         ...palette,
         forceMonochrome: highContrast,
-        showGuides: size !== 'month' && palette.showGuides,
-        strokeWidth: size === 'month' ? 6 : palette.strokeWidth,
+        showGuides: !small && palette.showGuides,
+        strokeWidth: small ? 6 : palette.strokeWidth,
       },
     }),
   })
-    .class('ink-scene', size === 'compact' && 'max-h-36 object-contain xl:max-h-48')
-    .style(inkCanvasLayoutStyle)
+    .class(
+      'ink-scene',
+      size === 'compact' && 'max-h-full object-contain',
+      size === 'day' && 'max-h-16 w-full object-contain xl:max-h-24'
+    )
+    .style(
+      size === 'compact' ? { ...inkCanvasLayoutStyle, maxHeight: '100%', objectFit: 'contain' } : inkCanvasLayoutStyle
+    )
     .attr('aria-label', `Handwritten note for ${note.dateIso}`)
     .children('Handwritten day note')
 }
@@ -52,6 +65,7 @@ export const InkPreview = Html.component({
     highContrast: Schema.Boolean,
     effectiveTheme: EffectiveTheme,
     compact: Schema.Boolean,
+    note: Schema.optionalKey(DayNote),
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -66,44 +80,45 @@ export const InkPreview = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const { highContrast, compact } = h.props
-    const noteOption = Match.valueTags(h.queries.note, {
-      Initial: () => Option.none(),
-      Failure: () => Option.none(),
-      Success: ({ value }) => value,
+    // The board already loaded this day's note. Show it while GetDayNote is still catching up.
+    const note = Match.valueTags(h.queries.note, {
+      Initial: () => h.props.note,
+      Failure: () => h.props.note,
+      Success: ({ value }) => Option.getOrUndefined(value),
     })
 
-    return Option.match(noteOption, {
-      onNone: () =>
-        h.div
-          .class(
-            'eink-card flex items-center justify-center rounded-xl border border-dashed border-rule bg-canvas p-3 text-center text-muted',
-            compact ? 'min-h-16 text-sm' : 'min-h-[160px] text-lg'
-          )
-          .children('No ink note pinned for today.'),
-      onSome: (note) => {
-        const hasStrokes = Arr.length(note.strokes) > 0
-        const hasText = Str.isNonEmpty(Str.trim(note.text))
-        return h.div.class('flex flex-col gap-3').children(
-          hasStrokes &&
-            h.div.class('eink-card overflow-hidden rounded-xl border border-rule bg-ink-paper').children(
-              renderInkNoteCanvas({
-                h,
-                note,
-                highContrast,
-                effectiveTheme: h.props.effectiveTheme,
-                size: compact ? 'compact' : 'full',
-              })
-            ),
-          hasText &&
-            h.p
-              .class(
-                'whitespace-pre-wrap break-words text-ink',
-                compact ? 'line-clamp-2 text-sm' : 'text-lg leading-relaxed'
-              )
-              .children(note.text),
-          !hasStrokes && !hasText && h.p.class('text-lg text-muted').children('No ink note pinned for today.')
+    if (note === undefined) {
+      return h.div
+        .class(
+          'eink-card flex items-center justify-center rounded-xl border border-dashed border-rule bg-canvas p-3 text-center text-muted',
+          compact ? 'h-full min-h-16 text-sm' : 'min-h-[160px] text-lg'
         )
-      },
-    })
+        .children('No ink note for this day.')
+    }
+
+    const hasStrokes = Arr.length(note.strokes) > 0
+    const hasText = Str.isNonEmpty(Str.trim(note.text))
+    return h.div.class('flex flex-col gap-3', compact && 'h-full min-h-0').children(
+      hasStrokes &&
+        h.div
+          .class('eink-card overflow-hidden rounded-xl border border-rule bg-ink-paper', compact && 'min-h-0 flex-1')
+          .children(
+            renderInkNoteCanvas({
+              h,
+              note,
+              highContrast,
+              effectiveTheme: h.props.effectiveTheme,
+              size: compact ? 'compact' : 'full',
+            })
+          ),
+      hasText &&
+        h.p
+          .class(
+            'whitespace-pre-wrap break-words text-ink',
+            compact ? 'line-clamp-2 shrink-0 text-sm' : 'text-lg leading-relaxed'
+          )
+          .children(note.text),
+      !hasStrokes && !hasText && h.p.class('text-lg text-muted').children('No ink note for this day.')
+    )
   },
 })

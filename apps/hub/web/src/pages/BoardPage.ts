@@ -2,13 +2,14 @@ import { Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import type { CalendarEvent } from '@garage/calendar'
 import * as Arr from 'effect/Array'
+import * as HashMap from 'effect/HashMap'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListChecklists, ListEvents, ListSources } from '../api.js'
+import { GetBootstrap, ListChecklists, ListDayNotes, ListEvents, ListSources } from '../api.js'
 import {
   MILLIS_PER_DAY,
   addDaysIso,
@@ -25,7 +26,7 @@ import {
 } from '../calendar-math.js'
 import { accentForSource } from '../calendar-source.js'
 import { ChecklistCard } from '../components/ChecklistCard.js'
-import { InkPreview } from '../components/InkPreview.js'
+import { InkPreview, renderInkNoteCanvas } from '../components/InkPreview.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { defaultHubSettings } from '../rpc.js'
 import { EffectiveTheme } from '../theme.js'
@@ -48,6 +49,17 @@ export const BoardPageMessage = UiSchema.TaggedEnum({
 const boardRange = (todayIso: string) => {
   const startAtMs = Option.getOrElse(utcMidnightMs(addDaysIso({ dateIso: todayIso, deltaDays: -1 })), () => 0)
   return { startAtMs, endAtMs: startAtMs + 10 * MILLIS_PER_DAY }
+}
+
+const upcomingDatesFor = (todayIso: string) =>
+  nextDaysIso({ startDateIso: addDaysIso({ dateIso: todayIso, deltaDays: 1 }), count: 7 })
+
+const upcomingNoteRange = (todayIso: string) => {
+  const dates = upcomingDatesFor(todayIso)
+  return Option.zipWith(Arr.head(dates), Arr.last(dates), (firstUpcomingIso, lastUpcomingIso) => ({
+    startDateIso: firstUpcomingIso,
+    endDateIso: lastUpcomingIso,
+  })).pipe(Option.getOrUndefined)
 }
 
 const previewItems = <A>(items: ReadonlyArray<A>, limit: number) => ({
@@ -83,6 +95,7 @@ export const BoardPage = Html.component({
           : BoardPageMessage.AwaitingSettings(),
     },
     events: { query: ListEvents, args: ({ props }) => boardRange(props.todayIso) },
+    dayNotes: { query: ListDayNotes, args: ({ props }) => upcomingNoteRange(props.todayIso) },
     sources: { query: ListSources, args: () => ({}) },
     checklists: {
       query: ListChecklists,
@@ -130,7 +143,9 @@ export const BoardPage = Html.component({
       })
     const todayEvents = eventsOn(todayIso)
     const today = previewItems(todayEvents, 3)
-    const upcomingDates = nextDaysIso({ startDateIso: addDaysIso({ dateIso: todayIso, deltaDays: 1 }), count: 7 })
+    const upcomingDates = upcomingDatesFor(todayIso)
+    const dayNotes = Predicate.isTagged(h.queries.dayNotes, 'Success') ? h.queries.dayNotes.value : []
+    const notesByDate = HashMap.fromIterable(Arr.map(dayNotes, (note) => [note.dateIso, note] as const))
     const reminders = previewItems(checklists, 3)
     const open = (section: typeof BoardSection.Type) => BoardPageMessage.OpenedSection({ section })
     // The card is the button; the count pill is part of the same touch target.
@@ -176,6 +191,19 @@ export const BoardPage = Html.component({
       const weekday = weekdayIndexIso(dateIso)
       const weekend = weekday === 0 || weekday === 6
       const day = previewItems(eventsOn(dateIso), 2)
+      const note = Option.getOrUndefined(HashMap.get(notesByDate, dateIso))
+      const drawing =
+        note !== undefined && Arr.length(note.strokes) > 0
+          ? h.span.class('block w-full overflow-hidden rounded border border-rule bg-ink-paper').children(
+              renderInkNoteCanvas({
+                h,
+                note,
+                highContrast,
+                effectiveTheme,
+                size: 'day',
+              })
+            )
+          : undefined
       return h.button
         .key(dateIso)
         .attr('type', 'button')
@@ -195,6 +223,7 @@ export const BoardPage = Html.component({
           h.span
             .class('w-full truncate border-b border-rule pb-1 text-sm font-bold')
             .children(`${parts.weekday}, ${parts.month} ${parts.day}`),
+          drawing,
           day.items.length === 0
             ? h.span.class('text-xs text-muted').children('Open')
             : Arr.map(day.items, (event) =>
@@ -228,7 +257,29 @@ export const BoardPage = Html.component({
     const overlay = Option.map(model.expanded, (section) =>
       BoardSection.match(section, {
         Today: () => expandedAgenda(todayIso, todayEvents),
-        Upcoming: ({ dateIso }) => expandedAgenda(dateIso, eventsOn(dateIso)),
+        Upcoming: ({ dateIso }) => {
+          const agenda = eventsOn(dateIso)
+          const events =
+            agenda.length > 0
+              ? Arr.map(agenda, (event) => eventDetails(event, true))
+              : [h.p.children('No scheduled events.')]
+          const note = Option.getOrUndefined(HashMap.get(notesByDate, dateIso))
+          const previewProps = {
+            dateIso,
+            highContrast,
+            effectiveTheme,
+            compact: false,
+          }
+          return {
+            title: formatDayLong(dateIso),
+            content: [
+              ...events,
+              note === undefined
+                ? InkPreview(h, { key: `upcoming-${dateIso}`, props: previewProps })
+                : InkPreview(h, { key: `upcoming-${dateIso}`, props: { ...previewProps, note } }),
+            ],
+          }
+        },
         Note: () =>
           settings.showPinnedNote
             ? {
@@ -327,12 +378,12 @@ export const BoardPage = Html.component({
               ),
             settings.showPinnedNote &&
               h.section
-                .class('relative paper-card eink-card flex min-h-0 flex-col gap-2 overflow-hidden p-3')
+                .class('relative paper-card eink-card flex flex-1 min-h-0 flex-col gap-2 overflow-hidden p-3')
                 .attr('aria-label', 'Pinned ink note')
                 .children(
                   h.h2.class('shrink-0 text-xl font-bold').children('Pinned Note'),
                   h.div
-                    .class('min-h-0 overflow-hidden')
+                    .class('flex min-h-0 flex-1 flex-col overflow-hidden')
                     .children(InkPreview(h, { key: `board-${todayIso}`, props: { ...inkProps, compact: true } })),
                   h.button
                     .attr('type', 'button')

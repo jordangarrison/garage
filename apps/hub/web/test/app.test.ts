@@ -8,6 +8,7 @@ import type { CalendarEvent, CalendarSourceSummary } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Ref from 'effect/Ref'
 import * as Str from 'effect/String'
 
@@ -437,6 +438,7 @@ it.effect('renders the wall board with its E-Ink control and pinned note', () =>
     assert.notInclude(page.html, 'xl:grid-cols-2')
     assert.notInclude(page.html, 'lg:text-5xl')
     assert.notInclude(page.html, 'lg:text-6xl')
+    assert.include(page.html, 'flex-1 min-h-0')
   })
 )
 
@@ -484,6 +486,74 @@ it.effect('caps the board preview and expands Today, an upcoming day, and the no
     yield* play.expect(note).toHaveCount(1)
     yield* play.fire(note, 'cancel')
     yield* play.expect(note).toBeAbsent()
+  })
+)
+
+it.effect('shows an upcoming day drawing on the wall board and in the expanded day', () =>
+  Effect.gen(function* () {
+    const upcomingIso = '2026-12-06'
+    const note = DayNote.make({
+      dateIso: upcomingIso,
+      strokes: [
+        [
+          { x: 0.2, y: 0.3 },
+          { x: 0.7, y: 0.6 },
+        ],
+      ],
+      strokeColors: ['#DB2777'],
+      text: 'Sunday drawing',
+      updatedAtMs: initialNowMs,
+    })
+    const ranges = yield* Ref.make<Array<{ readonly startDateIso: string; readonly endDateIso: string }>>([])
+    const api = hubTestApi(
+      Effect.succeed({
+        'calendar.listDayNotes': (range) =>
+          Effect.gen(function* () {
+            yield* Ref.update(ranges, (current) => Arr.append(current, range))
+            return [note]
+          }),
+        'calendar.getDayNote': ({ dateIso: requested }) => Effect.succeed(requested === upcomingIso ? note : null),
+      })
+    )
+    const routeServices = AppServicesLayer.pipe(Layer.provideMerge(api))
+    const page = yield* renderRoute('/board', routeServices)
+    const sunday = 'aria-label="Expand Sunday, December 6, 2026"'
+    const monday = 'aria-label="Expand Monday, December 7, 2026"'
+    const tuesday = 'aria-label="Expand Tuesday, December 8, 2026"'
+    const drawing = `aria-label="Handwritten note for ${upcomingIso}"`
+    const indexIn = (needle: string) => Option.getOrElse(Str.indexOf(needle)(page.html), () => -1)
+    const sundayAt = indexIn(sunday)
+    const drawingAt = indexIn(drawing)
+    const mondayAt = indexIn(monday)
+    const tuesdayAt = indexIn(tuesday)
+    const between = (start: number, end: number) => Str.slice(start, end)(page.html)
+    assert.strictEqual(sundayAt >= 0 && drawingAt > sundayAt && mondayAt > drawingAt, true)
+    assert.notInclude(between(mondayAt, tuesdayAt), '<canvas')
+    assert.include(between(sundayAt, mondayAt), 'aspect-ratio:720 / 320')
+    assert.include(between(sundayAt, mondayAt), 'width="720"')
+    assert.include(between(sundayAt, mondayAt), 'height="320"')
+
+    const play = yield* HtmlPlay.make(App, { route: AppRoute.Board(), initialNowMs, offsetMinutes: 0 }).pipe(
+      Effect.provide([Router.memory({ routes: AppRoute, url: '/board' }), TestHost.layer(), routeServices])
+    )
+    const preview = Locator.attr('aria-label', `Handwritten note for ${upcomingIso}`)
+    yield* play.expect(preview).toHaveCount(1)
+    yield* play.expect(preview).toHaveAttribute('width', '720')
+    yield* play.expect(preview).toHaveAttribute('height', '320')
+    yield* play.click(HtmlLocator.role('button', { name: 'E-Ink Mode' }))
+    yield* play.expect(Locator.attr('data-eink', 'true')).toHaveCount(1)
+    yield* play.expect(preview).toHaveCount(1)
+    yield* play.click(HtmlLocator.role('button', { name: 'Expand Sunday, December 6, 2026' }))
+    yield* play.expect(HtmlLocator.role('dialog', { name: 'Sunday, December 6, 2026' })).toHaveCount(1)
+    yield* play.expect(exact('Sunday drawing')).toHaveCount(1)
+    yield* play.expect(preview).toHaveCount(2)
+
+    const seen = yield* Ref.get(ranges)
+    assert.strictEqual(Arr.length(seen) > 0, true)
+    assert.deepStrictEqual(
+      Arr.map(seen, (range) => range),
+      Arr.makeBy(Arr.length(seen), () => ({ startDateIso: upcomingIso, endDateIso: '2026-12-12' }))
+    )
   })
 )
 
