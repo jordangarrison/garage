@@ -17,6 +17,7 @@ export const InkPreview = Html.component({
     dateIso: Schema.String,
     highContrast: Schema.Boolean,
     effectiveTheme: EffectiveTheme,
+    compact: Schema.Boolean,
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -30,7 +31,7 @@ export const InkPreview = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) => {
-    const highContrast = h.props.highContrast
+    const { highContrast, compact } = h.props
     const noteOption = Match.valueTags(h.queries.note, {
       Initial: () => Option.none(),
       Failure: () => Option.none(),
@@ -41,7 +42,8 @@ export const InkPreview = Html.component({
       onNone: () =>
         h.div
           .class(
-            'eink-card flex min-h-[160px] items-center justify-center rounded-xl border border-dashed border-rule bg-canvas p-5 text-center text-lg text-muted'
+            'eink-card flex items-center justify-center rounded-xl border border-dashed border-rule bg-canvas p-3 text-center text-muted',
+            compact ? 'min-h-16 text-sm' : 'min-h-[160px] text-lg'
           )
           .children('No ink note pinned for today.'),
       onSome: (note) => {
@@ -66,12 +68,18 @@ export const InkPreview = Html.component({
                 pixelRatio: 'auto',
                 shapes,
               })
-                .class('ink-scene')
+                .class('ink-scene', compact && 'max-h-36 object-contain xl:max-h-48')
                 .style(inkCanvasLayoutStyle)
                 .attr('aria-label', `Pinned ink note for ${h.props.dateIso}`)
                 .children('Handwritten day note')
             ),
-          hasText && h.p.class('whitespace-pre-wrap text-lg leading-relaxed text-ink').children(note.text),
+          hasText &&
+            h.p
+              .class(
+                'whitespace-pre-wrap break-words text-ink',
+                compact ? 'line-clamp-2 text-sm' : 'text-lg leading-relaxed'
+              )
+              .children(note.text),
           !hasStrokes && !hasText && h.p.class('text-lg text-muted').children('No ink note pinned for today.')
         )
       },

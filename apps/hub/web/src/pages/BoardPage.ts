@@ -1,41 +1,48 @@
-import { Head, Subscription, UiSchema } from '@effect/ui'
+import { Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
+import type { CalendarEvent } from '@garage/calendar'
 import * as Arr from 'effect/Array'
-import * as Clock from 'effect/Clock'
-import * as Duration from 'effect/Duration'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListEvents, ListSources } from '../api.js'
+import { GetBootstrap, ListChecklists, ListEvents, ListSources } from '../api.js'
 import {
   MILLIS_PER_DAY,
   addDaysIso,
-  dateIsoFromEpochMs,
   eventsForDate,
   formatClock,
   formatDayLong,
   formatDayShort,
   formatTimeRange,
-  groupUpcomingBoardDays,
+  mondayOfWeek,
   nextDaysIso,
+  offsetMinutesForTimezone,
   utcMidnightMs,
+  weekdayIndexIso,
 } from '../calendar-math.js'
 import { accentForSource } from '../calendar-source.js'
+import { ChecklistCard } from '../components/ChecklistCard.js'
 import { InkPreview } from '../components/InkPreview.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
-import { PinnedChecklists } from '../components/PinnedChecklists.js'
 import { defaultHubSettings } from '../rpc.js'
 import { EffectiveTheme } from '../theme.js'
 
+const BoardSection = UiSchema.TaggedEnum({
+  Today: {},
+  Upcoming: { dateIso: Schema.String },
+  Note: {},
+  Reminders: { checklistId: Schema.NullOr(Schema.String) },
+})
+
 export const BoardPageMessage = UiSchema.TaggedEnum({
-  ClockTicked: { nowMs: Schema.Finite },
   ToggledHighContrast: {},
   LoadedEinkDefault: { enabled: Schema.Boolean },
   AwaitingSettings: {},
+  OpenedSection: { section: BoardSection },
+  ClosedSection: {},
 })
 
 const boardRange = (todayIso: string) => {
@@ -43,29 +50,27 @@ const boardRange = (todayIso: string) => {
   return { startAtMs, endAtMs: startAtMs + 10 * MILLIS_PER_DAY }
 }
 
-const upcomingGridClass = (columns: number): string => {
-  const shrink = 'grid min-w-0 gap-1.5 *:min-w-0'
-  if (columns === 3) {
-    return `${shrink} grid-cols-1 sm:grid-cols-3`
-  }
-  if (columns === 2) {
-    return `${shrink} grid-cols-1 sm:grid-cols-2`
-  }
-  return `${shrink} grid-cols-1`
-}
+const previewItems = <A>(items: ReadonlyArray<A>, limit: number) => ({
+  items: Arr.take(items, limit),
+  hiddenCount: Math.max(0, items.length - limit),
+})
+
+const triggerClass = 'cursor-pointer text-left hover:border-rule-strong hover:bg-surface'
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const BoardPage = Html.component({
   name: 'BoardPage',
   props: Schema.Struct({
-    initialNowMs: Schema.Finite,
+    nowMs: Schema.Finite,
+    todayIso: Schema.String,
     offsetMinutes: Schema.Finite,
+    timezone: Schema.String,
     effectiveTheme: EffectiveTheme,
   }),
   model: Schema.Struct({
-    nowMs: Schema.Finite,
     highContrast: Schema.Boolean,
     defaultEink: Schema.Boolean,
+    expanded: Schema.Option(BoardSection),
   }),
   message: BoardPageMessage,
   queries: {
@@ -77,242 +82,352 @@ export const BoardPage = Html.component({
           ? BoardPageMessage.LoadedEinkDefault({ enabled: result.value.settings.defaultEink })
           : BoardPageMessage.AwaitingSettings(),
     },
-    events: {
-      query: ListEvents,
-      args: ({ model, props }) =>
-        boardRange(dateIsoFromEpochMs({ epochMs: model.nowMs, offsetMinutes: props.offsetMinutes })),
-    },
+    events: { query: ListEvents, args: ({ props }) => boardRange(props.todayIso) },
     sources: { query: ListSources, args: () => ({}) },
+    checklists: {
+      query: ListChecklists,
+      args: ({ queries }) =>
+        Predicate.isTagged(queries.bootstrap, 'Success') && queries.bootstrap.value.settings.showRemindersOnBoard
+          ? {}
+          : undefined,
+    },
   },
 }).make({
-  init: ($) => ({
-    nowMs: $.props.initialNowMs,
+  init: () => ({
     highContrast: defaultHubSettings.defaultEink,
     defaultEink: defaultHubSettings.defaultEink,
+    expanded: Option.none(),
   }),
   update: ($, message) =>
     BoardPageMessage.match(message, {
-      ClockTicked: ({ nowMs }) => $.evolve({ nowMs }),
       ToggledHighContrast: () => $.evolve({ highContrast: !$.model.highContrast }),
       LoadedEinkDefault: ({ enabled }) =>
         enabled === $.model.defaultEink ? $.model : $.evolve({ defaultEink: enabled, highContrast: enabled }),
       AwaitingSettings: () => $.model,
+      OpenedSection: ({ section }) => $.evolve({ expanded: Option.some(section) }),
+      ClosedSection: () => $.evolve({ expanded: Option.none() }),
     }),
-  subscriptions: () => [
-    Subscription.make(
-      'board-clock',
-      Stream.tick(Duration.seconds(15)).pipe(
-        Stream.mapEffect(() => Clock.currentTimeMillis),
-        Stream.map((nowMs) => BoardPageMessage.ClockTicked({ nowMs }))
-      )
-    ),
-  ],
   head: () => [Head.title('Wall Board')],
   view: (h, model) => {
-    const offsetMinutes = h.props.offsetMinutes
-    const todayIso = dateIsoFromEpochMs({ epochMs: model.nowMs, offsetMinutes })
+    const { todayIso, timezone, offsetMinutes, nowMs, effectiveTheme } = h.props
     const bootstrap = Predicate.isTagged(h.queries.bootstrap, 'Success') ? h.queries.bootstrap.value : undefined
     const settings = bootstrap?.settings ?? defaultHubSettings
-    const highContrast =
-      bootstrap === undefined || model.defaultEink === settings.defaultEink ? model.highContrast : settings.defaultEink
+    const highContrast = model.defaultEink === settings.defaultEink ? model.highContrast : settings.defaultEink
     const members = bootstrap?.members ?? []
     const sources = Predicate.isTagged(h.queries.sources, 'Success') ? h.queries.sources.value : []
+    const events = Predicate.isTagged(h.queries.events, 'Success') ? h.queries.events.value : []
+    const checklists = Predicate.isTagged(h.queries.checklists, 'Success')
+      ? Arr.filter(h.queries.checklists.value, (checklist) => checklist.pinnedToBoard)
+      : []
     const { clockFormat } = settings
-
-    const events = Match.valueTags(h.queries.events, {
-      Initial: () => [],
-      Failure: () => [],
-      Success: ({ value }) => value,
-    })
-
-    const todayEvents = eventsForDate({ events, dateIso: todayIso, offsetMinutes })
+    const time = { timezone, offsetMinutes, clockFormat }
+    const eventsOn = (dateIso: string) => eventsForDate({ events, dateIso, ...time })
+    const clockAt = (epochMs: number) =>
+      formatClock({
+        epochMs,
+        clockFormat,
+        offsetMinutes: offsetMinutesForTimezone({ timezone, epochMs, fallbackOffsetMinutes: offsetMinutes }),
+      })
+    const todayEvents = eventsOn(todayIso)
+    const today = previewItems(todayEvents, 3)
     const upcomingDates = nextDaysIso({ startDateIso: addDaysIso({ dateIso: todayIso, deltaDays: 1 }), count: 7 })
-    const upcomingSegments = groupUpcomingBoardDays(upcomingDates)
+    const reminders = previewItems(checklists, 3)
+    const open = (section: typeof BoardSection.Type) => BoardPageMessage.OpenedSection({ section })
+    // The card is the button; the count pill is part of the same touch target.
+    const morePill = (count: number) =>
+      count > 0 &&
+      h.span
+        .class('w-fit rounded-full border border-rule-strong bg-paper px-2 py-0.5 text-xs font-semibold text-ink')
+        .children(`+${String(count)} more`)
 
-    const renderUpcomingDay = (dateIso: string, onWeekend: boolean) => {
-      const parts = formatDayShort(dateIso)
-      const dayEvents = eventsForDate({ events, dateIso, offsetMinutes })
-      return h.div
-        .key(dateIso)
-        .class(
-          'eink-card flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-xl border border-rule p-2.5',
-          onWeekend ? 'bg-paper' : 'bg-canvas'
-        )
+    const eventDetails = (event: CalendarEvent, expanded: boolean) =>
+      h.span
+        .key(event.id)
+        .class('eink-card flex min-w-0 flex-col gap-0.5 rounded-lg border border-rule bg-canvas px-3 py-2')
+        .style({
+          borderLeftWidth: '5px',
+          borderLeftColor: highContrast ? '#000000' : accentForSource({ sourceId: event.sourceId, sources }).dot,
+        })
         .children(
-          h.div
-            .class('flex items-baseline justify-between gap-2 border-b border-rule pb-1')
+          h.span
+            .class(expanded ? 'break-words text-lg font-semibold' : 'truncate text-base font-semibold lg:text-lg')
+            .children(event.title),
+          h.span
+            .class('flex items-center gap-2')
             .children(
               h.span
-                .class('min-w-0 break-words text-sm font-bold lg:text-base')
-                .children(`${parts.weekday}, ${parts.month} ${parts.day}`),
-              h.span.class('shrink-0 font-mono-tabular text-xs text-muted').children(`${String(Arr.length(dayEvents))}`)
+                .class('shrink-0 font-mono-tabular text-sm text-secondary')
+                .children(formatTimeRange({ event, ...time })),
+              h.span
+                .class(expanded ? 'min-w-0' : 'min-w-0 overflow-hidden max-h-5')
+                .children(renderMemberAvatars({ h, event, members, highContrast }))
             ),
-          Arr.length(dayEvents) === 0
-            ? h.span.class('text-xs text-muted lg:text-sm').children('Open')
-            : h.ul.class('flex min-w-0 flex-col gap-1').children(
-                Arr.map(Arr.take(dayEvents, 4), (event) => {
-                  const accent = accentForSource({ sourceId: event.sourceId, sources })
-                  return h.li
-                    .key(event.id)
-                    .class('flex min-w-0 flex-col gap-0.5 overflow-hidden')
-                    .children(
-                      h.span
-                        .class(
-                          'flex min-w-0 items-start gap-1.5 break-words text-xs font-medium leading-snug lg:text-sm'
-                        )
-                        .children(
-                          h.span.class('mt-1 h-2 w-2 shrink-0 rounded-full').style({ backgroundColor: accent.dot }),
-                          h.span.class('min-w-0 break-words').children(event.title)
-                        ),
-                      h.span
-                        .class('flex min-w-0 flex-wrap items-center gap-x-1.5 pl-3.5')
-                        .children(
-                          h.span
-                            .class('min-w-0 break-words font-mono-tabular text-xs text-secondary lg:text-sm')
-                            .children(formatTimeRange({ event, offsetMinutes, clockFormat })),
-                          renderMemberAvatars({ h, event, members, highContrast })
-                        )
-                    )
-                })
-              )
+          Str.isNonEmpty(event.location) &&
+            h.span
+              .class(expanded ? 'break-words text-sm text-secondary' : 'truncate text-sm text-secondary')
+              .children(event.location),
+          expanded &&
+            Str.isNonEmpty(event.description) &&
+            h.span.class('whitespace-pre-wrap break-words text-sm text-secondary').children(event.description)
+        )
+
+    const renderUpcomingDay = (dateIso: string) => {
+      const parts = formatDayShort(dateIso)
+      const weekday = weekdayIndexIso(dateIso)
+      const weekend = weekday === 0 || weekday === 6
+      const day = previewItems(eventsOn(dateIso), 2)
+      return h.button
+        .key(dateIso)
+        .attr('type', 'button')
+        .attr('aria-haspopup', 'dialog')
+        .attr(
+          'aria-label',
+          `Expand ${formatDayLong(dateIso)}${day.hiddenCount > 0 ? `, +${String(day.hiddenCount)} more` : ''}`
+        )
+        .attr('title', weekend ? 'Weekend' : undefined)
+        .class(
+          'eink-card flex min-w-0 flex-col gap-1 overflow-hidden rounded-xl border border-rule p-2',
+          triggerClass,
+          weekend ? 'border-rule-strong bg-weekend' : 'bg-canvas'
+        )
+        .on('click', open(BoardSection.Upcoming({ dateIso })))
+        .children(
+          h.span
+            .class('w-full truncate border-b border-rule pb-1 text-sm font-bold')
+            .children(`${parts.weekday}, ${parts.month} ${parts.day}`),
+          day.items.length === 0
+            ? h.span.class('text-xs text-muted').children('Open')
+            : Arr.map(day.items, (event) =>
+                h.span
+                  .key(event.id)
+                  .class('flex w-full min-w-0 items-center gap-1 text-xs lg:text-sm')
+                  .children(
+                    h.span.class('size-2 shrink-0 rounded-full').style({
+                      backgroundColor: highContrast
+                        ? '#000000'
+                        : accentForSource({ sourceId: event.sourceId, sources }).dot,
+                    }),
+                    h.span.class('min-w-0 grow truncate font-medium').children(event.title),
+                    h.span
+                      .class('shrink-0 font-mono-tabular text-xs text-secondary')
+                      .children(event.allDay ? 'All day' : clockAt(event.startAtMs))
+                  )
+              ),
+          morePill(day.hiddenCount)
         )
     }
+
+    const inkProps = { dateIso: todayIso, highContrast, effectiveTheme }
+    const expandedAgenda = (dateIso: string, agenda: ReadonlyArray<CalendarEvent>) => ({
+      title: dateIso === todayIso ? 'Today' : formatDayLong(dateIso),
+      content:
+        agenda.length > 0
+          ? Arr.map(agenda, (event) => eventDetails(event, true))
+          : h.p.children('No scheduled events.'),
+    })
+    const overlay = Option.map(model.expanded, (section) =>
+      BoardSection.match(section, {
+        Today: () => expandedAgenda(todayIso, todayEvents),
+        Upcoming: ({ dateIso }) => expandedAgenda(dateIso, eventsOn(dateIso)),
+        Note: () =>
+          settings.showPinnedNote
+            ? {
+                title: 'Pinned Note',
+                content: InkPreview(h, { key: `expanded-${todayIso}`, props: { ...inkProps, compact: false } }),
+              }
+            : undefined,
+        Reminders: ({ checklistId }) => {
+          if (!settings.showRemindersOnBoard) {
+            return undefined
+          }
+          const selected = checklistId === null ? checklists : Arr.filter(checklists, ({ id }) => id === checklistId)
+          return {
+            title: 'Daily Reminders',
+            content:
+              selected.length === 0
+                ? h.p.children('No pinned reminders.')
+                : Arr.map(selected, (checklist) =>
+                    ChecklistCard(h, {
+                      key: checklist.id,
+                      props: {
+                        checklist,
+                        todayIso,
+                        weekStartIso: mondayOfWeek(todayIso),
+                        editable: false,
+                        compact: false,
+                        highContrast,
+                      },
+                    })
+                  ),
+          }
+        },
+      })
+    ).pipe(Option.getOrUndefined)
 
     return h.div
       .attr('data-eink', highContrast ? 'true' : 'false')
       .class(
-        'flex min-h-screen w-full flex-col gap-3 bg-canvas p-4 text-ink lg:h-dvh lg:min-h-0 lg:gap-4 lg:overflow-hidden lg:p-5'
+        'flex min-h-screen w-full flex-col gap-3 bg-canvas p-4 text-ink lg:h-dvh lg:min-h-0 lg:overflow-hidden lg:p-5'
       )
       .children(
         h.header
           .class(
-            'flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-3 lg:flex-nowrap',
+            'flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-rule pb-3 lg:flex-nowrap',
             highContrast && 'border-b-2'
           )
           .children(
             h.div
-              .class('flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1')
+              .class('min-w-0')
               .children(
-                h.span
-                  .class('min-w-0 break-words font-mono-tabular text-xs font-semibold tracking-widest text-muted')
-                  .children(`${settings.hubTitle} · Wall Board`),
-                h.h1.class('min-w-0 text-2xl font-bold tracking-tight lg:text-3xl').children(formatDayLong(todayIso))
+                h.p.class('truncate text-sm text-secondary').children(`${settings.hubTitle} · Wall Board`),
+                h.h1.class('truncate text-2xl font-bold tracking-tight lg:text-3xl').children(formatDayLong(todayIso))
               ),
             h.div.class('flex shrink-0 items-center gap-3').children(
               h.div
                 .class('font-mono-tabular text-2xl font-bold tracking-tight lg:text-4xl')
                 .attr('aria-label', 'Current time')
-                .children(formatClock({ epochMs: model.nowMs, offsetMinutes, clockFormat })),
+                .children(clockAt(nowMs)),
               h.button
                 .attr('type', 'button')
                 .attr('aria-pressed', highContrast ? 'true' : 'false')
                 .class(
-                  'touch-target inline-flex items-center justify-center rounded-xl border border-rule px-3 py-1.5 text-sm font-semibold',
+                  'touch-target rounded-xl border border-rule px-3 py-1.5 text-sm font-semibold',
                   highContrast ? 'border-2 bg-action text-on-action' : 'bg-paper text-ink hover:bg-surface'
                 )
                 .on('click', BoardPageMessage.ToggledHighContrast())
                 .children(highContrast ? 'E-Ink: On' : 'E-Ink Mode')
             )
           ),
-        h.main.class('grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12').children(
-          h.div.class('flex min-h-0 flex-col gap-3 lg:col-span-4').children(
+        h.main.class('grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12 lg:grid-rows-1').children(
+          h.div.class('flex min-h-0 min-w-0 flex-col gap-3 lg:col-span-4').children(
             h.section
-              .class('paper-card eink-card flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4')
+              .class('relative paper-card eink-card flex shrink-0 flex-col gap-2 overflow-hidden p-3')
               .attr('aria-label', 'Today agenda')
               .children(
-                h.div
-                  .class('flex items-center justify-between gap-2')
+                h.h2.class('text-xl font-bold').children('Today'),
+                today.items.length === 0
+                  ? h.p.class('text-muted').children('No scheduled events today.')
+                  : Arr.map(today.items, (event) => eventDetails(event, false)),
+                h.button
+                  .attr('type', 'button')
+                  .attr('aria-haspopup', 'dialog')
+                  .attr(
+                    'aria-label',
+                    `Expand Today${today.hiddenCount > 0 ? `, +${String(today.hiddenCount)} more` : ''}`
+                  )
+                  .class(
+                    'w-fit text-left after:absolute after:inset-0 after:cursor-pointer focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus'
+                  )
+                  .on('click', open(BoardSection.Today()))
                   .children(
-                    h.h2.class('text-lg font-bold tracking-tight lg:text-xl').children('Today'),
-                    h.span
-                      .class('font-mono-tabular text-lg font-medium text-secondary')
-                      .children(String(Arr.length(todayEvents)))
-                  ),
-                Arr.length(todayEvents) === 0
-                  ? h.p.class('py-6 text-xl text-muted').children('No scheduled events today.')
-                  : h.ul.class('flex flex-col gap-3').children(
-                      Arr.map(todayEvents, (event) => {
-                        const accent = accentForSource({ sourceId: event.sourceId, sources })
-                        return h.li
-                          .key(event.id)
-                          .class(
-                            'eink-card flex min-w-0 flex-col gap-1 overflow-hidden rounded-xl border border-rule bg-canvas p-4'
-                          )
-                          .style({
-                            borderLeftWidth: '6px',
-                            borderLeftColor: accent.dot,
-                          })
-                          .children(
-                            h.div
-                              .class('flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1')
-                              .children(
-                                h.span
-                                  .class('min-w-0 break-words text-xl font-semibold leading-snug lg:text-2xl')
-                                  .children(event.title),
-                                h.span
-                                  .class('shrink-0 font-mono-tabular text-base font-medium text-secondary lg:text-lg')
-                                  .children(formatTimeRange({ event, offsetMinutes, clockFormat }))
-                              ),
-                            Str.isNonEmpty(event.location) &&
-                              h.span.class('text-base text-muted').children(event.location),
-                            renderMemberAvatars({ h, event, members, highContrast })
-                          )
-                      })
-                    )
+                    today.hiddenCount > 0
+                      ? morePill(today.hiddenCount)
+                      : h.span.class('text-xs font-semibold text-secondary').children('View agenda')
+                  )
               ),
             settings.showPinnedNote &&
               h.section
-                .class('paper-card eink-card flex shrink-0 flex-col gap-2 p-4')
+                .class('relative paper-card eink-card flex min-h-0 flex-col gap-2 overflow-hidden p-3')
                 .attr('aria-label', 'Pinned ink note')
                 .children(
-                  h.h2.class('text-lg font-bold tracking-tight lg:text-xl').children('Pinned Note'),
-                  InkPreview(h, {
-                    key: `board-ink-${todayIso}`,
-                    props: {
-                      dateIso: todayIso,
-                      highContrast,
-                      effectiveTheme: h.props.effectiveTheme,
-                    },
-                  })
+                  h.h2.class('shrink-0 text-xl font-bold').children('Pinned Note'),
+                  h.div
+                    .class('min-h-0 overflow-hidden')
+                    .children(InkPreview(h, { key: `board-${todayIso}`, props: { ...inkProps, compact: true } })),
+                  h.button
+                    .attr('type', 'button')
+                    .attr('aria-haspopup', 'dialog')
+                    .attr('aria-label', 'Expand Pinned Note')
+                    .class(
+                      'w-fit shrink-0 text-xs font-semibold text-secondary after:absolute after:inset-0 after:cursor-pointer focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus'
+                    )
+                    .on('click', open(BoardSection.Note()))
+                    .children('View note')
                 )
           ),
           h.div.class('flex min-h-0 min-w-0 flex-col gap-3 lg:col-span-8').children(
             h.section
-              .class('paper-card eink-card flex min-h-0 shrink flex-col gap-2 overflow-y-auto p-4')
+              .class('paper-card eink-card flex shrink-0 flex-col gap-2 overflow-hidden p-3')
               .attr('aria-label', 'Next 7 days')
               .children(
-                h.h2.class('shrink-0 text-lg font-bold tracking-tight lg:text-xl').children('Next 7 Days'),
-                h.div.class('flex min-w-0 flex-col gap-2').children(
-                  Arr.map(upcomingSegments, (segment) => {
-                    const anchor = Option.getOrElse(Arr.head(segment.dates), () => segment.kind)
-                    const onWeekend = segment.kind === 'weekend'
-                    const grid = h.div
-                      .class(upcomingGridClass(segment.columns))
-                      .children(Arr.map(segment.dates, (dateIso) => renderUpcomingDay(dateIso, onWeekend)))
-                    if (!onWeekend) {
-                      return h.div.key(`weekday-${anchor}`).children(grid)
-                    }
-                    return h.div
-                      .key(`weekend-${anchor}`)
-                      .attr('aria-label', 'Weekend')
-                      .class(
-                        'eink-card flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-xl border border-rule-strong bg-weekend p-2'
-                      )
-                      .children(
-                        h.h3.class('text-sm font-bold uppercase tracking-widest text-ink').children('Weekend'),
-                        grid
-                      )
-                  })
-                )
+                h.h2.class('text-xl font-bold').children('Next 7 Days'),
+                h.div
+                  .class('grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4')
+                  .children(Arr.map(upcomingDates, renderUpcomingDay))
               ),
             settings.showRemindersOnBoard &&
-              h.div.class('min-h-0 flex-1 overflow-y-auto').children(
-                PinnedChecklists(h, {
-                  props: { todayIso, highContrast, showManageLink: false, compact: true },
-                })
-              )
+              h.section
+                .class('paper-card eink-card flex min-h-0 flex-col gap-2 overflow-hidden p-3')
+                .attr('aria-label', 'Daily reminders')
+                .children(
+                  h.h2.class('text-xl font-bold').children('Daily Reminders'),
+                  Match.valueTags(h.queries.checklists, {
+                    Initial: () => h.p.attr('role', 'status').children('Loading reminders…'),
+                    Failure: () => h.p.attr('role', 'status').children('Could not load reminders.'),
+                    Success: () =>
+                      reminders.items.length === 0
+                        ? h.p.class('text-muted').children('No pinned reminders.')
+                        : h.div.class('grid grid-cols-1 gap-2 sm:grid-cols-3').children(
+                            Arr.map(reminders.items, (checklist) => {
+                              const preview = previewItems(checklist.items, 2)
+                              return h.button
+                                .key(checklist.id)
+                                .attr('type', 'button')
+                                .attr('aria-haspopup', 'dialog')
+                                .attr('aria-label', `Expand ${checklist.title}`)
+                                .class('eink-card min-w-0 rounded-xl border border-rule bg-canvas p-2', triggerClass)
+                                .on('click', open(BoardSection.Reminders({ checklistId: checklist.id })))
+                                .children(
+                                  h.span.class('block truncate font-semibold').children(checklist.title),
+                                  Arr.map(preview.items, (item) =>
+                                    h.span
+                                      .key(item.id)
+                                      .class('block truncate text-sm text-secondary')
+                                      .children(item.label)
+                                  ),
+                                  morePill(preview.hiddenCount)
+                                )
+                            })
+                          ),
+                  }),
+                  reminders.hiddenCount > 0 &&
+                    h.button
+                      .attr('type', 'button')
+                      .attr('aria-haspopup', 'dialog')
+                      .class('touch-target w-fit cursor-pointer')
+                      .on('click', open(BoardSection.Reminders({ checklistId: null })))
+                      .children(morePill(reminders.hiddenCount))
+                )
           )
-        )
+        ),
+        overlay !== undefined &&
+          h.dialog
+            .modal(true)
+            .attr('aria-labelledby', 'board-overlay-title')
+            .class(
+              'paper-card eink-card m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-4xl overflow-hidden p-0 backdrop:bg-scrim/50'
+            )
+            .on('cancel', BoardPageMessage.ClosedSection())
+            .children(
+              h.div
+                .class('flex max-h-[calc(100dvh-2rem)] flex-col')
+                .children(
+                  h.header
+                    .class('flex shrink-0 items-center justify-between gap-3 border-b border-rule px-4 py-3')
+                    .children(
+                      h.h2.id('board-overlay-title').class('text-xl font-bold').children(overlay.title),
+                      h.button
+                        .attr('type', 'button')
+                        .attr('autofocus', '')
+                        .class(
+                          'touch-target rounded-lg bg-action px-4 font-semibold text-on-action hover:bg-action-hover'
+                        )
+                        .on('click', BoardPageMessage.ClosedSection())
+                        .children('Close')
+                    ),
+                  h.div.class('flex min-h-0 flex-col gap-3 overflow-y-auto p-4').children(overlay.content)
+                )
+            )
       )
   },
 })

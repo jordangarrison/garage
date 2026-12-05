@@ -15,12 +15,29 @@ export const MemberWrite = Schema.Struct({
   colorToken: MemberColorToken,
 })
 
+export const ThemePreset = Schema.Literals([
+  'system',
+  'paper',
+  'charcoal',
+  'pink',
+  'lavender',
+  'sage',
+  'sky',
+  'butter',
+  'custom',
+])
+export const HexColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/u))
+
 export const HubSettings = Schema.Struct({
   hubTitle: Schema.NonEmptyString,
   clockFormat: Schema.Literals(['12h', '24h']),
   defaultEink: Schema.Boolean,
   showPinnedNote: Schema.Boolean,
   showRemindersOnBoard: Schema.Boolean,
+  timezone: Schema.NonEmptyString,
+  themePreset: ThemePreset,
+  customBgHex: Schema.NullOr(HexColor),
+  customAccentHex: Schema.NullOr(HexColor),
 })
 export type HubSettings = typeof HubSettings.Type
 
@@ -30,6 +47,10 @@ export const defaultHubSettings: HubSettings = {
   defaultEink: false,
   showPinnedNote: true,
   showRemindersOnBoard: true,
+  timezone: 'local',
+  themePreset: 'system',
+  customBgHex: null,
+  customAccentHex: null,
 }
 
 const ExternalFeedItem = Schema.Struct({

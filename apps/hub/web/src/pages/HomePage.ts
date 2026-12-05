@@ -1,4 +1,4 @@
-import { Head, UiSchema } from '@effect/ui'
+import { Command, Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { CalendarEvent } from '@garage/calendar'
 import * as Arr from 'effect/Array'
@@ -8,7 +8,7 @@ import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListEvents, ListSources } from '../api.js'
+import { GetBootstrap, ListEvents, ListSources, UpdateHubSettingsCommand } from '../api.js'
 import {
   MILLIS_PER_DAY,
   addDaysIso,
@@ -26,13 +26,17 @@ import { InkScratchpad } from '../components/InkScratchpad.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { PinnedChecklists } from '../components/PinnedChecklists.js'
 import { AppRoute } from '../routes.js'
-import { EffectiveTheme, ThemeEvents, ThemePreference } from '../theme.js'
+import { HubSettings } from '../rpc.js'
+import { EffectiveTheme, paletteLabels, screenColorSwatches, ThemeEvents, ThemePreference } from '../theme.js'
 
 export const HomePageMessage = UiSchema.TaggedEnum({
   AppearanceChanged: { preference: ThemePreference },
   OpenedNewEvent: { dateIso: Schema.String },
   OpenedEditEvent: { event: CalendarEvent },
   ClosedModal: {},
+  ScreenColorPicked: { settings: HubSettings },
+  ScreenColorSaved: {},
+  ScreenColorFailed: {},
 })
 
 const Closed = Schema.TaggedStruct('Closed', {})
@@ -53,9 +57,12 @@ export const HomePage = Html.component({
     effectiveTheme: EffectiveTheme,
     todayIso: Schema.String,
     offsetMinutes: Schema.Finite,
+    timezone: Schema.String,
+    clockFormat: HubSettings.fields.clockFormat,
   }),
   model: Schema.Struct({
     modal: ModalState,
+    colorFailed: Schema.Boolean,
   }),
   message: HomePageMessage,
   events: ThemeEvents,
@@ -73,6 +80,7 @@ export const HomePage = Html.component({
 }).make({
   init: () => ({
     modal: Closed.make({}),
+    colorFailed: false,
   }),
   update: ($, message) =>
     HomePageMessage.match(message, {
@@ -80,11 +88,24 @@ export const HomePage = Html.component({
       OpenedNewEvent: ({ dateIso }) => $.evolve({ modal: Creating.make({ dateIso }) }),
       OpenedEditEvent: ({ event }) => $.evolve({ modal: Editing.make({ event }) }),
       ClosedModal: () => $.evolve({ modal: Closed.make({}) }),
+      ScreenColorPicked: ({ settings }) =>
+        $.evolve({ colorFailed: false }).run(
+          UpdateHubSettingsCommand.make(settings).pipe(
+            Command.match({
+              onSuccess: () => HomePageMessage.ScreenColorSaved(),
+              onFailure: () => HomePageMessage.ScreenColorFailed(),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        ),
+      ScreenColorSaved: () => $.model,
+      ScreenColorFailed: () => $.evolve({ colorFailed: true }),
     }),
   head: () => [Head.title('Home')],
   view: (h, model) => {
     const todayIso = h.props.todayIso
-    const offsetMinutes = h.props.offsetMinutes
+    const { offsetMinutes, timezone, clockFormat } = h.props
+    const time = { offsetMinutes, timezone, clockFormat }
     const bootstrap = Predicate.isTagged(h.queries.bootstrap, 'Success') ? h.queries.bootstrap.value : undefined
     const members = bootstrap?.members ?? []
     const sources = Predicate.isTagged(h.queries.sources, 'Success') ? h.queries.sources.value : []
@@ -99,12 +120,12 @@ export const HomePage = Html.component({
       Failure: () => Option.some('Unable to reach the calendar server right now.'),
     })
 
-    const todayEvents = eventsForDate({ events, dateIso: todayIso, offsetMinutes })
+    const todayEvents = eventsForDate({ events, dateIso: todayIso, ...time })
     const upcomingDates = nextDaysIso({ startDateIso: addDaysIso({ dateIso: todayIso, deltaDays: 1 }), count: 7 })
     const upcomingCount = Arr.reduce(
       upcomingDates,
       0,
-      (acc, dateIso) => acc + Arr.length(eventsForDate({ events, dateIso, offsetMinutes }))
+      (acc, dateIso) => acc + Arr.length(eventsForDate({ events, dateIso, ...time }))
     )
 
     const modalNode = Match.valueTags(model.modal, {
@@ -116,6 +137,7 @@ export const HomePage = Html.component({
             event: Option.none(),
             defaultDateIso: dateIso,
             offsetMinutes,
+            timezone,
             members,
           },
           onEmit: (event) =>
@@ -132,6 +154,7 @@ export const HomePage = Html.component({
             event: Option.some(existing),
             defaultDateIso: todayIso,
             offsetMinutes,
+            timezone,
             members,
           },
           onEmit: (event) =>
@@ -185,6 +208,41 @@ export const HomePage = Html.component({
               .children('Open Calendar')
           )
         ),
+      bootstrap !== undefined &&
+        h.section
+          .class('paper-card flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3')
+          .attr('aria-labelledby', 'screen-colors')
+          .children(
+            h.h2.id('screen-colors').class('text-sm font-semibold').children('Screen Colors'),
+            h.div.class('flex flex-wrap gap-1.5').children(
+              Arr.map(screenColorSwatches, ({ preset, color }) => {
+                const selected = bootstrap.settings.themePreset === preset
+                return h.button
+                  .key(preset)
+                  .attr('type', 'button')
+                  .attr('aria-label', paletteLabels[preset])
+                  .attr('title', paletteLabels[preset])
+                  .attr('aria-pressed', selected ? 'true' : 'false')
+                  .class(
+                    'touch-target grid cursor-pointer place-items-center rounded-full border-2 disabled:cursor-wait',
+                    selected ? 'border-ink' : 'border-transparent hover:border-rule-strong'
+                  )
+                  .disabled(h.isRunning(UpdateHubSettingsCommand))
+                  .on(
+                    'click',
+                    HomePageMessage.ScreenColorPicked({ settings: { ...bootstrap.settings, themePreset: preset } })
+                  )
+                  .children(
+                    h.span.class('size-8 rounded-full border border-black/15').style({ backgroundColor: color })
+                  )
+              })
+            ),
+            model.colorFailed &&
+              h.p
+                .attr('role', 'alert')
+                .class('text-sm text-danger')
+                .children('Could not change the screen color. Try again.')
+          ),
       Option.match(eventsError, {
         onNone: () => false,
         onSome: (err) =>
@@ -241,7 +299,7 @@ export const HomePage = Html.component({
                                 h.span.class('text-sm font-semibold text-ink').children(event.title),
                                 h.span
                                   .class('font-mono-tabular text-xs text-secondary')
-                                  .children(formatTimeRange({ event, offsetMinutes })),
+                                  .children(formatTimeRange({ event, ...time })),
                                 Str.isNonEmpty(event.location) &&
                                   h.span.class('text-xs text-muted').children(event.location)
                               ),
@@ -267,7 +325,7 @@ export const HomePage = Html.component({
               h.ul.class('divide-y divide-rule').children(
                 Arr.map(upcomingDates, (dateIso) => {
                   const dayParts = formatDayShort(dateIso)
-                  const dayEvents = eventsForDate({ events, dateIso, offsetMinutes })
+                  const dayEvents = eventsForDate({ events, dateIso, ...time })
                   return h.li
                     .key(dateIso)
                     .class('flex items-start justify-between gap-3 py-3 first:pt-1 last:pb-1')
@@ -331,7 +389,7 @@ export const HomePage = Html.component({
           })
         )
       ),
-      PinnedChecklists(h, { props: { todayIso, highContrast: false, showManageLink: true, compact: false } }),
+      PinnedChecklists(h, { props: { todayIso } }),
       modalNode
     )
 

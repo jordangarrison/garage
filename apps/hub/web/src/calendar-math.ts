@@ -97,6 +97,60 @@ export const dateIsoFromEpochMs = (input: { readonly epochMs: number; readonly o
   )
 }
 
+interface TimezoneInstant {
+  readonly timezone: string
+  readonly epochMs: number
+  readonly fallbackOffsetMinutes: number
+}
+
+export const offsetMinutesForTimezone = ({ timezone, epochMs, fallbackOffsetMinutes }: TimezoneInstant): number => {
+  if (timezone === 'local') {
+    return fallbackOffsetMinutes
+  }
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: timezone, timeZoneName: 'longOffset' }).formatToParts(
+      epochMs
+    )
+    const zone = Option.getOrUndefined(Arr.findFirst(parts, (part) => part.type === 'timeZoneName'))?.value
+    if (zone === 'GMT') {
+      return 0
+    }
+    const match = /^GMT([+-])(\d{2}):(\d{2})$/u.exec(zone ?? '')
+    return match === null
+      ? fallbackOffsetMinutes
+      : (match[1] === '-' ? -1 : 1) * (60 * Number(match[2]) + Number(match[3]))
+  } catch {
+    return fallbackOffsetMinutes
+  }
+}
+
+export const isoDateForTimezone = (input: TimezoneInstant): string =>
+  dateIsoFromEpochMs({ epochMs: input.epochMs, offsetMinutes: offsetMinutesForTimezone(input) })
+
+interface TimezoneOptions {
+  readonly timezone?: string
+  readonly offsetMinutes?: number
+}
+
+const offsetAt = (input: TimezoneOptions, epochMs: number): number =>
+  offsetMinutesForTimezone({
+    timezone: input.timezone ?? 'local',
+    epochMs,
+    fallbackOffsetMinutes: input.offsetMinutes ?? 0,
+  })
+
+const wallTimeToEpochMs = (input: TimezoneOptions, wallMs: number): number => {
+  // Compare the offsets on both sides of a possible DST change. Use the first
+  // instant in a repeated hour and move a skipped time forward by the gap.
+  const before = wallMs - offsetAt(input, wallMs - MILLIS_PER_DAY) * MILLIS_PER_MINUTE
+  const after = wallMs - offsetAt(input, wallMs + MILLIS_PER_DAY) * MILLIS_PER_MINUTE
+  return before + offsetAt(input, before) * MILLIS_PER_MINUTE === wallMs
+    ? before
+    : after + offsetAt(input, after) * MILLIS_PER_MINUTE === wallMs
+      ? after
+      : Math.max(before, after)
+}
+
 export const localOffsetMinutes = (utc: DateTime.Utc): number => {
   const zoned = DateTime.setZone(utc, DateTime.zoneMakeLocal())
   return Math.round(DateTime.zonedOffset(zoned) / MILLIS_PER_MINUTE)
@@ -153,69 +207,6 @@ export const mondayOfWeek = (dateIso: string): string =>
 // @effect-diagnostics-next-line missingPipeableSignature:off -- Both arguments describe one checklist week.
 export const checklistWeekDates = (weekStartIso: string, schedule: ChecklistSchedule): ReadonlyArray<string> =>
   nextDaysIso({ startDateIso: weekStartIso, count: schedule === 'weekdays' ? 5 : 7 })
-
-export type BoardDayKind = 'weekday' | 'weekend'
-
-export interface UpcomingBoardDaySegment {
-  readonly kind: BoardDayKind
-  readonly dates: ReadonlyArray<string>
-  readonly columns: number
-}
-
-interface BoardDayRun {
-  readonly kind: BoardDayKind
-  readonly dates: ReadonlyArray<string>
-}
-
-const emptyBoardRuns: ReadonlyArray<BoardDayRun> = []
-
-const boardDayKind = (dateIso: string): BoardDayKind =>
-  parseDateIso(dateIso).pipe(
-    Option.map((dt) => {
-      const weekDay = DateTime.toPartsUtc(dt).weekDay
-      return weekDay === 0 || weekDay === 6 ? 'weekend' : 'weekday'
-    }),
-    Option.getOrElse((): BoardDayKind => 'weekday')
-  )
-
-/** Column count that never leaves one card alone on the last row. 5 days use 3 columns (3 + 2). */
-const columnsForBoardDays = (count: number): number => {
-  if (count <= 1) {
-    return 1
-  }
-  if (count === 2 || count === 4) {
-    return 2
-  }
-  if (count === 3 || count === 5) {
-    return 3
-  }
-  if (count % 3 !== 1) {
-    return 3
-  }
-  if (count % 2 !== 1) {
-    return 2
-  }
-  return count
-}
-
-const appendBoardDay = (runs: ReadonlyArray<BoardDayRun>, dateIso: string): ReadonlyArray<BoardDayRun> => {
-  const kind = boardDayKind(dateIso)
-  const last = Arr.last(runs)
-  if (Option.isNone(last) || last.value.kind !== kind) {
-    return Arr.append(runs, { kind, dates: [dateIso] })
-  }
-  return Arr.append(Arr.dropRight(runs, 1), {
-    kind,
-    dates: Arr.append(last.value.dates, dateIso),
-  })
-}
-
-export const groupUpcomingBoardDays = (dates: ReadonlyArray<string>): ReadonlyArray<UpcomingBoardDaySegment> =>
-  Arr.map(Arr.reduce(dates, emptyBoardRuns, appendBoardDay), (run) => ({
-    kind: run.kind,
-    dates: run.dates,
-    columns: columnsForBoardDays(Arr.length(run.dates)),
-  }))
 
 export const monthGridDays = (input: {
   readonly anchorDateIso: string
@@ -299,20 +290,16 @@ const parseTimeHm = (timeHm: string): Option.Option<{ readonly hours: number; re
   return Option.some({ hours, minutes })
 }
 
-export const localDateTimeToEpochMs = (input: {
-  readonly dateIso: string
-  readonly timeHm: string
-  readonly offsetMinutes: number
-}): Option.Option<number> =>
+export const localDateTimeToEpochMs = (
+  input: TimezoneOptions & {
+    readonly dateIso: string
+    readonly timeHm: string
+  }
+): Option.Option<number> =>
   Option.gen(function* () {
     const dayStartUtc = yield* utcMidnightMs(input.dateIso)
     const time = yield* parseTimeHm(input.timeHm)
-    return (
-      dayStartUtc +
-      time.hours * MILLIS_PER_HOUR +
-      time.minutes * MILLIS_PER_MINUTE -
-      input.offsetMinutes * MILLIS_PER_MINUTE
-    )
+    return wallTimeToEpochMs(input, dayStartUtc + time.hours * MILLIS_PER_HOUR + time.minutes * MILLIS_PER_MINUTE)
   })
 
 export const epochMsToLocalTimeHm = (input: { readonly epochMs: number; readonly offsetMinutes: number }): string =>
@@ -337,18 +324,18 @@ const eventOrder: Order.Order<CalendarEvent> = Order.make((a, b) => {
   return a.title < b.title ? -1 : 1
 })
 
-export const eventsForDate = (input: {
-  readonly events: ReadonlyArray<CalendarEvent>
-  readonly dateIso: string
-  readonly offsetMinutes?: number
-}): ReadonlyArray<CalendarEvent> => {
-  const offsetMinutes = input.offsetMinutes ?? 0
-  return Option.match(utcMidnightMs(input.dateIso), {
+export const eventsForDate = (
+  input: TimezoneOptions & {
+    readonly events: ReadonlyArray<CalendarEvent>
+    readonly dateIso: string
+  }
+): ReadonlyArray<CalendarEvent> =>
+  Option.match(utcMidnightMs(input.dateIso), {
     onNone: () => [],
     onSome: (dayUtcStart) => {
       const dayUtcEnd = dayUtcStart + MILLIS_PER_DAY
-      const localDayStart = dayUtcStart - offsetMinutes * MILLIS_PER_MINUTE
-      const localDayEnd = localDayStart + MILLIS_PER_DAY
+      const localDayStart = wallTimeToEpochMs(input, dayUtcStart)
+      const localDayEnd = wallTimeToEpochMs(input, dayUtcEnd)
       const matching = Arr.filter(input.events, (event) =>
         event.allDay
           ? event.startAtMs < dayUtcEnd && event.endAtMs > dayUtcStart
@@ -357,7 +344,6 @@ export const eventsForDate = (input: {
       return Arr.sort(matching, eventOrder)
     },
   })
-}
 
 export const formatClock = (input: {
   readonly epochMs: number
@@ -377,16 +363,18 @@ export const formatClock = (input: {
     Option.getOrElse(() => '--:--')
   )
 
-export const formatTimeRange = (input: {
-  readonly event: CalendarEvent
-  readonly offsetMinutes?: number
-  readonly clockFormat?: HubSettings['clockFormat']
-}): string => {
+export const formatTimeRange = (
+  input: TimezoneOptions & {
+    readonly event: CalendarEvent
+    readonly clockFormat?: HubSettings['clockFormat']
+  }
+): string => {
   if (input.event.allDay) {
     return 'All day'
   }
-  const options = { offsetMinutes: input.offsetMinutes ?? 0, clockFormat: input.clockFormat ?? '12h' }
-  return `${formatClock({ ...options, epochMs: input.event.startAtMs })} – ${formatClock({ ...options, epochMs: input.event.endAtMs })}`
+  const clockFormat = input.clockFormat ?? '12h'
+  const format = (epochMs: number) => formatClock({ epochMs, offsetMinutes: offsetAt(input, epochMs), clockFormat })
+  return `${format(input.event.startAtMs)} – ${format(input.event.endAtMs)}`
 }
 
 export const formatDayLong = (dateIso: string): string =>
@@ -439,12 +427,12 @@ export const formatWeekRangeTitle = (anchorDateIso: string): string => {
     : `${firstParts.month} ${firstParts.day} – ${lastParts.month} ${lastParts.day}, ${year}`
 }
 
-export const buildEventWrite = (input: {
-  readonly draft: EventFormDraft
-  readonly offsetMinutes?: number
-}): EventWriteValidation => {
+export const buildEventWrite = (
+  input: TimezoneOptions & {
+    readonly draft: EventFormDraft
+  }
+): EventWriteValidation => {
   const draft = input.draft
-  const offsetMinutes = input.offsetMinutes ?? 0
   const title = Str.trim(draft.title)
   if (Str.isEmpty(title)) {
     return { ok: false, error: 'Enter a title for this event.' }
@@ -478,14 +466,14 @@ export const buildEventWrite = (input: {
   }
 
   const startMsOpt = localDateTimeToEpochMs({
+    ...input,
     dateIso: draft.startDateIso,
     timeHm: draft.startTimeHm,
-    offsetMinutes,
   })
   const endMsOpt = localDateTimeToEpochMs({
+    ...input,
     dateIso: draft.endDateIso,
     timeHm: draft.endTimeHm,
-    offsetMinutes,
   })
   if (Option.isNone(startMsOpt) || Option.isNone(endMsOpt)) {
     return { ok: false, error: 'Choose valid start and end dates and times.' }
@@ -523,12 +511,12 @@ export const defaultEventDraft = (input: {
   memberIds: input.memberIds,
 })
 
-export const draftFromEvent = (input: {
-  readonly event: CalendarEvent
-  readonly offsetMinutes?: number
-}): EventFormDraft => {
+export const draftFromEvent = (
+  input: TimezoneOptions & {
+    readonly event: CalendarEvent
+  }
+): EventFormDraft => {
   const event = input.event
-  const offsetMinutes = input.offsetMinutes ?? 0
   if (event.allDay) {
     const startDateIso = dateIsoFromEpochMs({ epochMs: event.startAtMs, offsetMinutes: 0 })
     const inclusiveEndIso = addDaysIso({
@@ -551,10 +539,10 @@ export const draftFromEvent = (input: {
     title: event.title,
     description: event.description,
     location: event.location,
-    startDateIso: dateIsoFromEpochMs({ epochMs: event.startAtMs, offsetMinutes }),
-    startTimeHm: epochMsToLocalTimeHm({ epochMs: event.startAtMs, offsetMinutes }),
-    endDateIso: dateIsoFromEpochMs({ epochMs: event.endAtMs, offsetMinutes }),
-    endTimeHm: epochMsToLocalTimeHm({ epochMs: event.endAtMs, offsetMinutes }),
+    startDateIso: dateIsoFromEpochMs({ epochMs: event.startAtMs, offsetMinutes: offsetAt(input, event.startAtMs) }),
+    startTimeHm: epochMsToLocalTimeHm({ epochMs: event.startAtMs, offsetMinutes: offsetAt(input, event.startAtMs) }),
+    endDateIso: dateIsoFromEpochMs({ epochMs: event.endAtMs, offsetMinutes: offsetAt(input, event.endAtMs) }),
+    endTimeHm: epochMsToLocalTimeHm({ epochMs: event.endAtMs, offsetMinutes: offsetAt(input, event.endAtMs) }),
     allDay: false,
     memberIds: event.memberIds,
   }

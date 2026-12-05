@@ -102,9 +102,7 @@ const apiLayer = hubTestApi(
 )
 
 const playRoute = Effect.fn('test.playRoute')(function* (url: string) {
-  const props = Router.currentRoute(AppRoute).pipe(
-    Effect.map((route) => ({ route, todayIso, initialNowMs, offsetMinutes: 0 }))
-  )
+  const props = Router.currentRoute(AppRoute).pipe(Effect.map((route) => ({ route, initialNowMs, offsetMinutes: 0 })))
   const services = AppServicesLayer.pipe(Layer.provideMerge(apiLayer))
   const context = yield* Layer.build(
     Layer.mergeAll(Router.memory({ routes: AppRoute, url }), services, TestHost.layer())
@@ -135,9 +133,10 @@ it.effect('shows pinned checklists on Home and Wall Board and keeps checks touch
     const board = yield* playRoute('/board')
     yield* board.expect(Locator.text('Desk Reset', { exact: true })).toHaveCount(1)
     yield* board.expect(Locator.text('Supply Check', { exact: true })).toBeAbsent()
-    yield* board.expect(HtmlLocator.role('heading', { name: 'Daily Reminders' })).toBeAbsent()
+    yield* board.expect(HtmlLocator.role('heading', { name: 'Daily Reminders' })).toHaveCount(1)
     yield* board.expect(Locator.text('Week of')).toBeAbsent()
     yield* board.click('E-Ink Mode')
+    yield* board.click(HtmlLocator.role('button', { name: 'Expand Desk Reset' }))
     yield* board.expect(Locator.attr('data-high-contrast', 'true')).toHaveCount(1)
     yield* board.click(HtmlLocator.role('button', { name: 'Wipe desk, Saturday, December 5, 2026' }))
     yield* board.expect(Locator.attr('aria-pressed', 'true')).toHaveCount(2)

@@ -29,9 +29,7 @@ const apiLayer = hubTestApi(
 const services = AppServicesLayer.pipe(Layer.provideMerge(apiLayer))
 
 const renderRoute = (url: string, routeServices = services) => {
-  const props = Router.currentRoute(AppRoute).pipe(
-    Effect.map((route) => ({ route, todayIso: dateIso, offsetMinutes: 0, initialNowMs }))
-  )
+  const props = Router.currentRoute(AppRoute).pipe(Effect.map((route) => ({ route, offsetMinutes: 0, initialNowMs })))
   return HtmlServer.renderToHtml(App, props).pipe(
     Effect.provide([Router.static({ routes: AppRoute, url }), routeServices])
   )
@@ -107,7 +105,6 @@ it.effect('sends a new event to the selected active Google calendar', () =>
     )
     const play = yield* HtmlPlay.make(App, {
       route: AppRoute.Home(),
-      todayIso: dateIso,
       initialNowMs,
       offsetMinutes: 0,
     }).pipe(Effect.provide(context))
@@ -228,7 +225,11 @@ it.effect('shows source accents and every assigned member on Calendar, Home, and
             assert.include(html, 'Example upcoming event', url)
             const accent = url === '/' ? 'border-left-color' : 'background-color'
             assert.include(html, `${accent}:var(--hub-plum-dot)`, url)
-            assert.lengthOf(Arr.fromIterable(Str.matchAll(/aria-label="Second Member"/gu)(html)), 2, url)
+            assert.lengthOf(
+              Arr.fromIterable(Str.matchAll(/aria-label="Second Member"/gu)(html)),
+              url === '/' ? 2 : 1,
+              url
+            )
           }
         }),
       { concurrency: 1, discard: true }
@@ -243,7 +244,7 @@ it.effect('shows source accents and every assigned member on Calendar, Home, and
       Arr.fromIterable(
         Str.matchAll(/aria-label="Second Member"[^>]*background-color:#fff;border-color:#000;color:#000/gu)(eink.html)
       ),
-      2
+      1
     )
   })
 )
@@ -283,7 +284,6 @@ it.effect('shows the calendar an existing event lives on before editing', () =>
     )
     const play = yield* HtmlPlay.make(App, {
       route: AppRoute.Home(),
-      todayIso: dateIso,
       initialNowMs,
       offsetMinutes: 0,
     }).pipe(Effect.provide(context))
@@ -326,7 +326,6 @@ it.effect('defaults to a series member assignment and lets the user save only th
           )
           const play = yield* HtmlPlay.make(App, {
             route: AppRoute.Home(),
-            todayIso: dateIso,
             initialNowMs,
             offsetMinutes: 0,
           }).pipe(Effect.provide(context))
@@ -353,8 +352,9 @@ it.effect('renders the wall board with its E-Ink control and pinned note', () =>
     assert.include(page.html, 'Weekend')
     assert.include(page.html, 'bg-weekend')
     assert.include(page.html, 'border-rule-strong')
-    // 2026-12-05 is Saturday. The next 7 days are a 1-day weekend, a 5-day weekday run, and a 1-day weekend.
-    assert.include(page.html, 'sm:grid-cols-3')
+    assert.include(page.html, 'lg:grid-cols-4')
+    assert.include(page.html, 'Daily Reminders')
+    assert.notInclude(page.html, 'overflow-y-auto')
     assert.include(page.html, 'lg:h-dvh')
     assert.include(page.html, 'lg:overflow-hidden')
     assert.include(page.html, 'lg:col-span-4')
@@ -363,6 +363,89 @@ it.effect('renders the wall board with its E-Ink control and pinned note', () =>
     assert.notInclude(page.html, 'xl:grid-cols-2')
     assert.notInclude(page.html, 'lg:text-5xl')
     assert.notInclude(page.html, 'lg:text-6xl')
+  })
+)
+
+const makeBoardEvents = (day: number, count: number) =>
+  Arr.makeBy(count, (index) => ({
+    ...timedEvent(localSourceId),
+    id: `${String(day)}-${String(index)}`,
+    title: `Event ${String(day)}-${String(index + 1)}`,
+    startAtMs: Date.UTC(2026, 11, day, 11 + index),
+    endAtMs: Date.UTC(2026, 11, day, 12 + index),
+  }))
+
+const exact = (value: string) => Locator.text(value, { exact: true })
+
+it.effect('caps the board preview and expands Today, an upcoming day, and the note in place', () =>
+  Effect.gen(function* () {
+    const api = hubTestApi(
+      Effect.succeed({
+        'calendar.listEvents': () => Effect.succeed([...makeBoardEvents(5, 5), ...makeBoardEvents(6, 3)]),
+        'calendar.getDayNote': () =>
+          Effect.succeed({ dateIso, text: 'Example note', strokes: [], updatedAtMs: initialNowMs }),
+      })
+    )
+    const play = yield* HtmlPlay.make(App, { route: AppRoute.Board(), initialNowMs, offsetMinutes: 0 }).pipe(
+      Effect.provide([
+        Router.memory({ routes: AppRoute, url: '/board' }),
+        TestHost.layer(),
+        AppServicesLayer.pipe(Layer.provideMerge(api)),
+      ])
+    )
+    yield* play.expect(exact('Event 5-3')).toHaveCount(1)
+    yield* play.expect(exact('Event 5-4')).toBeAbsent()
+    yield* play.expect(exact('Event 6-2')).toHaveCount(1)
+    yield* play.expect(exact('Event 6-3')).toBeAbsent()
+    yield* play.click(HtmlLocator.role('button', { name: 'Expand Today, +2 more' }))
+    yield* play.expect(HtmlLocator.role('dialog', { name: 'Today' })).toHaveCount(1)
+    yield* play.expect(exact('Event 5-5')).toHaveCount(1)
+    yield* play.click(HtmlLocator.role('button', { name: 'Close' }))
+    yield* play.expect(exact('Event 5-5')).toBeAbsent()
+    yield* play.click(HtmlLocator.role('button', { name: 'Expand Sunday, December 6, 2026, +1 more' }))
+    yield* play.expect(exact('Event 6-3')).toHaveCount(1)
+    yield* play.click(HtmlLocator.role('button', { name: 'Close' }))
+    yield* play.click(HtmlLocator.role('button', { name: 'Expand Pinned Note' }))
+    const note = HtmlLocator.role('dialog', { name: 'Pinned Note' })
+    yield* play.expect(note).toHaveCount(1)
+    yield* play.fire(note, 'cancel')
+    yield* play.expect(note).toBeAbsent()
+  })
+)
+
+it.effect('uses the configured timezone for the household date, clock, and event times', () =>
+  Effect.gen(function* () {
+    const now = Date.UTC(2026, 11, 6, 2)
+    const event = { ...timedEvent(localSourceId), startAtMs: now, endAtMs: now + 3_600_000 }
+    const api = hubTestApi(
+      Effect.succeed({
+        'hub.bootstrap': () =>
+          Effect.succeed({
+            settings: { ...defaultHubSettings, timezone: 'America/Chicago', clockFormat: '24h' },
+            members: [],
+            demoMode: false,
+            googleOAuthConfigured: false,
+            feeds: [],
+          }),
+        'calendar.listEvents': () => Effect.succeed([event]),
+      })
+    )
+    yield* Effect.forEach(
+      ['/board', '/', '/calendar?view=day'],
+      (url) =>
+        Effect.gen(function* () {
+          const route = yield* Router.currentRoute(AppRoute)
+          const page = yield* HtmlServer.renderToHtml(App, { route, initialNowMs: now, offsetMinutes: 0 })
+          assert.include(page.html, '20:00 – 21:00', url)
+          assert.include(page.html, 'December 5, 2026', url)
+          if (url === '/board') {
+            assert.include(page.html, 'aria-label="Current time">20:00</div>')
+          }
+        }).pipe(
+          Effect.provide([Router.static({ routes: AppRoute, url }), AppServicesLayer.pipe(Layer.provideMerge(api))])
+        ),
+      { concurrency: 1, discard: true }
+    )
   })
 )
 
@@ -400,7 +483,13 @@ it.effect('applies the stored title, 24-hour clock, E-Ink default, and visibilit
 
 it.effect('toggles the wall board into high-contrast mode', () =>
   Effect.gen(function* () {
-    const board = yield* TestHost.mount(BoardPage, { offsetMinutes: 0, initialNowMs, effectiveTheme: 'dark' })
+    const board = yield* TestHost.mount(BoardPage, {
+      offsetMinutes: 0,
+      nowMs: initialNowMs,
+      todayIso: dateIso,
+      timezone: 'local',
+      effectiveTheme: 'dark',
+    })
     yield* TestHost.settle
     board.send(BoardPageMessage.ToggledHighContrast())
     yield* TestHost.settle

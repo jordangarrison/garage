@@ -29,6 +29,7 @@ import { EventModal, EventModalEvents } from '../components/EventModal.js'
 import { InkScratchpad } from '../components/InkScratchpad.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { AppRoute, CalendarViewMode } from '../routes.js'
+import { HubSettings } from '../rpc.js'
 import { EffectiveTheme, ThemeEvents, ThemePreference } from '../theme.js'
 import { filterEventsByMembers, accentForToken, toggleStringInList, syncSummary } from '../view-helpers.js'
 
@@ -89,6 +90,8 @@ export const CalendarPage = Html.component({
     effectiveTheme: EffectiveTheme,
     todayIso: Schema.String,
     offsetMinutes: Schema.Finite,
+    timezone: Schema.String,
+    clockFormat: HubSettings.fields.clockFormat,
     view: CalendarViewMode,
     dateParam: Schema.Option(Schema.String),
   }),
@@ -173,7 +176,8 @@ export const CalendarPage = Html.component({
   head: () => [Head.title('Calendar')],
   view: (h, model) => {
     const todayIso = h.props.todayIso
-    const offsetMinutes = h.props.offsetMinutes
+    const { offsetMinutes, timezone, clockFormat } = h.props
+    const time = { offsetMinutes, timezone, clockFormat }
     const view = h.props.view
     const anchorDate = resolveAnchorDate(h.props.dateParam, todayIso)
     const isSyncing = h.isRunning(TriggerSyncCommand)
@@ -248,7 +252,7 @@ export const CalendarPage = Html.component({
         .on('click', CalendarPageMessage.OpenedEditEvent({ event }))
         .children(
           h.span.class('line-clamp-2 text-xs font-semibold leading-snug text-ink').children(event.title),
-          h.span.class('font-mono-tabular text-[11px] opacity-85').children(formatTimeRange({ event, offsetMinutes })),
+          h.span.class('font-mono-tabular text-[11px] opacity-85').children(formatTimeRange({ event, ...time })),
           renderMemberAvatars({ h, event, members })
         )
     }
@@ -259,7 +263,7 @@ export const CalendarPage = Html.component({
         Arr.map(days, (dateIso) => {
           const parts = formatDayShort(dateIso)
           const isToday = dateIso === todayIso
-          const dayEvents = eventsForDate({ events: filteredEvents, dateIso, offsetMinutes })
+          const dayEvents = eventsForDate({ events: filteredEvents, dateIso, ...time })
           return h.section
             .key(dateIso)
             .class('paper-card flex min-h-[220px] flex-col gap-2.5 p-3', isToday && 'ring-2 ring-focus')
@@ -309,7 +313,7 @@ export const CalendarPage = Html.component({
           ),
         h.div.class('grid grid-cols-7 divide-x divide-y divide-rule').children(
           Arr.map(cells, (cell) => {
-            const dayEvents = eventsForDate({ events: filteredEvents, dateIso: cell.dateIso, offsetMinutes })
+            const dayEvents = eventsForDate({ events: filteredEvents, dateIso: cell.dateIso, ...time })
             return h.div
               .key(cell.dateIso)
               .class(
@@ -378,7 +382,7 @@ export const CalendarPage = Html.component({
     }
 
     const dayView = () => {
-      const dayEvents = eventsForDate({ events: filteredEvents, dateIso: anchorDate, offsetMinutes })
+      const dayEvents = eventsForDate({ events: filteredEvents, dateIso: anchorDate, ...time })
       return h.div.class('grid grid-cols-1 gap-6 lg:grid-cols-12').children(
         h.section
           .class('paper-card flex flex-col gap-4 p-5 lg:col-span-7')
@@ -420,7 +424,7 @@ export const CalendarPage = Html.component({
                                   daySourceBadge(event),
                                   h.span
                                     .class('font-mono-tabular text-xs text-secondary')
-                                    .children(formatTimeRange({ event, offsetMinutes }))
+                                    .children(formatTimeRange({ event, ...time }))
                                 )
                             ),
                           Str.isNonEmpty(event.location) &&
@@ -463,6 +467,7 @@ export const CalendarPage = Html.component({
             event: Option.none(),
             defaultDateIso: dateIso,
             offsetMinutes,
+            timezone,
             members,
           },
           onEmit: (event) =>
@@ -479,6 +484,7 @@ export const CalendarPage = Html.component({
             event: Option.some(existing),
             defaultDateIso: anchorDate,
             offsetMinutes,
+            timezone,
             members,
           },
           onEmit: (event) =>

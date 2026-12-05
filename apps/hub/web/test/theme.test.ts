@@ -8,12 +8,15 @@ import { afterEach, vi } from 'vitest'
 
 import { App } from '../src/App.js'
 import { AppRoute } from '../src/routes.js'
+import { defaultHubSettings } from '../src/rpc.js'
 import { AppServicesLayer } from '../src/services.js'
 import {
+  customPalette,
   initialBrowserTheme,
   inkPalette,
   nextThemePreference,
   readThemePreference,
+  resolvePaletteTheme,
   resolveTheme,
 } from '../src/theme.js'
 import { hubTestApi } from './rpc-fixture.js'
@@ -29,6 +32,43 @@ it('resolves System from the OS and leaves explicit choices alone', () => {
   assert.strictEqual(resolveTheme({ preference: 'system', systemDark: false }), 'light')
   assert.strictEqual(resolveTheme({ preference: 'light', systemDark: true }), 'light')
   assert.strictEqual(resolveTheme({ preference: 'dark', systemDark: false }), 'dark')
+})
+
+it('uses a shared preset instead of the device theme, except for System', () => {
+  assert.strictEqual(resolvePaletteTheme({ theme: 'dark', settings: defaultHubSettings }), 'dark')
+  assert.strictEqual(
+    resolvePaletteTheme({ theme: 'dark', settings: { ...defaultHubSettings, themePreset: 'pink' } }),
+    'light'
+  )
+  assert.strictEqual(
+    resolvePaletteTheme({ theme: 'light', settings: { ...defaultHubSettings, themePreset: 'charcoal' } }),
+    'dark'
+  )
+  assert.strictEqual(
+    resolvePaletteTheme({
+      theme: 'light',
+      settings: { ...defaultHubSettings, themePreset: 'custom', customBgHex: '#18101A' },
+    }),
+    'dark'
+  )
+})
+
+it('chooses black or white for readable custom labels on both canvas and accent', () => {
+  assert.deepStrictEqual(customPalette({ customBgHex: '#101017', customAccentHex: '#F3ACCE' }), {
+    canvas: '#101017',
+    accent: '#F3ACCE',
+    ink: '#FFFFFF',
+    onAccent: '#000000',
+    tint: '#000000',
+  })
+  // Midtones near the crossover still meet 4.5:1 with the right ink.
+  assert.deepStrictEqual(customPalette({ customBgHex: '#777777', customAccentHex: '#757575' }), {
+    canvas: '#777777',
+    accent: '#757575',
+    ink: '#000000',
+    onAccent: '#FFFFFF',
+    tint: '#FFFFFF',
+  })
 })
 
 it('cycles from System to Light to Dark and back', () => {
@@ -92,6 +132,52 @@ it('uses the selected ink palette, with E-Ink taking precedence', () => {
   assert.deepStrictEqual(inkPalette({ theme: 'dark', eink: true }), einkPalette)
 })
 
+it.effect('saves a Home swatch to household settings and applies it over the device preference', () =>
+  Effect.gen(function* () {
+    const root = { dataset: { theme: '', palette: '' }, style: { colorScheme: '' } }
+    const setAttribute = vi.fn()
+    vi.stubGlobal('document', { documentElement: root, querySelector: () => ({ setAttribute }) })
+    let settings: typeof defaultHubSettings = {
+      ...defaultHubSettings,
+      timezone: 'America/New_York',
+      clockFormat: '24h',
+    }
+    const api = hubTestApi(
+      Effect.succeed({
+        'hub.bootstrap': () =>
+          Effect.sync(() => ({ members: [], settings, demoMode: false, googleOAuthConfigured: false, feeds: [] })),
+        'hub.updateSettings': (write) =>
+          Effect.sync(() => {
+            assert.deepStrictEqual(write, { ...settings, themePreset: 'pink' })
+            settings = write
+            return settings
+          }),
+      })
+    )
+    const context = yield* Layer.build(
+      Layer.mergeAll(
+        Router.memory({ routes: AppRoute, url: '/' }),
+        TestHost.layer(),
+        AppServicesLayer.pipe(Layer.provideMerge(api))
+      )
+    )
+    const play = yield* HtmlPlay.make(App, {
+      route: AppRoute.Home(),
+      initialNowMs: 1_796_472_000_000,
+      offsetMinutes: 0,
+      initialTheme: { preference: 'dark', systemDark: true },
+    }).pipe(Effect.provide(context))
+    yield* play.expect(themeButton('Pink')).toHaveAttribute('aria-pressed', 'false')
+    assert.strictEqual(root.dataset.theme, 'dark')
+    yield* play.click(themeButton('Pink'))
+    assert.strictEqual(settings.themePreset, 'pink', TestHost.formatLog(play.root.log()))
+    yield* play.expect(themeButton('Pink')).toHaveAttribute('aria-pressed', 'true')
+    assert.strictEqual(root.dataset.theme, 'light')
+    assert.strictEqual(root.dataset.palette, 'pink')
+    assert.deepStrictEqual(setAttribute.mock.lastCall, ['content', '#FDF2F8'])
+  })
+)
+
 it.effect('keeps the header, Appearance settings, and browser theme in sync with device choices and OS changes', () =>
   Effect.gen(function* () {
     const media = Object.assign(new EventTarget(), { matches: true })
@@ -126,7 +212,6 @@ it.effect('keeps the header, Appearance settings, and browser theme in sync with
     )
     const play = yield* HtmlPlay.make(App, {
       route: AppRoute.Settings({ search: {} }),
-      todayIso: '2026-12-05',
       offsetMinutes: 0,
       initialNowMs: 1_796_472_000_000,
       initialTheme: initialBrowserTheme(),

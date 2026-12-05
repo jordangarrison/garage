@@ -19,7 +19,7 @@ import {
   UpdateSourceCommand,
 } from '../api.js'
 import { renderAppShell } from '../components/AppShell.js'
-import { HubSettings, MemberColorToken } from '../rpc.js'
+import { HexColor, HubSettings, MemberColorToken, ThemePreset } from '../rpc.js'
 import {
   buildMemberWrite,
   calendarSourceStatus,
@@ -27,7 +27,14 @@ import {
   memberDraft,
   MemberDraft,
 } from '../settings-helpers.js'
-import { EffectiveTheme, ThemeEvents, ThemePreference, themeLabels } from '../theme.js'
+import {
+  customColorDefaults,
+  EffectiveTheme,
+  paletteLabels,
+  ThemeEvents,
+  ThemePreference,
+  themeLabels,
+} from '../theme.js'
 import { accentForToken, syncSummary } from '../view-helpers.js'
 
 const DisplayForm = HubSettings.mapFields((fields) => ({ ...fields, hubTitle: Schema.String }))
@@ -37,7 +44,21 @@ const DisplayDraft = DisplayForm.mapFields((fields) => ({
   defaultEink: Schema.optionalKey(fields.defaultEink),
   showPinnedNote: Schema.optionalKey(fields.showPinnedNote),
   showRemindersOnBoard: Schema.optionalKey(fields.showRemindersOnBoard),
+  timezone: Schema.optionalKey(fields.timezone),
 }))
+const AppearanceDraft = Schema.Struct({
+  themePreset: Schema.optionalKey(ThemePreset),
+  customBgHex: Schema.optionalKey(HexColor),
+  customAccentHex: Schema.optionalKey(HexColor),
+})
+const timezoneChoices = [
+  { timezone: 'local', label: 'Browser local time' },
+  { timezone: 'America/Chicago', label: 'Central (America/Chicago)' },
+  { timezone: 'America/New_York', label: 'Eastern (America/New_York)' },
+  { timezone: 'America/Denver', label: 'Mountain (America/Denver)' },
+  { timezone: 'America/Los_Angeles', label: 'Pacific (America/Los_Angeles)' },
+  { timezone: 'UTC', label: 'UTC' },
+]
 const Feedback = Schema.Struct({ message: Schema.String, failed: Schema.Boolean })
 const SourceNameDrafts = Schema.Record(Schema.String, Schema.String)
 
@@ -63,6 +84,10 @@ const Message = UiSchema.TaggedEnum({
   SaveDisplay: { settings: DisplayForm },
   SavedDisplay: {},
   DisplayWriteFailed: { message: Schema.String },
+  ChangedSharedTheme: { fields: AppearanceDraft },
+  SaveSharedTheme: { settings: HubSettings },
+  SharedThemeSaved: {},
+  SharedThemeFailed: { message: Schema.String },
   SyncSources: {},
   FinishedSync: { feedback: Feedback },
   UpdateSource: { source: UpdateSource },
@@ -93,6 +118,8 @@ export const SettingsPage = Html.component({
     member: MemberDraft,
     deleteId: Schema.Option(Schema.String),
     display: DisplayDraft,
+    appearance: AppearanceDraft,
+    appearanceFeedback: Schema.Option(Feedback),
     memberFeedback: Schema.Option(Feedback),
     displayFeedback: Schema.Option(Feedback),
     syncFeedback: Schema.Option(Feedback),
@@ -111,6 +138,8 @@ export const SettingsPage = Html.component({
     member: memberDraft(),
     deleteId: Option.none(),
     display: {},
+    appearance: {},
+    appearanceFeedback: Option.none(),
     memberFeedback: Option.none(),
     displayFeedback: Option.none(),
     syncFeedback: Option.none(),
@@ -183,6 +212,24 @@ export const SettingsPage = Html.component({
       SavedDisplay: () =>
         $.evolve({ display: {}, displayFeedback: Option.some({ failed: false, message: 'Display settings saved.' }) }),
       DisplayWriteFailed: ({ message }) => $.evolve({ displayFeedback: Option.some({ failed: true, message }) }),
+      ChangedSharedTheme: ({ fields }) =>
+        $.evolve({ appearance: { ...$.model.appearance, ...fields }, appearanceFeedback: Option.none() }),
+      SaveSharedTheme: ({ settings }) =>
+        $.evolve({ appearanceFeedback: Option.none() }).run(
+          UpdateHubSettingsCommand.make(settings).pipe(
+            Command.match({
+              onSuccess: () => Message.SharedThemeSaved(),
+              onFailure: (error) => Message.SharedThemeFailed({ message: error.message }),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        ),
+      SharedThemeSaved: () =>
+        $.evolve({
+          appearance: {},
+          appearanceFeedback: Option.some({ failed: false, message: 'Shared theme saved.' }),
+        }),
+      SharedThemeFailed: ({ message }) => $.evolve({ appearanceFeedback: Option.some({ failed: true, message }) }),
       SyncSources: () =>
         $.evolve({ syncFeedback: Option.none() }).run(
           TriggerSyncCommand.make({}).pipe(
@@ -294,7 +341,20 @@ export const SettingsPage = Html.component({
     const editingMember = model.member.id !== undefined
     const confirmingId = Option.getOrUndefined(model.deleteId)
     const display = metadata === undefined ? undefined : { ...metadata.settings, ...model.display }
+    const appearance = metadata === undefined ? undefined : { ...metadata.settings, ...model.appearance }
     const { preference, effectiveTheme } = h.props
+    const colorInput = (label: string, color: string, change: (value: string) => typeof AppearanceDraft.Type) =>
+      h.label.class('grid gap-1.5').children(
+        label,
+        h.input
+          .attr('type', 'color')
+          .class('touch-target rounded-lg border border-rule-strong bg-paper p-1')
+          .value(color)
+          .disabled(displayBusy)
+          .on('change', ({ value }) =>
+            Message.ChangedSharedTheme({ fields: Schema.is(HexColor)(value) ? change(value) : {} })
+          )
+      )
 
     const feedback = (result: Option.Option<typeof Feedback.Type>) =>
       Option.match(result, {
@@ -325,7 +385,9 @@ export const SettingsPage = Html.component({
         .children(
           h.div.children(
             h.h2.id('appearance-heading').class('text-xl font-semibold tracking-tight').children('Appearance'),
-            h.p.class('mt-1 text-sm text-secondary').children('Applies to Hub on this device.')
+            h.p
+              .class('mt-1 text-sm text-secondary')
+              .children('Device preference applies when the shared theme is System.')
           ),
           h.div
             .attr('role', 'group')
@@ -354,7 +416,53 @@ export const SettingsPage = Html.component({
               preference === 'system'
                 ? `Following system (${themeLabels[effectiveTheme]})`
                 : `${themeLabels[effectiveTheme]} theme`
-            )
+            ),
+          appearance !== undefined &&
+            h.form
+              .class('flex flex-col gap-3 border-t border-rule pt-4 text-sm')
+              .on('submit', Message.SaveSharedTheme({ settings: appearance }), { preventDefault: true })
+              .children(
+                h.label.class('grid gap-1.5').children(
+                  'Shared Color Theme',
+                  h.select
+                    .class(field)
+                    .disabled(displayBusy)
+                    .on('change', ({ value }) =>
+                      Message.ChangedSharedTheme({
+                        fields: Schema.is(ThemePreset)(value) ? { themePreset: value } : {},
+                      })
+                    )
+                    .children(
+                      Arr.map(ThemePreset.literals, (preset) =>
+                        h.option
+                          .key(preset)
+                          .attr('value', preset)
+                          .selected(appearance.themePreset === preset)
+                          .children(paletteLabels[preset])
+                      )
+                    )
+                ),
+                h.p.class('text-secondary').children('Changes all connected Hub screens, including the Wall Board.'),
+                appearance.themePreset === 'custom' &&
+                  h.div.class('flex flex-wrap gap-4').children(
+                    colorInput(
+                      'Custom Background',
+                      appearance.customBgHex ?? customColorDefaults.background,
+                      (customBgHex) => ({ customBgHex })
+                    ),
+                    colorInput(
+                      'Custom Accent',
+                      appearance.customAccentHex ?? customColorDefaults.accent,
+                      (customAccentHex) => ({ customAccentHex })
+                    )
+                  ),
+                h.button
+                  .attr('type', 'submit')
+                  .class(`${primary} self-start`)
+                  .disabled(displayBusy)
+                  .children('Save Shared Theme'),
+                feedback(model.appearanceFeedback)
+              )
         ),
       metadata === undefined &&
         h.p
@@ -510,6 +618,24 @@ export const SettingsPage = Html.component({
                         .attr('value', '24h')
                         .selected(display.clockFormat === '24h')
                         .children('24-hour')
+                    )
+                ),
+                h.label.class('grid gap-1.5').children(
+                  'Timezone',
+                  h.select
+                    .class(field)
+                    .disabled(displayBusy)
+                    .on('change', ({ value }) => Message.ChangedDisplay({ fields: { timezone: value } }))
+                    .children(
+                      !Arr.some(timezoneChoices, (choice) => choice.timezone === display.timezone) &&
+                        h.option.attr('value', display.timezone).selected(true).children(display.timezone),
+                      Arr.map(timezoneChoices, ({ timezone, label }) =>
+                        h.option
+                          .key(timezone)
+                          .attr('value', timezone)
+                          .selected(display.timezone === timezone)
+                          .children(label)
+                      )
                     )
                 )
               ),

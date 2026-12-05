@@ -1,4 +1,5 @@
 import { CalendarMember, demoMembers } from '@garage/calendar'
+import * as Arr from 'effect/Array'
 import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
@@ -42,8 +43,26 @@ export class HouseholdRepo extends Context.Service<HouseholdRepo>()('@garage/hub
         clock_format TEXT NOT NULL CHECK (clock_format IN ('12h', '24h')),
         default_eink INTEGER NOT NULL CHECK (default_eink IN (0, 1)),
         show_pinned_note INTEGER NOT NULL CHECK (show_pinned_note IN (0, 1)),
-        show_reminders_on_board INTEGER NOT NULL CHECK (show_reminders_on_board IN (0, 1))
+        show_reminders_on_board INTEGER NOT NULL CHECK (show_reminders_on_board IN (0, 1)),
+        timezone TEXT NOT NULL DEFAULT 'local',
+        theme_preset TEXT NOT NULL DEFAULT 'system',
+        custom_bg_hex TEXT,
+        custom_accent_hex TEXT
       )`
+          const columns = yield* sql`PRAGMA table_info(hub_settings)`
+          const hasColumn = (name: string) => Arr.some(columns, (column) => column.name === name)
+          if (!hasColumn('timezone')) {
+            yield* sql`ALTER TABLE hub_settings ADD COLUMN timezone TEXT NOT NULL DEFAULT 'local'`
+          }
+          if (!hasColumn('theme_preset')) {
+            yield* sql`ALTER TABLE hub_settings ADD COLUMN theme_preset TEXT NOT NULL DEFAULT 'system'`
+          }
+          if (!hasColumn('custom_bg_hex')) {
+            yield* sql`ALTER TABLE hub_settings ADD COLUMN custom_bg_hex TEXT`
+          }
+          if (!hasColumn('custom_accent_hex')) {
+            yield* sql`ALTER TABLE hub_settings ADD COLUMN custom_accent_hex TEXT`
+          }
         })
       )
       .pipe(Effect.mapError(() => storageError('create household tables')))
@@ -82,7 +101,8 @@ export class HouseholdRepo extends Context.Service<HouseholdRepo>()('@garage/hub
 
     const getSettings = Effect.fn('hub.household.getSettings')(function* () {
       const [row] = yield* sql`SELECT hub_title AS hubTitle, clock_format AS clockFormat, default_eink AS defaultEink,
-        show_pinned_note AS showPinnedNote, show_reminders_on_board AS showRemindersOnBoard
+        show_pinned_note AS showPinnedNote, show_reminders_on_board AS showRemindersOnBoard,
+        timezone, theme_preset AS themePreset, custom_bg_hex AS customBgHex, custom_accent_hex AS customAccentHex
         FROM hub_settings WHERE id = 1`.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(SettingsRows)),
         Effect.mapError(() => storageError('read hub settings'))
@@ -102,14 +122,17 @@ export class HouseholdRepo extends Context.Service<HouseholdRepo>()('@garage/hub
       if (!Schema.is(HubSettings)(settings)) {
         return yield* HouseholdValidationError.make({ message: 'Enter a title and valid display settings.' })
       }
-      yield* sql`INSERT INTO hub_settings (id, hub_title, clock_format, default_eink, show_pinned_note, show_reminders_on_board)
+      yield* sql`INSERT INTO hub_settings (
+          id, hub_title, clock_format, default_eink, show_pinned_note, show_reminders_on_board,
+          timezone, theme_preset, custom_bg_hex, custom_accent_hex)
         VALUES (1, ${settings.hubTitle}, ${settings.clockFormat}, ${settings.defaultEink ? 1 : 0},
-          ${settings.showPinnedNote ? 1 : 0}, ${settings.showRemindersOnBoard ? 1 : 0})
+          ${settings.showPinnedNote ? 1 : 0}, ${settings.showRemindersOnBoard ? 1 : 0},
+          ${settings.timezone}, ${settings.themePreset}, ${settings.customBgHex}, ${settings.customAccentHex})
         ON CONFLICT (id) DO UPDATE SET hub_title = excluded.hub_title, clock_format = excluded.clock_format,
           default_eink = excluded.default_eink, show_pinned_note = excluded.show_pinned_note,
-          show_reminders_on_board = excluded.show_reminders_on_board`.pipe(
-        Effect.mapError(() => storageError('save hub settings'))
-      )
+          show_reminders_on_board = excluded.show_reminders_on_board, timezone = excluded.timezone,
+          theme_preset = excluded.theme_preset, custom_bg_hex = excluded.custom_bg_hex,
+          custom_accent_hex = excluded.custom_accent_hex`.pipe(Effect.mapError(() => storageError('save hub settings')))
       return settings
     })
 

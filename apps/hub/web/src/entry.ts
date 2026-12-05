@@ -11,7 +11,7 @@ import * as Socket from 'effect/socket/Socket'
 
 import { HubApi } from './api.js'
 import { App } from './App.js'
-import { dateIsoFromEpochMs, localOffsetMinutes } from './calendar-math.js'
+import { localOffsetMinutes } from './calendar-math.js'
 import { AppRoute } from './routes.js'
 import { AppServicesLayer } from './services.js'
 import serviceWorkerUrl from './sw.js?url&no-inline'
@@ -28,10 +28,8 @@ const initialProps = Effect.gen(function* () {
   const now = yield* DateTime.now
   const offsetMinutes = localOffsetMinutes(now)
   const initialNowMs = DateTime.toEpochMillis(now)
-  const todayIso = dateIsoFromEpochMs({ epochMs: initialNowMs, offsetMinutes })
   return {
     route,
-    todayIso,
     offsetMinutes,
     initialNowMs,
     initialTheme: initialBrowserTheme(),

@@ -18,6 +18,7 @@ import * as RpcClient from 'effect/rpc/RpcClient'
 import * as RpcSerialization from 'effect/rpc/RpcSerialization'
 import * as Schema from 'effect/Schema'
 import * as Socket from 'effect/socket/Socket'
+import * as SqlClient from 'effect/sql/SqlClient'
 
 import { HubChangeEvent, HubEventBus } from '../src/events.js'
 import { ExternalFeed } from '../src/feed.js'
@@ -151,6 +152,10 @@ it.effect('stores household members and display settings and returns them in boo
       defaultEink: true,
       showPinnedNote: false,
       showRemindersOnBoard: false,
+      timezone: 'America/Chicago',
+      themePreset: 'custom',
+      customBgHex: '#102030',
+      customAccentHex: '#EF4789',
     })
     const updated = yield* http('hub.updateSettings', settings)
     assert.deepStrictEqual(updated, { ...settings, hubTitle: 'Example Hub' })
@@ -176,18 +181,40 @@ it.effect('stores household members and display settings and returns them in boo
   })
 )
 
-it.effect('persists the household across server restarts and does not seed over existing members', () =>
+it.effect('migrates legacy settings without losing data and keeps new values across restarts', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
     const databasePath = path.join(directory, 'household.sqlite')
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TABLE hub_settings (
+        id INTEGER PRIMARY KEY, hub_title TEXT NOT NULL, clock_format TEXT NOT NULL,
+        default_eink INTEGER NOT NULL, show_pinned_note INTEGER NOT NULL, show_reminders_on_board INTEGER NOT NULL
+      )`
+      yield* sql`INSERT INTO hub_settings VALUES (1, 'Original Hub', '24h', 1, 0, 1)`
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: databasePath })))
     const expected = yield* Effect.scoped(
       Effect.gen(function* () {
         const { httpUrl } = yield* makeServer({ demoMode: false, databasePath })
         const http = yield* makeHttpClient(httpUrl)
+        const before = yield* http('hub.bootstrap', undefined)
+        assert.deepStrictEqual(before.settings, {
+          ...defaultHubSettings,
+          hubTitle: 'Original Hub',
+          clockFormat: '24h',
+          defaultEink: true,
+          showPinnedNote: false,
+        })
         const member = yield* http('hub.saveMember', { displayName: 'Member 1', colorToken: 'green' })
-        const settings = yield* http('hub.updateSettings', { ...defaultHubSettings, hubTitle: 'Example Hub' })
+        const settings = yield* http('hub.updateSettings', {
+          ...before.settings,
+          timezone: 'America/New_York',
+          themePreset: 'custom',
+          customBgHex: '#263045',
+          customAccentHex: '#F9A5CE',
+        })
         return { members: [member], settings, feeds: [], demoMode: true, googleOAuthConfigured: false }
       })
     )
@@ -384,7 +411,13 @@ it.effect('broadcasts successful RPC mutations to both connected WebSocket subsc
     ])
     yield* http('calendar.upsertDayNote', { dateIso: '2024-02-26', note: { text: 'Example note', strokes: [] } })
     const member = yield* http('hub.saveMember', { displayName: 'Member 1', colorToken: 'blue' })
-    yield* second('hub.updateSettings', { ...defaultHubSettings, clockFormat: '24h' })
+    const sharedSettings = {
+      ...defaultHubSettings,
+      timezone: 'America/Chicago',
+      themePreset: 'pink',
+    } satisfies HubSettings
+    yield* second('hub.updateSettings', sharedSettings)
+    assert.deepStrictEqual((yield* first('hub.bootstrap', undefined)).settings, sharedSettings)
     yield* first('hub.deleteMember', { id: member.id })
     const updates = yield* Queue.takeN(firstUpdates, 6)
     assert.deepStrictEqual(

@@ -18,21 +18,70 @@ import {
   eventsForDate,
   formatClock,
   formatDayLong,
-  formatDayShort,
   formatTimeRange,
   formatWeekRangeTitle,
-  groupUpcomingBoardDays,
+  isoDateForTimezone,
   localDateTimeToEpochMs,
   mondayOfWeek,
   monthGridDays,
-  nextDaysIso,
+  offsetMinutesForTimezone,
   startOfWeekIso,
   utcMidnightMs,
   weekDaysIso,
 } from '../src/calendar-math.js'
-import type { UpcomingBoardDaySegment } from '../src/calendar-math.js'
 
 describe('calendar-math', () => {
+  it('gets the household date and seasonal offset independent of the device zone', () => {
+    const winter = { epochMs: Date.UTC(2026, 0, 5, 2), fallbackOffsetMinutes: 60 }
+    assert.strictEqual(offsetMinutesForTimezone({ ...winter, timezone: 'America/Chicago' }), -360)
+    assert.strictEqual(isoDateForTimezone({ ...winter, timezone: 'America/Chicago' }), '2026-01-04')
+    assert.strictEqual(offsetMinutesForTimezone({ ...winter, timezone: 'UTC' }), 0)
+    assert.strictEqual(isoDateForTimezone({ ...winter, timezone: 'UTC' }), '2026-01-05')
+    assert.strictEqual(offsetMinutesForTimezone({ ...winter, timezone: 'local' }), 60)
+    assert.strictEqual(offsetMinutesForTimezone({ ...winter, timezone: 'Invalid/Zone' }), 60)
+    assert.strictEqual(
+      offsetMinutesForTimezone({ ...winter, timezone: 'America/Chicago', epochMs: Date.UTC(2026, 6, 5) }),
+      -300
+    )
+    assert.strictEqual(offsetMinutesForTimezone({ ...winter, timezone: 'Asia/Kathmandu' }), 345)
+  })
+
+  it('formats both sides of a DST change and keeps all-day events on their UTC dates', () => {
+    const transition: CalendarEvent = {
+      id: 'transition',
+      sourceId: 'local',
+      externalId: null,
+      recurringEventId: null,
+      title: 'Example event',
+      description: '',
+      location: '',
+      memberIds: [],
+      allDay: false,
+      startAtMs: Date.UTC(2026, 2, 8, 7, 30),
+      endAtMs: Date.UTC(2026, 2, 8, 8, 30),
+    }
+    const late = { ...transition, id: 'late', startAtMs: Date.UTC(2026, 2, 9, 4, 30), endAtMs: Date.UTC(2026, 2, 9, 5) }
+    const allDay = {
+      ...transition,
+      id: 'all-day',
+      allDay: true,
+      startAtMs: Date.UTC(2026, 2, 9),
+      endAtMs: Date.UTC(2026, 2, 10),
+    }
+    const timezone = 'America/Chicago'
+    assert.strictEqual(formatTimeRange({ event: transition, timezone }), '1:30 AM – 3:30 AM')
+    assert.deepStrictEqual(eventsForDate({ events: [transition, late, allDay], dateIso: '2026-03-08', timezone }), [
+      transition,
+      late,
+    ])
+    const draft = draftFromEvent({ event: transition, timezone })
+    assert.strictEqual(draft.startTimeHm, '01:30')
+    assert.strictEqual(draft.endTimeHm, '03:30')
+    const write = buildEventWrite({ draft, timezone })
+    assert.isTrue(
+      write.ok && write.value.startAtMs === transition.startAtMs && write.value.endAtMs === transition.endAtMs
+    )
+  })
   it('computes Sunday-start 7-day weeks and month grids', () => {
     assert.strictEqual(startOfWeekIso('2026-12-02'), '2026-11-29')
     assert.deepStrictEqual(weekDaysIso('2026-12-02'), [
@@ -230,91 +279,4 @@ describe('calendar-math', () => {
       assert.isFalse(badEnd.ok)
     })
   )
-})
-
-const isWeekendLabel = (dateIso: string): boolean => {
-  const weekday = formatDayShort(dateIso).weekday
-  return weekday === 'Sat' || weekday === 'Sun'
-}
-
-const assertBalancedWindow = (startDateIso: string): ReadonlyArray<UpcomingBoardDaySegment> => {
-  const dates = nextDaysIso({ startDateIso, count: 7 })
-  const segments = groupUpcomingBoardDays(dates)
-  assert.deepStrictEqual(
-    Arr.flatMap(segments, (segment) => segment.dates),
-    dates
-  )
-  Arr.forEach(segments, (segment) => {
-    const count = Arr.length(segment.dates)
-    assert.strictEqual(count > 0, true)
-    assert.strictEqual(count > 1 && count % segment.columns === 1, false)
-    assert.strictEqual(segment.columns <= count, true)
-    Arr.forEach(segment.dates, (dateIso) => {
-      assert.strictEqual(isWeekendLabel(dateIso), segment.kind === 'weekend')
-    })
-  })
-  return segments
-}
-
-describe('groupUpcomingBoardDays', () => {
-  it('splits a Thursday start into weekday, weekend, and weekday runs', () => {
-    const segments = assertBalancedWindow('2026-12-03')
-    assert.deepStrictEqual(
-      Arr.map(segments, (segment) => ({ kind: segment.kind, dates: segment.dates, columns: segment.columns })),
-      [
-        { kind: 'weekday', dates: ['2026-12-03', '2026-12-04'], columns: 2 },
-        { kind: 'weekend', dates: ['2026-12-05', '2026-12-06'], columns: 2 },
-        { kind: 'weekday', dates: ['2026-12-07', '2026-12-08', '2026-12-09'], columns: 3 },
-      ]
-    )
-  })
-
-  it('keeps order and avoids orphan cards from Saturday, Sunday, and Monday starts', () => {
-    const emptySegment: UpcomingBoardDaySegment = { kind: 'weekday', dates: [], columns: 0 }
-    const saturday = assertBalancedWindow('2026-12-05')
-    const saturdayFirst = Option.getOrElse(Arr.head(saturday), () => emptySegment)
-    const saturdayLast = Option.getOrElse(Arr.last(saturday), () => emptySegment)
-    assert.deepStrictEqual(
-      Arr.map(saturday, (segment) => segment.kind),
-      ['weekend', 'weekday']
-    )
-    assert.strictEqual(Arr.length(saturdayFirst.dates), 2)
-    assert.strictEqual(saturdayFirst.columns, 2)
-    assert.strictEqual(Arr.length(saturdayLast.dates), 5)
-    assert.strictEqual(saturdayLast.columns, 3)
-
-    const sunday = assertBalancedWindow('2026-12-06')
-    assert.deepStrictEqual(
-      Arr.map(sunday, (segment) => ({
-        kind: segment.kind,
-        columns: segment.columns,
-        count: Arr.length(segment.dates),
-      })),
-      [
-        { kind: 'weekend', columns: 1, count: 1 },
-        { kind: 'weekday', columns: 3, count: 5 },
-        { kind: 'weekend', columns: 1, count: 1 },
-      ]
-    )
-
-    const monday = assertBalancedWindow('2026-12-07')
-    assert.deepStrictEqual(
-      Arr.map(monday, (segment) => ({
-        kind: segment.kind,
-        columns: segment.columns,
-        count: Arr.length(segment.dates),
-      })),
-      [
-        { kind: 'weekday', columns: 3, count: 5 },
-        { kind: 'weekend', columns: 2, count: 2 },
-      ]
-    )
-  })
-
-  it('has zero orphans for every 7-day start in the week', () => {
-    Arr.forEach(nextDaysIso({ startDateIso: '2026-12-03', count: 7 }), (startDateIso) => {
-      assertBalancedWindow(startDateIso)
-    })
-    assert.deepStrictEqual(groupUpcomingBoardDays([]), [])
-  })
 })

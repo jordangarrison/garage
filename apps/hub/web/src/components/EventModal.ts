@@ -115,6 +115,7 @@ export const EventModal = Html.component({
     event: Schema.Option(CalendarEvent),
     defaultDateIso: Schema.String,
     offsetMinutes: Schema.Finite,
+    timezone: Schema.String,
     members: Schema.Array(CalendarMember),
   }),
   model: Schema.Struct({
@@ -146,7 +147,8 @@ export const EventModal = Html.component({
             Option.getOrElse(() => [])
           ),
         }),
-      onSome: (existing) => draftFromEvent({ event: existing, offsetMinutes: $.props.offsetMinutes }),
+      onSome: (existing) =>
+        draftFromEvent({ event: existing, offsetMinutes: $.props.offsetMinutes, timezone: $.props.timezone }),
     })
     return {
       ...draft,
@@ -185,7 +187,11 @@ export const EventModal = Html.component({
             $.evolve({ errorText: Option.none() }).run(DeleteEventCommand.make({ id: existing.id })),
         }),
       SubmittedForm: () => {
-        const result = buildEventWrite({ draft: $.model, offsetMinutes: $.props.offsetMinutes })
+        const result = buildEventWrite({
+          draft: $.model,
+          offsetMinutes: $.props.offsetMinutes,
+          timezone: $.props.timezone,
+        })
         if (!result.ok) {
           return $.evolve({ errorText: Option.some(result.error) })
         }

@@ -87,12 +87,22 @@ it.effect('edits members and display settings from /settings and syncs calendar 
             }),
           'hub.updateSettings': (write) =>
             Effect.sync(() => {
-              assert.deepStrictEqual(write, {
-                ...defaultHubSettings,
-                hubTitle: 'Example Hub',
-                clockFormat: '24h',
-                defaultEink: true,
-              })
+              if (write.themePreset === 'custom') {
+                assert.deepStrictEqual(write, {
+                  ...settings,
+                  themePreset: 'custom',
+                  customBgHex: '#102030',
+                  customAccentHex: '#F3ACCE',
+                })
+              } else {
+                assert.deepStrictEqual(write, {
+                  ...defaultHubSettings,
+                  hubTitle: 'Example Hub',
+                  clockFormat: '24h',
+                  defaultEink: true,
+                  timezone: 'America/Chicago',
+                })
+              }
               settings = write
               return settings
             }),
@@ -131,7 +141,6 @@ it.effect('edits members and display settings from /settings and syncs calendar 
     const props = Router.currentRoute(AppRoute).pipe(
       Effect.map((route) => ({
         route,
-        todayIso: '2026-12-05',
         initialNowMs: 1_796_472_000_000,
         offsetMinutes: 0,
       }))
@@ -171,10 +180,19 @@ it.effect('edits members and display settings from /settings and syncs calendar 
     yield* play.expect(HtmlLocator.role('alert')).toHaveText('Enter a Hub display title.')
     yield* play.type(title, ' Example Hub ')
     yield* play.change(HtmlLocator.role('combobox', { name: 'Clock format' }), '24h')
+    yield* play.change(HtmlLocator.role('combobox', { name: 'Timezone' }), 'America/Chicago')
     yield* play.change(HtmlLocator.role('checkbox', { name: 'Default Wall Board E-Ink mode' }), { checked: true })
     yield* play.submit(title)
     yield* play.expect(Locator.text('Example Hub', { exact: true })).toHaveCount(1)
     yield* play.expect(title).toHaveValue('Example Hub')
+
+    const theme = HtmlLocator.role('combobox', { name: 'Shared Color Theme' })
+    yield* play.change(theme, 'custom')
+    yield* play.change(HtmlLocator.label('Custom Background'), '#102030')
+    yield* play.change(HtmlLocator.label('Custom Accent'), '#F3ACCE')
+    yield* play.click(HtmlLocator.role('button', { name: 'Save Shared Theme' }))
+    yield* play.expect(Locator.text('Shared theme saved.', { exact: true })).toHaveCount(1)
+    yield* play.expect(theme).toHaveValue('custom')
 
     yield* play.expect(Locator.text('Not synced yet', { exact: true })).toHaveCount(1)
     yield* play.click('Sync Now')

@@ -45,7 +45,10 @@ it.effect('live updates refetch only the affected queries, including after the s
             Effect.andThen(Ref.get(calls)),
             Effect.map(({ bootstrap }) => ({
               members: [],
-              settings: { ...defaultHubSettings, hubTitle: bootstrap > 1 ? 'Updated Hub' : 'Original Hub' },
+              settings:
+                bootstrap > 1
+                  ? { ...defaultHubSettings, hubTitle: 'Updated Hub', themePreset: 'pink', timezone: 'America/Chicago' }
+                  : { ...defaultHubSettings, hubTitle: 'Original Hub' },
               demoMode: false,
               googleOAuthConfigured: false,
               feeds: [],
@@ -72,7 +75,7 @@ it.effect('live updates refetch only the affected queries, including after the s
     ).pipe(Layer.provide(rpc))
     const services = AppServicesLayer.pipe(Layer.provideMerge(api))
     const runtime = Layer.mergeAll(Router.memory({ routes: AppRoute, url: '/' }), TestHost.layer(), services)
-    const props = { route: AppRoute.Home(), todayIso: '2026-12-05', offsetMinutes: 0, initialNowMs: 1_796_472_000_000 }
+    const props = { route: AppRoute.Home(), offsetMinutes: 0, initialNowMs: 1_796_472_000_000 }
 
     yield* Effect.gen(function* () {
       const root = yield* TestHost.mount(App, props)
@@ -103,6 +106,8 @@ it.effect('live updates refetch only the affected queries, including after the s
       yield* publish(Option.some({ scope: 'household', atMs: 400 }))
       yield* expectCalls({ ...refreshed, bootstrap: 2 })
       assert.include(root.text(), 'Updated Hub')
+      assert.strictEqual(root.model()?.settings.themePreset, 'pink')
+      assert.strictEqual(root.model()?.settings.timezone, 'America/Chicago')
     }).pipe(Effect.provide(runtime))
   })
 )
