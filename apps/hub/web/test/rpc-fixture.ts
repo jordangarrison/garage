@@ -33,6 +33,7 @@ const defaults = HubRpcGroup.of({
   'calendar.createEvent': () => unexpected,
   'calendar.updateEvent': () => unexpected,
   'calendar.deleteEvent': () => unexpected,
+  'calendar.listDayNotes': () => Effect.succeed([]),
   'calendar.getDayNote': () => Effect.succeed(null),
   'calendar.upsertDayNote': () => unexpected,
   'calendar.listSources': () => Effect.succeed([]),

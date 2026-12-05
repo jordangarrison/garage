@@ -1,16 +1,17 @@
 import { Command, UiSchema } from '@effect/ui'
 import type { Component } from '@effect/ui'
 import { Canvas, Html } from '@effect/ui/html'
-import { DayNote, DayNoteWrite, InkPoint, InkStroke } from '@garage/calendar'
+import { DayNote, DayNoteWrite, InkColor, InkPoint, InkStroke } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
-import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 
 import { DayNotesTag, GetDayNote, HubApi } from '../api.js'
 import { formatDayShort } from '../calendar-math.js'
 import {
+  INK_PEN_COLORS,
   INK_SCENE_HEIGHT,
   INK_SCENE_WIDTH,
   appendInkPoint,
@@ -22,16 +23,17 @@ import {
   toDayNoteWrite,
   undoInkStroke,
 } from '../ink.js'
-import type { InkStrokeValue } from '../ink.js'
 import { EffectiveTheme, inkPalette } from '../theme.js'
 
 const PointerKind = Schema.Literals(['mouse', 'touch', 'pen', ''])
+const PenColor = Schema.NullOr(InkColor)
 
 export const InkScratchpadMessage = UiSchema.TaggedEnum({
   PointerDown: { x: Schema.Finite, y: Schema.Finite, pointerType: PointerKind },
   PointerMove: { x: Schema.Finite, y: Schema.Finite, pointerType: PointerKind },
   PointerUp: { x: Schema.Finite, y: Schema.Finite, pointerType: PointerKind },
   ToggledPenOnly: {},
+  SelectedColor: { color: PenColor },
   ClickedUndo: {},
   ClickedClear: {},
   UpdatedText: { text: Schema.String },
@@ -66,6 +68,9 @@ export class SaveDayNoteCommand extends Command.Service<SaveDayNoteCommand>()('h
 const InkScratchpadModel = Schema.Struct({
   text: Schema.String,
   strokes: Schema.Array(InkStroke),
+  strokeColors: Schema.Array(PenColor),
+  selectedColor: PenColor,
+  activeColor: PenColor,
   activeStroke: Schema.Array(InkPoint),
   activePointer: Schema.Option(PointerKind),
   penOnly: Schema.Boolean,
@@ -77,23 +82,13 @@ const InkScratchpadModel = Schema.Struct({
 type InkScratchpadModelValue = typeof InkScratchpadModel.Type
 type NoteQueryResult = Component.QueryResultOf<Component.QueryOne<typeof GetDayNote>>
 
-interface ResolvedDraft {
-  readonly text: string
-  readonly strokes: ReadonlyArray<InkStrokeValue>
-}
-
-const resolveDraft = (model: InkScratchpadModelValue, queryResult: NoteQueryResult): ResolvedDraft => {
-  if (model.dirty) {
-    return { text: model.text, strokes: model.strokes }
+const resolveDraft = (model: InkScratchpadModelValue, queryResult: NoteQueryResult) => {
+  if (model.dirty || !Predicate.isTagged(queryResult, 'Success')) {
+    return { text: model.text, strokes: model.strokes, strokeColors: model.strokeColors }
   }
-  return Match.valueTags(queryResult, {
-    Initial: () => ({ text: model.text, strokes: model.strokes }),
-    Failure: () => ({ text: model.text, strokes: model.strokes }),
-    Success: ({ value }) =>
-      Option.match(value, {
-        onNone: () => ({ text: '', strokes: [] }),
-        onSome: (note) => ({ text: note.text, strokes: note.strokes }),
-      }),
+  return Option.match(queryResult.value, {
+    onNone: () => ({ text: '', strokes: [], strokeColors: [] }),
+    onSome: ({ text, strokes, strokeColors = [] }) => ({ text, strokes, strokeColors }),
   })
 }
 
@@ -119,6 +114,9 @@ export const InkScratchpad = Html.component({
   init: () => ({
     text: '',
     strokes: [],
+    strokeColors: [],
+    selectedColor: null,
+    activeColor: null,
     activeStroke: [],
     activePointer: Option.none(),
     penOnly: false,
@@ -135,9 +133,9 @@ export const InkScratchpad = Html.component({
         const current = resolveDraft($.model, $.queries.note)
         const point = inkPointFromScenePointer({ x, y })
         return $.evolve({
-          text: current.text,
-          strokes: current.strokes,
+          ...current,
           activeStroke: [point],
+          activeColor: $.model.selectedColor,
           activePointer: Option.some(pointerType),
           dirty: true,
           statusText: Option.none(),
@@ -160,13 +158,14 @@ export const InkScratchpad = Html.component({
         const point = inkPointFromScenePointer({ x, y })
         const finished = appendInkPoint({ stroke: $.model.activeStroke, point, minDistance: 0.001 })
         return $.evolve({
-          strokes: (strokes) => commitInkStroke({ strokes, activeStroke: finished }),
+          ...commitInkStroke({ ...$.model, activeStroke: finished }),
           activeStroke: [],
           activePointer: Option.none(),
           dirty: true,
         })
       },
       ToggledPenOnly: () => $.evolve({ penOnly: !$.model.penOnly }),
+      SelectedColor: ({ color }) => $.evolve({ selectedColor: color }),
       ClickedUndo: () => {
         const current = resolveDraft($.model, $.queries.note)
         if (Arr.length(current.strokes) === 0) {
@@ -174,7 +173,7 @@ export const InkScratchpad = Html.component({
         }
         return $.evolve({
           text: current.text,
-          strokes: undoInkStroke(current.strokes),
+          ...undoInkStroke(current),
           activeStroke: [],
           activePointer: Option.none(),
           dirty: true,
@@ -190,6 +189,7 @@ export const InkScratchpad = Html.component({
         return $.evolve({
           text: current.text,
           strokes: [],
+          strokeColors: [],
           activeStroke: [],
           activePointer: Option.none(),
           dirty: true,
@@ -200,8 +200,8 @@ export const InkScratchpad = Html.component({
       UpdatedText: ({ text }) => {
         const current = resolveDraft($.model, $.queries.note)
         return $.evolve({
+          ...current,
           text,
-          strokes: current.strokes,
           dirty: true,
           statusText: Option.none(),
           errorText: Option.none(),
@@ -209,10 +209,9 @@ export const InkScratchpad = Html.component({
       },
       ClickedSave: () => {
         const current = resolveDraft($.model, $.queries.note)
-        const payload = toDayNoteWrite({ text: current.text, strokes: current.strokes })
+        const payload = toDayNoteWrite(current)
         return $.evolve({
-          text: payload.text,
-          strokes: payload.strokes,
+          ...payload,
           statusText: Option.none(),
           errorText: Option.none(),
         }).run(SaveDayNoteCommand.make({ dateIso: $.props.dateIso, note: payload }))
@@ -221,6 +220,7 @@ export const InkScratchpad = Html.component({
         $.evolve({
           text: note.text,
           strokes: note.strokes,
+          strokeColors: note.strokeColors ?? [],
           activeStroke: [],
           activePointer: Option.none(),
           dirty: false,
@@ -236,21 +236,20 @@ export const InkScratchpad = Html.component({
   view: (h, model) => {
     const current = resolveDraft(model, h.queries.note)
     const isSaving = h.isRunning(SaveDayNoteCommand)
-    const isLoading = Match.valueTags(h.queries.note, {
-      Initial: () => true,
-      Success: () => false,
-      Failure: () => false,
-    })
+    const isLoading = Predicate.isTagged(h.queries.note, 'Initial')
+    const canEdit = !isSaving && (model.dirty || Predicate.isTagged(h.queries.note, 'Success'))
+    const palette = inkPalette({ theme: h.props.effectiveTheme, eink: false })
     const shortDate = formatDayShort(h.props.dateIso)
     const strokeCount = Arr.length(current.strokes)
 
     const shapes = strokesToCanvasShapes({
-      strokes: current.strokes,
+      ...current,
       activeStroke: model.activeStroke,
+      activeColor: model.activeColor,
       options: {
         width: INK_SCENE_WIDTH,
         height: INK_SCENE_HEIGHT,
-        ...inkPalette({ theme: h.props.effectiveTheme, eink: false }),
+        ...palette,
       },
     })
 
@@ -283,7 +282,7 @@ export const InkScratchpad = Html.component({
               .children(model.penOnly ? 'Stylus only' : 'Pen + Touch'),
             h.button
               .attr('type', 'button')
-              .disabled(strokeCount === 0)
+              .disabled(!canEdit || strokeCount === 0)
               .class(
                 'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-paper px-3 py-2 text-xs font-medium text-ink hover:bg-surface disabled:opacity-40'
               )
@@ -291,7 +290,7 @@ export const InkScratchpad = Html.component({
               .children('Undo'),
             h.button
               .attr('type', 'button')
-              .disabled(strokeCount === 0)
+              .disabled(!canEdit || strokeCount === 0)
               .class(
                 'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-paper px-3 py-2 text-xs font-medium text-secondary hover:bg-surface disabled:opacity-40'
               )
@@ -299,13 +298,36 @@ export const InkScratchpad = Html.component({
               .children('Clear Ink')
           )
         ),
+        h.div
+          .class('flex flex-wrap items-center gap-x-2')
+          .attr('role', 'group')
+          .attr('aria-label', 'Pen color')
+          .children(
+            h.span.class('text-xs font-medium text-secondary').children('Pen color'),
+            Arr.map(INK_PEN_COLORS, ({ label, color }) =>
+              h.button
+                .key(label)
+                .attr('type', 'button')
+                .attr('aria-label', `Pen color: ${label}`)
+                .attr('title', label)
+                .attr('aria-pressed', model.selectedColor === color ? 'true' : 'false')
+                .class(
+                  'touch-target grid place-items-center rounded-full border-2',
+                  model.selectedColor === color ? 'border-ink' : 'border-transparent hover:border-rule'
+                )
+                .on('click', InkScratchpadMessage.SelectedColor({ color }))
+                .children(h.span.class('size-7 rounded-full').style({ backgroundColor: color ?? palette.inkColor }))
+            )
+          ),
         h.div.class('overflow-hidden rounded-xl border border-rule bg-ink-paper').children(
           Canvas.view(h, {
             width: INK_SCENE_WIDTH,
             height: INK_SCENE_HEIGHT,
             pixelRatio: 'auto',
             shapes,
-            onPointerDown: ({ pointerType, x, y }) => InkScratchpadMessage.PointerDown({ x, y, pointerType }),
+            onPointerDown: canEdit
+              ? ({ pointerType, x, y }) => InkScratchpadMessage.PointerDown({ x, y, pointerType })
+              : undefined,
             onPointerMove: ({ pointerType, x, y }) => InkScratchpadMessage.PointerMove({ x, y, pointerType }),
             onPointerUp: ({ pointerType, x, y }) => InkScratchpadMessage.PointerUp({ x, y, pointerType }),
           })
@@ -317,13 +339,10 @@ export const InkScratchpad = Html.component({
             .attr('aria-label', `Ink scratchpad for ${h.props.dateIso}`)
             .children('Stylus and touch ink scratchpad')
         ),
-        h.div.class('flex flex-col gap-1.5').children(
-          h.label
-            .attr('for', `day-note-text-${h.props.dateIso}`)
-            .class('text-xs font-medium uppercase tracking-wider text-muted')
-            .children('Typed note'),
+        h.label.class('flex flex-col gap-1.5').children(
+          h.span.class('text-xs font-medium text-secondary').children('Typed note'),
           h.textarea
-            .id(`day-note-text-${h.props.dateIso}`)
+            .disabled(!canEdit)
             .attr('rows', h.props.compact ? '2' : '3')
             .attr('placeholder', 'Jot reminders, shopping items, or pickup notes...')
             .class(
@@ -342,17 +361,19 @@ export const InkScratchpad = Html.component({
                   onNone: () =>
                     isLoading
                       ? 'Loading note...'
-                      : model.dirty
-                        ? 'Unsaved changes'
-                        : model.penOnly
-                          ? 'Palm rejection on — stylus input only'
-                          : 'Ready for pen or touch',
+                      : !canEdit && !isSaving
+                        ? 'Could not load this note'
+                        : model.dirty
+                          ? 'Unsaved changes'
+                          : model.penOnly
+                            ? 'Palm rejection on — stylus input only'
+                            : 'Ready for pen or touch',
                 }),
             })
           ),
           h.button
             .attr('type', 'button')
-            .disabled(isSaving || !model.dirty)
+            .disabled(isSaving || !model.dirty || Option.isSome(model.activePointer))
             .class(
               'touch-target inline-flex items-center justify-center rounded-lg bg-action px-5 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-40'
             )

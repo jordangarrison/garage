@@ -14,6 +14,15 @@ export const MAX_NOTE_TEXT_LENGTH = 65_536
 export type InkPointValue = typeof InkPoint.Type
 export type InkStrokeValue = typeof InkStroke.Type
 
+export const INK_PEN_COLORS = [
+  { label: 'Default Ink', color: null },
+  { label: 'Pink', color: '#DB2777' },
+  { label: 'Blue', color: '#2563EB' },
+  { label: 'Green', color: '#16A34A' },
+  { label: 'Orange', color: '#EA580C' },
+  { label: 'Purple', color: '#9333EA' },
+] as const
+
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value))
 
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000
@@ -86,35 +95,43 @@ export const appendInkPoint = (input: {
   return Arr.append(input.stroke, input.point)
 }
 
-export const commitInkStroke = (input: {
-  readonly strokes: ReadonlyArray<InkStrokeValue>
-  readonly activeStroke: ReadonlyArray<InkPointValue>
-}): ReadonlyArray<InkStrokeValue> => {
-  if (!Arr.isReadonlyArrayNonEmpty(input.activeStroke)) {
-    return input.strokes
+type InkDrawing = Pick<DayNoteWrite, 'strokes' | 'strokeColors'>
+type AlignedInkDrawing = Required<InkDrawing>
+type InkColorValue = AlignedInkDrawing['strokeColors'][number]
+
+const alignInkColors = ({ strokes, strokeColors }: InkDrawing): AlignedInkDrawing => ({
+  strokes,
+  strokeColors: Arr.map(strokes, (_, index) => strokeColors?.[index] ?? null),
+})
+
+export const commitInkStroke = (
+  input: InkDrawing & {
+    readonly activeStroke: ReadonlyArray<InkPointValue>
+    readonly activeColor: InkColorValue
   }
-  const limitedStroke: InkStrokeValue =
-    Arr.length(input.activeStroke) > MAX_INK_POINTS_PER_STROKE
-      ? [input.activeStroke[0], ...Arr.take(Arr.drop(input.activeStroke, 1), MAX_INK_POINTS_PER_STROKE - 1)]
-      : input.activeStroke
-  const next = Arr.append(input.strokes, limitedStroke)
-  return Arr.length(next) > MAX_INK_STROKES ? Arr.drop(next, Arr.length(next) - MAX_INK_STROKES) : next
+): AlignedInkDrawing => {
+  const { strokes, strokeColors } = alignInkColors(input)
+  if (!Arr.isReadonlyArrayNonEmpty(input.activeStroke)) {
+    return { strokes, strokeColors }
+  }
+  const limitedStroke: InkStrokeValue = [
+    input.activeStroke[0],
+    ...Arr.take(Arr.drop(input.activeStroke, 1), MAX_INK_POINTS_PER_STROKE - 1),
+  ]
+  const overflow = Math.max(0, Arr.length(strokes) + 1 - MAX_INK_STROKES)
+  return {
+    strokes: Arr.drop(Arr.append(strokes, limitedStroke), overflow),
+    strokeColors: Arr.drop(Arr.append(strokeColors, input.activeColor), overflow),
+  }
 }
 
-export const undoInkStroke = (strokes: ReadonlyArray<InkStrokeValue>): ReadonlyArray<InkStrokeValue> =>
-  Arr.dropRight(strokes, 1)
+export const undoInkStroke = (ink: InkDrawing): AlignedInkDrawing =>
+  alignInkColors({ ...ink, strokes: Arr.dropRight(ink.strokes, 1) })
 
-export const toDayNoteWrite = (input: {
-  readonly text: string
-  readonly strokes: ReadonlyArray<InkStrokeValue>
-}): DayNoteWrite => {
+export const toDayNoteWrite = (input: DayNoteWrite): DayNoteWrite & AlignedInkDrawing => {
   const boundedText =
     Str.length(input.text) > MAX_NOTE_TEXT_LENGTH ? Str.slice(0, MAX_NOTE_TEXT_LENGTH)(input.text) : input.text
-  const boundedStrokes = Arr.take(input.strokes, MAX_INK_STROKES)
-  return {
-    text: boundedText,
-    strokes: boundedStrokes,
-  }
+  return { text: boundedText, ...alignInkColors({ ...input, strokes: Arr.take(input.strokes, MAX_INK_STROKES) }) }
 }
 
 export const shouldAcceptPointer = (input: {
@@ -135,6 +152,7 @@ export interface InkRenderOptions {
   readonly inkColor: string
   readonly strokeWidth: number
   readonly showGuides: boolean
+  readonly forceMonochrome?: boolean
 }
 
 const strokeToShape = (
@@ -176,11 +194,13 @@ const strokeToShape = (
   )
 }
 
-export const strokesToCanvasShapes = (input: {
-  readonly strokes: ReadonlyArray<InkStrokeValue>
-  readonly activeStroke: ReadonlyArray<InkPointValue>
-  readonly options: InkRenderOptions
-}): ReadonlyArray<Canvas.Shape> => {
+export const strokesToCanvasShapes = (
+  input: InkDrawing & {
+    readonly activeStroke: ReadonlyArray<InkPointValue>
+    readonly activeColor?: InkColorValue
+    readonly options: InkRenderOptions
+  }
+): ReadonlyArray<Canvas.Shape> => {
   const options = input.options
   const backdrop: Canvas.Shape = Canvas.Rect({
     x: 0,
@@ -211,9 +231,16 @@ export const strokesToCanvasShapes = (input: {
     Arr.length(input.activeStroke) > 0 ? Arr.append(input.strokes, input.activeStroke) : input.strokes
 
   const strokeShapes = Arr.getSomes(
-    Arr.map(allStrokes, (stroke) =>
-      strokeToShape(stroke, options.width, options.height, options.inkColor, options.strokeWidth)
-    )
+    Arr.map(allStrokes, (stroke, index) => {
+      const color = index < Arr.length(input.strokes) ? input.strokeColors?.[index] : input.activeColor
+      return strokeToShape(
+        stroke,
+        options.width,
+        options.height,
+        options.forceMonochrome === true ? options.inkColor : (color ?? options.inkColor),
+        options.strokeWidth
+      )
+    })
   )
 
   return [backdrop, ...guides, ...strokeShapes]

@@ -2,6 +2,8 @@ import { Command, Query } from '@effect/ui'
 import {
   CalendarMember,
   DayNote,
+  DayNoteRange,
+  ListDayNotesResponse,
   ListEventsResponse,
   ListSourcesResponse,
   SourceIdParams,
@@ -90,6 +92,11 @@ export class HubApi extends Context.Service<HubApi>()('@garage/hub-web/api/HubAp
         client('calendar.deleteEvent', { id }).pipe(
           Effect.mapError(apiError('delete calendar event')),
           Effect.withSpan('hubWeb.deleteEvent')
+        ),
+      listDayNotes: (range: DayNoteRange) =>
+        client('calendar.listDayNotes', range).pipe(
+          Effect.mapError(apiError('load day notes')),
+          Effect.withSpan('hubWeb.listDayNotes')
         ),
       getDayNote: (dateIso: string) =>
         client('calendar.getDayNote', { dateIso }).pipe(
@@ -194,6 +201,17 @@ export class ListEvents extends Query.Service<ListEvents>()('hub/ListEvents', {
       return (range) => api.listEvents(range)
     })
   )
+}
+
+export class ListDayNotes extends Query.Service<ListDayNotes>()('hub/ListDayNotes', {
+  args: DayNoteRange,
+  success: ListDayNotesResponse,
+  error: HubApiError,
+  staleTime: Duration.seconds(10),
+  refetchInterval: Duration.minutes(1),
+  tags: [DayNotesTag],
+}) {
+  static readonly layer = this.toLayer(Effect.map(HubApi, (api) => api.listDayNotes))
 }
 
 export class GetDayNote extends Query.Service<GetDayNote>()('hub/GetDayNote', {
@@ -386,6 +404,7 @@ export const HubQueriesLayer = Layer.mergeAll(
   GetBootstrap.layer,
   ListEvents.layer,
   GetDayNote.layer,
+  ListDayNotes.layer,
   ListSources.layer,
   ListChecklists.layer,
   GetChecklistWeek.layer

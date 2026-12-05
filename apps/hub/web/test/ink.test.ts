@@ -2,6 +2,7 @@ import { assert, it } from '@effect/vitest'
 import { DayNoteWrite } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
+import * as Match from 'effect/Match'
 import * as Schema from 'effect/Schema'
 import { describe } from 'vitest'
 
@@ -9,6 +10,7 @@ import {
   INK_SCENE_ASPECT_RATIO,
   INK_SCENE_HEIGHT,
   INK_SCENE_WIDTH,
+  MAX_INK_STROKES,
   appendInkPoint,
   commitInkStroke,
   denormalizeInkPoint,
@@ -20,6 +22,12 @@ import {
   toDayNoteWrite,
   undoInkStroke,
 } from '../src/ink.js'
+
+const pigment = Match.type<ReturnType<typeof strokesToCanvasShapes>[number]>().pipe(
+  Match.tag('Path', (shape) => shape.stroke),
+  Match.tag('Rect', 'Circle', (shape) => shape.fill),
+  Match.orElse(() => undefined)
+)
 
 describe('ink scratchpad normalization and rendering', () => {
   it('clamps and normalizes canvas points to [0, 1] and denormalizes cleanly', () => {
@@ -60,10 +68,11 @@ describe('ink scratchpad normalization and rendering', () => {
     const moved = appendInkPoint({ stroke: jitter, point: { x: 0.35, y: 0.4 } })
     assert.strictEqual(Arr.length(moved), 2)
 
-    const committed = commitInkStroke({ strokes: [], activeStroke: moved })
-    assert.strictEqual(Arr.length(committed), 1)
-    assert.strictEqual(Arr.length(commitInkStroke({ strokes: committed, activeStroke: [] })), 1)
-    assert.strictEqual(Arr.length(undoInkStroke(committed)), 0)
+    const committed = commitInkStroke({ strokes: [], activeStroke: moved, activeColor: '#DB2777' })
+    assert.strictEqual(Arr.length(committed.strokes), 1)
+    assert.deepStrictEqual(committed.strokeColors, ['#DB2777'])
+    assert.deepStrictEqual(commitInkStroke({ ...committed, activeStroke: [], activeColor: null }), committed)
+    assert.deepStrictEqual(undoInkStroke(committed), { strokes: [], strokeColors: [] })
   })
 
   it('enforces stylus palm rejection when penOnly is enabled', () => {
@@ -76,51 +85,60 @@ describe('ink scratchpad normalization and rendering', () => {
     assert.isFalse(shouldAcceptPointer({ penOnly: true, pointerType: 'mouse' }))
   })
 
-  it.effect('serializes to schema-valid DayNoteWrite and builds canvas shapes for studio and E-Ink modes', () =>
+  it.effect('aligns DayNoteWrite colors through legacy edits, overflow and undo', () =>
     Effect.gen(function* () {
-      const strokes = commitInkStroke({
-        strokes: commitInkStroke({ strokes: [], activeStroke: [{ x: 0.1, y: 0.1 }] }),
-        activeStroke: [
+      const legacy = DayNoteWrite.make({ text: 'Pack a snack', strokes: [[{ x: 0.1, y: 0.1 }]] })
+      const edit = commitInkStroke({ ...legacy, activeStroke: [{ x: 0.2, y: 0.3 }], activeColor: '#EA580C' })
+      const decoded = yield* Schema.decodeEffect(DayNoteWrite)(toDayNoteWrite({ ...legacy, ...edit }))
+      assert.strictEqual(decoded.text, legacy.text)
+      assert.deepStrictEqual(decoded.strokeColors, [null, '#EA580C'])
+      assert.deepStrictEqual(undoInkStroke(decoded), { strokes: legacy.strokes, strokeColors: [null] })
+
+      const full = {
+        strokes: Arr.makeBy(MAX_INK_STROKES, (index) => [{ x: index, y: 0 }] as const),
+        strokeColors: Arr.makeBy(MAX_INK_STROKES, (index) => (index === 0 ? '#9333EA' : '#2563EB')),
+      }
+      const overflow = commitInkStroke({ ...full, activeStroke: [{ x: 0.5, y: 0.5 }], activeColor: '#16A34A' })
+      assert.deepStrictEqual(overflow, {
+        strokes: [...Arr.drop(full.strokes, 1), [{ x: 0.5, y: 0.5 }]],
+        strokeColors: [...Arr.drop(full.strokeColors, 1), '#16A34A'],
+      })
+      const invalid = yield* Schema.decodeEffect(DayNoteWrite)({ ...decoded, strokeColors: ['red'] }).pipe(Effect.flip)
+      assert.strictEqual(invalid._tag, 'SchemaError')
+    })
+  )
+
+  it('uses each pen color for committed and active strokes, but renders only black ink on E-Ink', () => {
+    const input = {
+      strokes: [
+        [{ x: 0.1, y: 0.1 }],
+        [
           { x: 0.2, y: 0.3 },
           { x: 0.6, y: 0.5 },
         ],
-      })
-      const payload = toDayNoteWrite({ text: 'Pick up groceries at 5pm', strokes })
-      const decoded = yield* Schema.decodeEffect(DayNoteWrite)(payload)
-      assert.strictEqual(decoded.text, 'Pick up groceries at 5pm')
-      assert.strictEqual(Arr.length(decoded.strokes), 2)
+        [{ x: 0.4, y: 0.4 }],
+        [{ x: 0.5, y: 0.5 }],
+      ] as const,
+      strokeColors: ['#DB2777', '#2563EB', null],
+      activeStroke: [{ x: 0.9, y: 0.3 }],
+      activeColor: '#9333EA',
+    }
+    const options = {
+      width: INK_SCENE_WIDTH,
+      height: INK_SCENE_HEIGHT,
+      background: '#FFFDF9',
+      guideColor: '#EDE7DC',
+      inkColor: '#18181B',
+      strokeWidth: 2.6,
+      showGuides: false,
+    }
+    const studio = strokesToCanvasShapes({ ...input, options })
+    assert.deepStrictEqual(Arr.map(studio, pigment), ['#FFFDF9', '#DB2777', '#2563EB', '#18181B', '#18181B', '#9333EA'])
 
-      const studioShapes = strokesToCanvasShapes({
-        strokes: decoded.strokes,
-        activeStroke: [],
-        options: {
-          width: INK_SCENE_WIDTH,
-          height: INK_SCENE_HEIGHT,
-          background: '#FFFDF9',
-          guideColor: '#EDE7DC',
-          inkColor: '#18181B',
-          strokeWidth: 2.6,
-          showGuides: true,
-        },
-      })
-      // 1 backdrop + 7 ruled guide lines (320 / 40 - 1) + 1 dot circle + 1 path = 10 shapes
-      assert.strictEqual(Arr.length(studioShapes), 10)
-
-      const einkShapes = strokesToCanvasShapes({
-        strokes: decoded.strokes,
-        activeStroke: [],
-        options: {
-          width: INK_SCENE_WIDTH,
-          height: INK_SCENE_HEIGHT,
-          background: '#FFFFFF',
-          guideColor: '#FFFFFF',
-          inkColor: '#000000',
-          strokeWidth: 3.2,
-          showGuides: false,
-        },
-      })
-      // 1 backdrop + 0 guides + 1 dot circle + 1 path = 3 shapes
-      assert.strictEqual(Arr.length(einkShapes), 3)
+    const eink = strokesToCanvasShapes({
+      ...input,
+      options: { ...options, forceMonochrome: true, inkColor: '#000000', background: '#FFFFFF' },
     })
-  )
+    assert.deepStrictEqual(Arr.map(eink, pigment), ['#FFFFFF', ...Arr.makeBy(5, () => '#000000')])
+  })
 })

@@ -85,9 +85,13 @@ export type CalendarEvent = typeof CalendarEvent.Type
 
 export const InkPoint = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 export const InkStroke = Schema.NonEmptyArray(InkPoint).check(Schema.isMaxLength(4096))
+export const InkColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/u))
+export const InkStrokeColors = InkColor.pipe(Schema.NullOr, Schema.Array, Schema.check(Schema.isMaxLength(256)))
 const noteFields = {
   text: Schema.String.check(Schema.isMaxLength(65_536)),
   strokes: Schema.Array(InkStroke).check(Schema.isMaxLength(256)),
+  // Same indices as strokes; null and missing entries use the viewer's default ink.
+  strokeColors: Schema.optionalKey(InkStrokeColors),
 }
 export const DayNoteWrite = Schema.Struct(noteFields)
 export type DayNoteWrite = typeof DayNoteWrite.Type
@@ -109,6 +113,13 @@ export const UpdateSource = Schema.Struct({
 })
 export type UpdateSource = typeof UpdateSource.Type
 export const DayNoteParams = Schema.Struct({ dateIso: DateIso })
+export const DayNoteRange = Schema.Struct({ startDateIso: DateIso, endDateIso: DateIso }).check(
+  Schema.makeFilter(
+    ({ startDateIso, endDateIso }) => startDateIso <= endDateIso || 'The end must not precede the start'
+  )
+)
+export type DayNoteRange = typeof DayNoteRange.Type
+export const ListDayNotesResponse = Schema.Array(DayNote)
 export const ListEventsResponse = Schema.Array(CalendarEvent)
 export const ListSourcesResponse = Schema.Array(CalendarSourceSummary)
 export const TriggerSyncResponse = Schema.Struct({ syncedSources: Schema.Natural, skippedSources: Schema.Natural })

@@ -186,6 +186,7 @@ it.effect('rejects invalid UTC all-day intervals and saves a day note with ink',
 
     const note = {
       text: 'Pack lunch',
+      strokeColors: ['#DB2777'],
       strokes: [
         [
           { x: 0, y: 1 },
@@ -198,17 +199,57 @@ it.effect('rejects invalid UTC all-day intervals and saves a day note with ink',
     const loaded = yield* repo.getDayNote(dateIso)
     assert.deepStrictEqual(loaded, Option.some(saved))
     assert.deepStrictEqual(saved.strokes, write.strokes)
+    assert.deepStrictEqual(saved.strokeColors, ['#DB2777'])
+
+    const updatedText = yield* repo.setDayNoteText(dateIso, 'Pack a snack')
+    assert.deepStrictEqual(updatedText, { ...saved, text: 'Pack a snack', updatedAtMs: updatedText.updatedAtMs })
+    const loadedText = yield* repo.getDayNote(dateIso)
+    assert.deepStrictEqual(loadedText, Option.some(updatedText))
 
     const replacement = yield* repo.upsertDayNote(dateIso, { text: '', strokes: [] })
     const latest = yield* repo.getDayNote(dateIso)
     assert.deepStrictEqual(latest, Option.some(replacement))
     assert.deepStrictEqual(replacement.strokes, [])
+    assert.deepStrictEqual(replacement.strokeColors, [])
 
     const invalidDate = yield* Effect.flip(repo.upsertDayNote('2023-02-29', write))
     const invalidEvent = yield* Effect.flip(repo.createEvent({ ...event, allDay: true }))
     assert.instanceOf(invalidDate, CalendarValidationError)
     assert.instanceOf(invalidEvent, CalendarValidationError)
   }).pipe(Effect.provide(repoLayer))
+)
+
+it.effect('migrates legacy day notes once and lists an inclusive date range in order', () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const legacy = { dateIso: '2024-02-01', text: 'Old note', strokes: [[{ x: 40, y: 20 }]], updatedAtMs: 42 } as const
+    yield* sql`CREATE TABLE calendar_day_notes (dateIso TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL)`
+    const legacyJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(legacy)
+    yield* sql`INSERT INTO calendar_day_notes VALUES (${legacy.dateIso}, ${legacyJson})`
+
+    const layer = CalendarRepo.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+    const first = yield* Layer.build(layer)
+    const migrated = Context.get(first, CalendarRepo)
+    yield* migrated.setDayNoteText('2024-03-01', 'Outside the range')
+    const colored = yield* migrated.upsertDayNote('2024-02-29', {
+      text: '',
+      strokes: [[{ x: 0.25, y: 0.5 }], [{ x: 0.5, y: 0.5 }]],
+      strokeColors: [null, '#9333EA'],
+    })
+    yield* migrated.setDayNoteText('2024-01-31', 'Also outside')
+    const typed = yield* migrated.setDayNoteText('2024-02-12', 'A typed note')
+
+    const rebuilt = yield* Layer.build(layer)
+    const reopened = Context.get(rebuilt, CalendarRepo)
+    const month = yield* reopened.listDayNotes({ startDateIso: legacy.dateIso, endDateIso: colored.dateIso })
+    assert.deepStrictEqual(month, [{ ...legacy, strokeColors: [] }, typed, colored])
+    const singleDay = yield* reopened.listDayNotes({ startDateIso: typed.dateIso, endDateIso: typed.dateIso })
+    assert.deepStrictEqual(singleDay, [typed])
+    const invalid = yield* reopened
+      .listDayNotes({ startDateIso: colored.dateIso, endDateIso: legacy.dateIso })
+      .pipe(Effect.flip)
+    assert.instanceOf(invalid, CalendarValidationError)
+  }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })))
 )
 
 it.effect('renames a calendar and keeps that name when the same Google calendar reconnects', () =>

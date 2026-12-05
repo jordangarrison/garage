@@ -12,7 +12,7 @@ import * as SqlClient from 'effect/sql/SqlClient'
 import * as Str from 'effect/String'
 
 import { CalendarNotFoundError, CalendarReadOnlyError, CalendarRepoError, CalendarValidationError } from './errors.js'
-import { CalendarEvent, CalendarSource, DateIso, DayNote, EventRange } from './schema.js'
+import { CalendarEvent, CalendarSource, DateIso, DayNote, DayNoteRange, EventRange, InkStrokeColors } from './schema.js'
 import type { CalendarEventUpdate, CalendarEventWrite, CalendarMember, DayNoteWrite, UpdateSource } from './schema.js'
 
 export const localSourceId = 'local'
@@ -46,7 +46,8 @@ export interface CalendarSyncBatch {
 }
 
 const EventJson = Schema.fromJsonString(CalendarEvent)
-const NoteJson = Schema.fromJsonString(DayNote)
+const NoteJson = Schema.fromJsonString(DayNote.mapFields(({ strokeColors: _, ...fields }) => fields))
+const StrokeColorsJson = Schema.fromJsonString(InkStrokeColors)
 const EventRows = Schema.Array(Schema.Struct({ data: EventJson }))
 // Track overrides separately so an explicit empty assignment survives a sync.
 const OccurrenceRow = Schema.Struct({ data: EventJson, member_override: Schema.Literals([0, 1]) })
@@ -54,7 +55,11 @@ const OccurrenceRows = Schema.Array(OccurrenceRow)
 const MemberIdsJson = Schema.fromJsonString(CalendarEvent.fields.memberIds)
 const SeriesMemberRows = Schema.Array(Schema.Struct({ member_ids_json: MemberIdsJson }))
 const sameMemberIds = Arr.makeEquivalence(Str.Equivalence)
-const NoteRows = Schema.Array(Schema.Struct({ data: NoteJson }))
+const NoteRows = Schema.Array(Schema.Struct({ data: NoteJson, stroke_colors_json: StrokeColorsJson }))
+const toDayNote = ({ data, stroke_colors_json }: (typeof NoteRows.Type)[number]): DayNote => ({
+  ...data,
+  strokeColors: stroke_colors_json,
+})
 const SourceRows = Schema.Array(
   CalendarSource.mapFields((fields) => ({
     ...fields,
@@ -141,8 +146,13 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       )`
           yield* sql`CREATE TABLE IF NOT EXISTS calendar_day_notes (
         dateIso TEXT PRIMARY KEY NOT NULL,
-        data TEXT NOT NULL
+        data TEXT NOT NULL,
+        stroke_colors_json TEXT NOT NULL DEFAULT '[]'
       )`
+          const noteColumns = yield* sql<{ name: string }>`PRAGMA table_info(calendar_day_notes)`
+          if (!Arr.some(noteColumns, ({ name }) => name === 'stroke_colors_json')) {
+            yield* sql`ALTER TABLE calendar_day_notes ADD COLUMN stroke_colors_json TEXT NOT NULL DEFAULT '[]'`
+          }
           yield* sql`INSERT INTO calendar_sources (id, name, provider, isActive)
         VALUES (${localSourceId}, 'Local', 'local', 1) ON CONFLICT (id) DO NOTHING`
         })
@@ -294,22 +304,38 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
 
     const getDayNote = Effect.fn('calendar.repo.getDayNote')(function* (dateIso: string) {
       yield* Schema.decodeEffect(DateIso)(dateIso).pipe(Effect.mapError(() => invalid('Invalid day note date')))
-      const [row] = yield* sql`SELECT data FROM calendar_day_notes WHERE dateIso = ${dateIso}`.pipe(
+      const [row] = yield* sql`SELECT data, stroke_colors_json FROM calendar_day_notes WHERE dateIso = ${dateIso}`.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(NoteRows)),
         Effect.mapError(() => storageError('read day note'))
       )
-      return Option.fromUndefinedOr(row?.data)
+      return Option.map(Option.fromUndefinedOr(row), toDayNote)
+    })
+
+    const listDayNotes = Effect.fn('calendar.repo.listDayNotes')(function* (range: DayNoteRange) {
+      const { startDateIso, endDateIso } = yield* Schema.decodeEffect(DayNoteRange)(range).pipe(
+        Effect.mapError(() => invalid('Invalid day note range'))
+      )
+      const rows = yield* sql`SELECT data, stroke_colors_json FROM calendar_day_notes
+        WHERE dateIso BETWEEN ${startDateIso} AND ${endDateIso} ORDER BY dateIso`.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(NoteRows)),
+        Effect.mapError(() => storageError('list day notes'))
+      )
+      return Arr.map(rows, toDayNote)
     })
 
     const upsertDayNote = Effect.fn('calendar.repo.upsertDayNote')(function* (dateIso: string, note: DayNoteWrite) {
       const updatedAtMs = yield* Clock.currentTimeMillis
-      const data = { ...note, dateIso, updatedAtMs }
+      const { strokeColors = [], ...content } = note
+      const data = { ...content, dateIso, updatedAtMs }
       const json = yield* Schema.encodeEffect(NoteJson)(data).pipe(Effect.mapError(() => invalid('Invalid day note')))
-      yield* sql`INSERT INTO calendar_day_notes (dateIso, data) VALUES (${dateIso}, ${json})
-        ON CONFLICT (dateIso) DO UPDATE SET data = excluded.data`.pipe(
+      const colorsJson = yield* Schema.encodeEffect(StrokeColorsJson)(strokeColors).pipe(
+        Effect.mapError(() => invalid('Invalid ink colors'))
+      )
+      yield* sql`INSERT INTO calendar_day_notes (dateIso, data, stroke_colors_json) VALUES (${dateIso}, ${json}, ${colorsJson})
+        ON CONFLICT (dateIso) DO UPDATE SET data = excluded.data, stroke_colors_json = excluded.stroke_colors_json`.pipe(
         Effect.mapError(() => storageError('save day note'))
       )
-      return data
+      return { ...data, strokeColors }
     })
 
     const setDayNoteText = Effect.fn('calendar.repo.setDayNoteText')(function* (dateIso: string, text: string) {
@@ -318,8 +344,11 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
         .withTransaction(
           Effect.gen(function* () {
             const existing = yield* getDayNote(dateIso)
-            const strokes = Option.match(existing, { onNone: () => [], onSome: (note) => note.strokes })
-            return yield* upsertDayNote(dateIso, { text, strokes })
+            const { strokes, strokeColors = [] } = Option.getOrElse(existing, () => ({
+              strokes: [],
+              strokeColors: [],
+            }))
+            return yield* upsertDayNote(dateIso, { text, strokes, strokeColors })
           })
         )
         .pipe(Effect.catchTag('SqlError', () => Effect.fail(storageError('save day note text'))))
@@ -568,6 +597,7 @@ export class CalendarRepo extends Context.Service<CalendarRepo>()('@garage/calen
       saveGoogleEvent,
       removeGoogleEvent,
       getDayNote,
+      listDayNotes,
       upsertDayNote,
       setDayNoteText,
       upsertGoogleSource,

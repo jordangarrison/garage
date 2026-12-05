@@ -20,6 +20,7 @@ export const calendarRpcHandlersLayer = (onChange: (scope: 'calendar' | 'dayNote
         'calendar.createEvent': (event) => createEvent(event).pipe(Effect.tap(calendarChanged)),
         'calendar.updateEvent': ({ id, event }) => updateEvent(id, event).pipe(Effect.tap(calendarChanged)),
         'calendar.deleteEvent': ({ id }) => deleteEvent(id).pipe(Effect.tap(calendarChanged)),
+        'calendar.listDayNotes': repo.listDayNotes,
         'calendar.getDayNote': ({ dateIso }) => repo.getDayNote(dateIso).pipe(Effect.map(Option.getOrNull)),
         'calendar.upsertDayNote': ({ dateIso, note }) =>
           repo.upsertDayNote(dateIso, note).pipe(Effect.tap(() => onChange('dayNote'))),

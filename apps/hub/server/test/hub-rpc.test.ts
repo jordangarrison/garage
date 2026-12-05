@@ -247,6 +247,7 @@ it.effect('loads seeded events and supports event CRUD, day notes, sources, and 
     const dateIso = '2025-01-02'
     const note = DayNoteWrite.make({
       text: 'Example note',
+      strokeColors: ['#16A34A', null],
       strokes: [
         [
           { x: 1, y: 2 },
@@ -261,6 +262,9 @@ it.effect('loads seeded events and supports event CRUD, day notes, sources, and 
     assert.deepStrictEqual(savedNote.strokes, note.strokes)
     const loadedNote = yield* rpc('calendar.getDayNote', { dateIso })
     assert.deepStrictEqual(loadedNote, savedNote)
+    assert.deepStrictEqual(savedNote.strokeColors, note.strokeColors)
+    const dayNotes = yield* rpc('calendar.listDayNotes', { startDateIso: dateIso, endDateIso: '2025-01-03' })
+    assert.deepStrictEqual(dayNotes, [savedNote])
 
     const sources = yield* rpc('calendar.listSources', undefined)
     assert.deepStrictEqual(

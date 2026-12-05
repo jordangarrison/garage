@@ -3,11 +3,12 @@ import { HtmlServer } from '@effect/ui/html'
 import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing'
 import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
-import { localSourceId } from '@garage/calendar'
+import { DayNote, localSourceId } from '@garage/calendar'
 import type { CalendarEvent, CalendarSourceSummary } from '@garage/calendar'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Ref from 'effect/Ref'
 import * as Str from 'effect/String'
 
 import { App } from '../src/App.js'
@@ -57,6 +58,79 @@ it.effect('follows week, month, and day routes and shows an ink scratchpad only 
     assert.include(day.html, `Schedule for ${dateIso}`)
     assert.include(day.html, '<canvas')
     assert.include(day.html, 'aspect-ratio:720 / 320')
+  })
+)
+
+it.effect('batches month notes across grid boundaries and refreshes the cell after a modal save', () =>
+  Effect.gen(function* () {
+    const spilloverDate = '2026-11-29'
+    const original = DayNote.make({
+      dateIso: spilloverDate,
+      strokes: [[{ x: 0.1, y: 0.2 }]],
+      strokeColors: ['#DB2777'],
+      text: 'Original note',
+      updatedAtMs: initialNowMs,
+    })
+    const saved = yield* Ref.make(original)
+    const batchCalls = yield* Ref.make(0)
+    const api = hubTestApi(
+      Effect.succeed({
+        'calendar.listDayNotes': (range) =>
+          Effect.gen(function* () {
+            assert.deepStrictEqual(range, { startDateIso: spilloverDate, endDateIso: '2027-01-02' })
+            yield* Ref.update(batchCalls, (calls) => calls + 1)
+            return [yield* Ref.get(saved)]
+          }),
+        'calendar.getDayNote': ({ dateIso }) =>
+          Effect.gen(function* () {
+            assert.strictEqual(dateIso, spilloverDate)
+            return yield* Ref.get(saved)
+          }),
+        'calendar.upsertDayNote': ({ dateIso, note }) =>
+          Effect.gen(function* () {
+            assert.strictEqual(dateIso, spilloverDate)
+            assert.deepStrictEqual(note.strokeColors, original.strokeColors)
+            assert.deepStrictEqual(note.strokes, original.strokes)
+            const updated = { ...original, ...note, dateIso }
+            yield* Ref.set(saved, updated)
+            return updated
+          }),
+      })
+    )
+    const url = `/calendar?view=month&date=${dateIso}`
+    const runtime = yield* Layer.build(
+      Layer.mergeAll(
+        Router.memory({ routes: AppRoute, url }),
+        TestHost.layer(),
+        AppServicesLayer.pipe(Layer.provideMerge(api))
+      )
+    )
+    const play = yield* Effect.gen(function* () {
+      const route = yield* Router.currentRoute(AppRoute)
+      return yield* HtmlPlay.make(App, { route, initialNowMs, offsetMinutes: 0 })
+    }).pipe(Effect.provide(runtime))
+
+    yield* play.expect(Locator.text('Original note', { exact: true })).toHaveCount(1)
+    const preview = Locator.attr('aria-label', `Handwritten note for ${spilloverDate}`)
+    yield* play.expect(preview).toHaveAttribute('width', '720')
+    yield* play.expect(preview).toHaveAttribute('height', '320')
+    const initialBatchCalls = yield* Ref.get(batchCalls)
+    assert.strictEqual(initialBatchCalls, 1)
+    const draw = HtmlLocator.role('button', { name: `Draw on ${spilloverDate}` })
+    const dialog = HtmlLocator.role('dialog', { name: `Draw on Day: ${spilloverDate}` })
+    yield* play.click(draw)
+    yield* play.expect(dialog).toHaveCount(1)
+    const blue = HtmlLocator.role('button', { name: 'Pen color: Blue' })
+    yield* play.click(blue)
+    yield* play.expect(blue).toHaveAttribute('aria-pressed', 'true')
+    yield* play.type(HtmlLocator.label('Typed note'), 'Updated note')
+    yield* play.click(HtmlLocator.role('button', { name: 'Save Note' }))
+    yield* play.expect(Locator.text('Saved to hub', { exact: true })).toHaveCount(1)
+    yield* play.fire(dialog, 'cancel')
+    yield* play.expect(dialog).toBeAbsent()
+    yield* play.expect(Locator.text('Updated note', { exact: true })).toHaveCount(1)
+    const totalBatchCalls = yield* Ref.get(batchCalls)
+    assert.strictEqual(totalBatchCalls, 2)
   })
 )
 
@@ -513,7 +587,9 @@ it.effect('rejects palm input and lets the user undo or clear ink without losing
     yield* TestHost.settle
     assert.deepStrictEqual(pad.model()?.strokes, [])
 
+    pad.send(InkScratchpadMessage.SelectedColor({ color: '#9333EA' }))
     pad.send(InkScratchpadMessage.PointerDown({ pointerType: 'pen', x: 0, y: 0 }))
+    pad.send(InkScratchpadMessage.SelectedColor({ color: '#16A34A' }))
     pad.send(InkScratchpadMessage.PointerMove({ pointerType: 'touch', x: 500, y: 170 }))
     pad.send(InkScratchpadMessage.PointerUp({ pointerType: 'touch', x: 500, y: 170 }))
     pad.send(InkScratchpadMessage.PointerUp({ pointerType: 'pen', x: 720, y: 320 }))
@@ -525,15 +601,18 @@ it.effect('rejects palm input and lets the user undo or clear ink without losing
       ],
     ])
 
+    assert.deepStrictEqual(pad.model()?.strokeColors, ['#9333EA'])
     pad.send(InkScratchpadMessage.ClickedUndo())
     yield* TestHost.settle
     assert.deepStrictEqual(pad.model()?.strokes, [])
+    assert.deepStrictEqual(pad.model()?.strokeColors, [])
     pad.send(InkScratchpadMessage.PointerDown({ pointerType: 'pen', x: 0, y: 0 }))
     pad.send(InkScratchpadMessage.PointerUp({ pointerType: 'pen', x: 720, y: 320 }))
     yield* TestHost.settle
     pad.send(InkScratchpadMessage.ClickedClear())
     yield* TestHost.settle
     assert.deepStrictEqual(pad.model()?.strokes, [])
+    assert.deepStrictEqual(pad.model()?.strokeColors, [])
     assert.strictEqual(pad.model()?.text, 'Example pinned note')
   }).pipe(Effect.provide([TestHost.layer(), services]))
 )

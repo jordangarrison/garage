@@ -2,13 +2,14 @@ import { Command, Head, Router, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { CalendarEvent, TriggerSyncResponse } from '@garage/calendar'
 import * as Arr from 'effect/Array'
+import * as HashMap from 'effect/HashMap'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListEvents, ListSources, TriggerSyncCommand } from '../api.js'
+import { GetBootstrap, ListDayNotes, ListEvents, ListSources, TriggerSyncCommand } from '../api.js'
 import {
   addDaysIso,
   addMonthsIso,
@@ -26,6 +27,7 @@ import {
 import { accentForSource, calendarSourceOptionLabelForId } from '../calendar-source.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { EventModal, EventModalEvents } from '../components/EventModal.js'
+import { renderInkNoteCanvas } from '../components/InkPreview.js'
 import { InkScratchpad } from '../components/InkScratchpad.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { AppRoute, CalendarViewMode } from '../routes.js'
@@ -45,6 +47,7 @@ export const CalendarPageMessage = UiSchema.TaggedEnum({
   ClearedMemberFilters: {},
   OpenedNewEvent: { dateIso: Schema.String },
   OpenedEditEvent: { event: CalendarEvent },
+  OpenedDrawing: { dateIso: Schema.String },
   ClosedModal: {},
   ClickedSync: {},
   SucceededSync: { result: TriggerSyncResponse },
@@ -54,7 +57,8 @@ export const CalendarPageMessage = UiSchema.TaggedEnum({
 const Closed = Schema.TaggedStruct('Closed', {})
 const Creating = Schema.TaggedStruct('Creating', { dateIso: Schema.String })
 const Editing = Schema.TaggedStruct('Editing', { event: CalendarEvent })
-const ModalState = Schema.Union([Closed, Creating, Editing])
+const Drawing = Schema.TaggedStruct('Drawing', { dateIso: Schema.String })
+const ModalState = Schema.Union([Closed, Creating, Editing, Drawing])
 
 const resolveAnchorDate = (dateParam: Option.Option<string>, todayIso: string): string =>
   dateParam.pipe(
@@ -114,6 +118,22 @@ export const CalendarPage = Html.component({
         dateRangeForView({ view: props.view, anchorDateIso: resolveAnchorDate(props.dateParam, props.todayIso) }),
     },
     sources: { query: ListSources, args: () => ({}) },
+    dayNotes: {
+      query: ListDayNotes,
+      args: ({ props }) => {
+        if (props.view !== 'month') {
+          return undefined
+        }
+        const cells = monthGridDays({
+          anchorDateIso: resolveAnchorDate(props.dateParam, props.todayIso),
+          todayIso: props.todayIso,
+        })
+        return Option.zipWith(Arr.head(cells), Arr.last(cells), (first, last) => ({
+          startDateIso: first.dateIso,
+          endDateIso: last.dateIso,
+        })).pipe(Option.getOrUndefined)
+      },
+    },
   },
 }).make({
   init: () => ({
@@ -151,6 +171,7 @@ export const CalendarPage = Html.component({
       ClearedMemberFilters: () => $.evolve({ selectedMemberIds: [] }),
       OpenedNewEvent: ({ dateIso }) => $.evolve({ modal: Creating.make({ dateIso }) }),
       OpenedEditEvent: ({ event }) => $.evolve({ modal: Editing.make({ event }) }),
+      OpenedDrawing: ({ dateIso }) => $.evolve({ modal: Drawing.make({ dateIso }) }),
       ClosedModal: () => $.evolve({ modal: Closed.make({}) }),
       ClickedSync: () =>
         $.evolve({ syncStatus: Option.none(), syncError: Option.none() }).run(
@@ -298,8 +319,27 @@ export const CalendarPage = Html.component({
       )
     }
 
+    const drawButton = (dateIso: string, compact: boolean) =>
+      h.button
+        .attr('type', 'button')
+        .attr('aria-label', `Draw on ${dateIso}`)
+        .attr('aria-haspopup', 'dialog')
+        .class(
+          'inline-flex items-center justify-center gap-1 rounded-md text-secondary hover:bg-surface hover:text-ink',
+          compact
+            ? 'min-h-8 min-w-8 px-1 text-xs'
+            : 'touch-target border border-rule bg-canvas px-3 text-sm font-medium'
+        )
+        .on('click', CalendarPageMessage.OpenedDrawing({ dateIso }))
+        .children(
+          h.span.attr('aria-hidden', 'true').class('text-base leading-none').children('✎'),
+          h.span.class(compact && 'hidden xl:inline').children('Draw')
+        )
+
     const monthView = () => {
       const cells = monthGridDays({ anchorDateIso: anchorDate, todayIso })
+      const notes = Predicate.isTagged(h.queries.dayNotes, 'Success') ? h.queries.dayNotes.value : []
+      const notesByDate = HashMap.fromIterable(Arr.map(notes, (note) => [note.dateIso, note] as const))
       return h.div.class('paper-card overflow-hidden').children(
         h.div
           .class('grid grid-cols-7 border-b border-rule bg-surface')
@@ -307,39 +347,56 @@ export const CalendarPage = Html.component({
             Arr.map(WEEKDAY_LABELS, (label) =>
               h.div
                 .key(label)
-                .class('px-2 py-2.5 text-center font-mono-tabular text-xs font-semibold uppercase text-secondary')
+                .class('py-2.5 text-center font-mono-tabular text-xs font-semibold uppercase text-secondary')
                 .children(label)
             )
           ),
         h.div.class('grid grid-cols-7 divide-x divide-y divide-rule').children(
           Arr.map(cells, (cell) => {
             const dayEvents = eventsForDate({ events: filteredEvents, dateIso: cell.dateIso, ...time })
+            const note = Option.getOrUndefined(HashMap.get(notesByDate, cell.dateIso))
+            const hasInk = Arr.isReadonlyArrayNonEmpty(note?.strokes ?? [])
+            const hasText = Str.isNonEmpty(Str.trim(note?.text ?? ''))
             return h.div
               .key(cell.dateIso)
               .class(
-                'flex min-h-[112px] flex-col gap-1.5 p-1.5 sm:min-h-[132px] sm:p-2',
+                'flex min-h-[112px] min-w-0 flex-col gap-1.5 p-1 sm:min-h-[132px] sm:p-2',
                 cell.inCurrentMonth ? 'bg-paper' : 'bg-canvas'
               )
               .children(
-                h.div.class('flex items-center justify-between gap-1').children(
+                h.div.class('flex flex-wrap items-center justify-between').children(
                   h.button
                     .attr('type', 'button')
                     .class(
-                      'touch-target inline-flex items-center justify-center rounded-full px-2 font-mono-tabular text-xs font-semibold',
+                      'inline-flex min-h-8 min-w-8 items-center justify-center rounded-full font-mono-tabular text-xs font-semibold',
                       cell.isToday ? 'bg-action text-on-action' : 'hover:bg-surface',
                       !cell.isToday && (cell.inCurrentMonth ? 'text-ink' : 'text-muted')
                     )
                     .on('click', CalendarPageMessage.SelectedDate({ dateIso: cell.dateIso }))
                     .children(String(cell.dayOfMonth)),
+                  drawButton(cell.dateIso, true),
                   h.button
                     .attr('type', 'button')
                     .attr('aria-label', `Add event on ${cell.dateIso}`)
                     .class(
-                      'touch-target hidden items-center justify-center rounded-md text-xs text-muted hover:bg-surface hover:text-ink sm:inline-flex'
+                      'hidden min-h-8 min-w-8 items-center justify-center rounded-md text-xs text-muted hover:bg-surface hover:text-ink lg:inline-flex'
                     )
                     .on('click', CalendarPageMessage.OpenedNewEvent({ dateIso: cell.dateIso }))
                     .children('+')
                 ),
+                note !== undefined &&
+                  (hasInk || hasText) &&
+                  h.div
+                    .class('flex flex-col gap-1')
+                    .children(
+                      hasInk &&
+                        h.div
+                          .class('overflow-hidden rounded border border-rule')
+                          .children(
+                            renderInkNoteCanvas({ h, note, effectiveTheme: h.props.effectiveTheme, size: 'month' })
+                          ),
+                      hasText && h.p.class('line-clamp-2 break-words text-xs text-secondary').children(note.text)
+                    ),
                 h.div.class('flex flex-col gap-1').children(
                   Arr.map(Arr.take(dayEvents, 3), (event) => {
                     const accent = accentForSource({ sourceId: event.sourceId, sources })
@@ -388,15 +445,18 @@ export const CalendarPage = Html.component({
           .class('paper-card flex flex-col gap-4 p-5 lg:col-span-7')
           .attr('aria-label', `Schedule for ${anchorDate}`)
           .children(
-            h.div.class('flex items-center justify-between gap-3').children(
+            h.div.class('flex flex-wrap items-center justify-between gap-3').children(
               h.h2.class('text-base font-semibold text-ink').children('Day Timeline'),
-              h.button
-                .attr('type', 'button')
-                .class(
-                  'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-canvas px-4 py-2 text-xs font-medium text-ink hover:bg-surface'
-                )
-                .on('click', CalendarPageMessage.OpenedNewEvent({ dateIso: anchorDate }))
-                .children('+ Add to this day')
+              h.div.class('flex flex-wrap items-center gap-2').children(
+                drawButton(anchorDate, false),
+                h.button
+                  .attr('type', 'button')
+                  .class(
+                    'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-canvas px-4 py-2 text-xs font-medium text-ink hover:bg-surface'
+                  )
+                  .on('click', CalendarPageMessage.OpenedNewEvent({ dateIso: anchorDate }))
+                  .children('+ Add to this day')
+              )
             ),
             Arr.length(dayEvents) === 0
               ? h.div
@@ -460,6 +520,30 @@ export const CalendarPage = Html.component({
 
     const modalNode = Match.valueTags(model.modal, {
       Closed: () => undefined,
+      Drawing: ({ dateIso }) =>
+        h.dialog
+          .modal(true)
+          .attr('aria-label', `Draw on Day: ${dateIso}`)
+          .class(
+            'paper-card m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto backdrop:bg-scrim/50'
+          )
+          .on('cancel', CalendarPageMessage.ClosedModal())
+          .children(
+            h.div
+              .class('flex justify-end border-b border-rule px-4')
+              .children(
+                h.button
+                  .attr('type', 'button')
+                  .attr('autofocus', '')
+                  .class('touch-target px-2 text-sm font-medium text-secondary hover:text-ink')
+                  .on('click', CalendarPageMessage.ClosedModal())
+                  .children('Close')
+              ),
+            InkScratchpad(h, {
+              key: `drawing-${dateIso}`,
+              props: { dateIso, heading: 'Draw on Day', compact: true, effectiveTheme: h.props.effectiveTheme },
+            })
+          ),
       Creating: ({ dateIso }) =>
         EventModal(h, {
           key: `create-${dateIso}`,
