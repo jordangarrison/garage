@@ -86,6 +86,26 @@ const periodTitle = (view: CalendarViewMode, anchorDateIso: string): string => {
   return formatMonthYear(anchorDateIso)
 }
 
+const inclusiveIsoRange = (dates: ReadonlyArray<string>) =>
+  Option.zipWith(Arr.head(dates), Arr.last(dates), (startDateIso, endDateIso) => ({
+    startDateIso,
+    endDateIso,
+  })).pipe(Option.getOrUndefined)
+
+const dayNotesRange = (input: {
+  readonly view: CalendarViewMode
+  readonly anchorDateIso: string
+  readonly todayIso: string
+}) => {
+  if (input.view === 'week') {
+    return inclusiveIsoRange(weekDaysIso(input.anchorDateIso))
+  }
+  if (input.view === 'month') {
+    return inclusiveIsoRange(Arr.map(monthGridDays(input), (cell) => cell.dateIso))
+  }
+  return undefined
+}
+
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const CalendarPage = Html.component({
   name: 'CalendarPage',
@@ -120,19 +140,12 @@ export const CalendarPage = Html.component({
     sources: { query: ListSources, args: () => ({}) },
     dayNotes: {
       query: ListDayNotes,
-      args: ({ props }) => {
-        if (props.view !== 'month') {
-          return undefined
-        }
-        const cells = monthGridDays({
+      args: ({ props }) =>
+        dayNotesRange({
+          view: props.view,
           anchorDateIso: resolveAnchorDate(props.dateParam, props.todayIso),
           todayIso: props.todayIso,
-        })
-        return Option.zipWith(Arr.head(cells), Arr.last(cells), (first, last) => ({
-          startDateIso: first.dateIso,
-          endDateIso: last.dateIso,
-        })).pipe(Option.getOrUndefined)
-      },
+        }),
     },
   },
 }).make({
@@ -278,46 +291,8 @@ export const CalendarPage = Html.component({
         )
     }
 
-    const weekView = () => {
-      const days = weekDaysIso(anchorDate)
-      return h.div.class('grid grid-cols-1 gap-3 md:grid-cols-7').children(
-        Arr.map(days, (dateIso) => {
-          const parts = formatDayShort(dateIso)
-          const isToday = dateIso === todayIso
-          const dayEvents = eventsForDate({ events: filteredEvents, dateIso, ...time })
-          return h.section
-            .key(dateIso)
-            .class('paper-card flex min-h-[220px] flex-col gap-2.5 p-3', isToday && 'ring-2 ring-focus')
-            .children(
-              h.div.class('flex items-center justify-between gap-2 border-b border-rule pb-2').children(
-                h.button
-                  .attr('type', 'button')
-                  .class('touch-target flex flex-col items-start justify-center rounded-md text-left hover:underline')
-                  .on('click', CalendarPageMessage.SelectedDate({ dateIso }))
-                  .children(
-                    h.span
-                      .class('font-mono-tabular text-[11px] font-semibold uppercase text-muted')
-                      .children(parts.weekday),
-                    h.span
-                      .class('text-base font-semibold', isToday ? 'text-danger' : 'text-ink')
-                      .children(`${parts.month} ${parts.day}`)
-                  ),
-                h.button
-                  .attr('type', 'button')
-                  .attr('aria-label', `New event on ${dateIso}`)
-                  .class(
-                    'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-canvas px-2.5 text-sm font-medium text-secondary hover:bg-surface'
-                  )
-                  .on('click', CalendarPageMessage.OpenedNewEvent({ dateIso }))
-                  .children('+')
-              ),
-              Arr.length(dayEvents) === 0
-                ? h.p.class('py-4 text-center text-xs text-muted').children('No events')
-                : h.div.class('flex flex-col gap-2').children(Arr.map(dayEvents, renderEventChip))
-            )
-        })
-      )
-    }
+    const notes = Predicate.isTagged(h.queries.dayNotes, 'Success') ? h.queries.dayNotes.value : []
+    const notesByDate = HashMap.fromIterable(Arr.map(notes, (note) => [note.dateIso, note] as const))
 
     const drawButton = (dateIso: string, compact: boolean) =>
       h.button
@@ -336,10 +311,81 @@ export const CalendarPage = Html.component({
           h.span.class(compact && 'hidden xl:inline').children('Draw')
         )
 
+    const weekDrawingPreview = (dateIso: string) => {
+      const note = Option.getOrUndefined(HashMap.get(notesByDate, dateIso))
+      if (note === undefined) {
+        return undefined
+      }
+      const hasInk = Arr.isReadonlyArrayNonEmpty(note.strokes)
+      const hasText = Str.isNonEmpty(Str.trim(note.text))
+      if (!hasInk && !hasText) {
+        return undefined
+      }
+      return h.button
+        .attr('type', 'button')
+        .attr('aria-label', `Open drawing for ${dateIso}`)
+        .attr('aria-haspopup', 'dialog')
+        .class(
+          'mt-auto flex w-full min-w-0 flex-col gap-1 overflow-hidden rounded border border-rule bg-transparent p-0 text-left'
+        )
+        .on('click', CalendarPageMessage.OpenedDrawing({ dateIso }))
+        .children(
+          hasInk && renderInkNoteCanvas({ h, note, effectiveTheme: h.props.effectiveTheme, size: 'month' }),
+          hasText && h.span.class('line-clamp-2 break-words px-1.5 py-1 text-xs text-secondary').children(note.text)
+        )
+    }
+
+    const weekView = () => {
+      const days = weekDaysIso(anchorDate)
+      return h.div.class('grid grid-cols-1 gap-3 md:grid-cols-7').children(
+        Arr.map(days, (dateIso) => {
+          const parts = formatDayShort(dateIso)
+          const isToday = dateIso === todayIso
+          const dayEvents = eventsForDate({ events: filteredEvents, dateIso, ...time })
+          return h.section
+            .key(dateIso)
+            .class('paper-card flex min-h-[220px] flex-col gap-2.5 p-3', isToday && 'ring-2 ring-focus')
+            .children(
+              h.div.class('flex items-center justify-between gap-2 border-b border-rule pb-2').children(
+                h.button
+                  .attr('type', 'button')
+                  .class(
+                    'touch-target flex min-w-0 flex-col items-start justify-center rounded-md text-left hover:underline'
+                  )
+                  .on('click', CalendarPageMessage.SelectedDate({ dateIso }))
+                  .children(
+                    h.span
+                      .class('font-mono-tabular text-[11px] font-semibold uppercase text-muted')
+                      .children(parts.weekday),
+                    h.span
+                      .class('text-base font-semibold', isToday ? 'text-danger' : 'text-ink')
+                      .children(`${parts.month} ${parts.day}`)
+                  ),
+                h.div
+                  .class('flex shrink-0 items-center gap-1')
+                  .children(
+                    drawButton(dateIso, true),
+                    h.button
+                      .attr('type', 'button')
+                      .attr('aria-label', `New event on ${dateIso}`)
+                      .class(
+                        'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-canvas px-2.5 text-sm font-medium text-secondary hover:bg-surface'
+                      )
+                      .on('click', CalendarPageMessage.OpenedNewEvent({ dateIso }))
+                      .children('+')
+                  )
+              ),
+              Arr.length(dayEvents) === 0
+                ? h.p.class('py-4 text-center text-xs text-muted').children('No events')
+                : h.div.class('flex flex-col gap-2').children(Arr.map(dayEvents, renderEventChip)),
+              weekDrawingPreview(dateIso)
+            )
+        })
+      )
+    }
+
     const monthView = () => {
       const cells = monthGridDays({ anchorDateIso: anchorDate, todayIso })
-      const notes = Predicate.isTagged(h.queries.dayNotes, 'Success') ? h.queries.dayNotes.value : []
-      const notesByDate = HashMap.fromIterable(Arr.map(notes, (note) => [note.dateIso, note] as const))
       return h.div.class('paper-card overflow-hidden').children(
         h.div
           .class('grid grid-cols-7 border-b border-rule bg-surface')
