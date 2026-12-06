@@ -32,7 +32,7 @@ const buttonClass =
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const ChecklistEditor = Html.component({
   name: 'ChecklistEditor',
-  props: Schema.Struct({ checklist: Schema.Option(Checklist) }),
+  props: Schema.Struct({ checklist: Schema.Option(Checklist), pinNewToBoard: Schema.optionalKey(Schema.Boolean) }),
   model: Schema.Struct({
     title: Schema.String,
     subtitle: Schema.String,
@@ -52,7 +52,7 @@ export const ChecklistEditor = Html.component({
       title: checklist?.title ?? '',
       subtitle: checklist?.subtitle ?? '',
       schedule: checklist?.schedule ?? 'weekdays',
-      pinnedToBoard: checklist?.pinnedToBoard ?? false,
+      pinnedToBoard: checklist?.pinnedToBoard ?? $.props.pinNewToBoard ?? false,
       itemLines: Arr.join(
         Arr.map(checklist?.items ?? [], (item) => item.label),
         '\n'

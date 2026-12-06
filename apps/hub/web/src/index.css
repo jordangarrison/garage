@@ -508,6 +508,13 @@
   --hub-action-hover: #000000;
   --hub-on-action: #ffffff;
   --hub-scrim: #000000;
+  --hub-terracotta-ink: #000000;
+  --hub-terracotta-surface: #ffffff;
+  --hub-terracotta-rule: #000000;
+  --hub-danger-action: #000000;
+  --hub-danger-hover: #ffffff;
+  --hub-on-danger: #ffffff;
+  --hub-green-ink: #000000;
 }
 
 [data-eink="true"] *,

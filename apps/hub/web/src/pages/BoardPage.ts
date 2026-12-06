@@ -1,6 +1,7 @@
-import { Head, UiSchema } from '@effect/ui'
+import { Command, Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
-import type { CalendarEvent } from '@garage/calendar'
+import { CalendarEvent } from '@garage/calendar'
+import { Checklist } from '@garage/checklists'
 import * as Arr from 'effect/Array'
 import * as HashMap from 'effect/HashMap'
 import * as Match from 'effect/Match'
@@ -9,7 +10,14 @@ import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
-import { GetBootstrap, ListChecklists, ListDayNotes, ListEvents, ListSources } from '../api.js'
+import {
+  GetBootstrap,
+  ListChecklists,
+  ListDayNotes,
+  ListEvents,
+  ListSources,
+  UpdateHubSettingsCommand,
+} from '../api.js'
 import {
   MILLIS_PER_DAY,
   addDaysIso,
@@ -26,16 +34,26 @@ import {
 } from '../calendar-math.js'
 import { accentForSource } from '../calendar-source.js'
 import { ChecklistCard } from '../components/ChecklistCard.js'
+import { ChecklistEditor } from '../components/ChecklistEditor.js'
+import { EventModal } from '../components/EventModal.js'
 import { InkPreview, renderInkNoteCanvas } from '../components/InkPreview.js'
+import { InkScratchpad } from '../components/InkScratchpad.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
-import { defaultHubSettings } from '../rpc.js'
-import { EffectiveTheme } from '../theme.js'
+import { defaultHubSettings, ThemePreset } from '../rpc.js'
+import { EffectiveTheme, paletteLabels, screenColorSwatches } from '../theme.js'
 
 const BoardSection = UiSchema.TaggedEnum({
   Today: {},
   Upcoming: { dateIso: Schema.String },
+  Drawing: { dateIso: Schema.String },
   Note: {},
   Reminders: { checklistId: Schema.NullOr(Schema.String) },
+  Colors: {},
+})
+
+const BoardEditor = UiSchema.TaggedEnum({
+  Event: { dateIso: Schema.String, event: Schema.Option(CalendarEvent) },
+  Checklist: { checklist: Schema.Option(Checklist) },
 })
 
 export const BoardPageMessage = UiSchema.TaggedEnum({
@@ -44,6 +62,11 @@ export const BoardPageMessage = UiSchema.TaggedEnum({
   AwaitingSettings: {},
   OpenedSection: { section: BoardSection },
   ClosedSection: {},
+  OpenedEditor: { editor: BoardEditor },
+  ClosedEditor: {},
+  PickedColor: { preset: ThemePreset },
+  SavedColor: {},
+  FailedColor: {},
 })
 
 const boardRange = (todayIso: string) => {
@@ -68,6 +91,12 @@ const previewItems = <A>(items: ReadonlyArray<A>, limit: number) => ({
 })
 
 const triggerClass = 'cursor-pointer text-left hover:border-rule-strong hover:bg-surface'
+const secondaryButton = 'touch-target rounded-lg border border-rule-strong bg-paper px-3 font-semibold hover:bg-surface'
+const primaryButton = 'touch-target rounded-lg bg-action px-4 font-semibold text-on-action hover:bg-action-hover'
+const boardColorSwatches = [
+  { preset: 'system', color: 'linear-gradient(135deg, #FAF8F5 50%, #141416 50%)' } as const,
+  ...screenColorSwatches,
+]
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI parent mounts this component using the framework's call signature.
 export const BoardPage = Html.component({
@@ -83,6 +112,8 @@ export const BoardPage = Html.component({
     highContrast: Schema.Boolean,
     defaultEink: Schema.Boolean,
     expanded: Schema.Option(BoardSection),
+    editor: Schema.Option(BoardEditor),
+    colorFailed: Schema.Boolean,
   }),
   message: BoardPageMessage,
   queries: {
@@ -110,6 +141,8 @@ export const BoardPage = Html.component({
     highContrast: defaultHubSettings.defaultEink,
     defaultEink: defaultHubSettings.defaultEink,
     expanded: Option.none(),
+    editor: Option.none(),
+    colorFailed: false,
   }),
   update: ($, message) =>
     BoardPageMessage.match(message, {
@@ -117,8 +150,34 @@ export const BoardPage = Html.component({
       LoadedEinkDefault: ({ enabled }) =>
         enabled === $.model.defaultEink ? $.model : $.evolve({ defaultEink: enabled, highContrast: enabled }),
       AwaitingSettings: () => $.model,
-      OpenedSection: ({ section }) => $.evolve({ expanded: Option.some(section) }),
-      ClosedSection: () => $.evolve({ expanded: Option.none() }),
+      OpenedSection: ({ section }) => $.evolve({ expanded: Option.some(section), colorFailed: false }),
+      ClosedSection: () => $.evolve({ expanded: Option.none(), editor: Option.none() }),
+      OpenedEditor: ({ editor }) =>
+        $.evolve({
+          editor: Option.some(editor),
+          expanded:
+            BoardEditor.is('Checklist')(editor) && Option.isNone(editor.checklist)
+              ? Option.some(BoardSection.Reminders({ checklistId: null }))
+              : $.model.expanded,
+        }),
+      ClosedEditor: () => $.evolve({ editor: Option.none() }),
+      PickedColor: ({ preset }) => {
+        if (!Predicate.isTagged($.queries.bootstrap, 'Success')) {
+          return $.model
+        }
+        return $.evolve({ colorFailed: false }).run(
+          UpdateHubSettingsCommand.make({ ...$.queries.bootstrap.value.settings, themePreset: preset }).pipe(
+            Command.match({
+              onSuccess: () => BoardPageMessage.SavedColor(),
+              onFailure: () => BoardPageMessage.FailedColor(),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        )
+      },
+      SavedColor: () =>
+        Option.exists($.model.expanded, BoardSection.is('Colors')) ? $.evolve({ expanded: Option.none() }) : $.model,
+      FailedColor: () => $.evolve({ colorFailed: true }),
     }),
   head: () => [Head.title('Wall Board')],
   view: (h, model) => {
@@ -155,36 +214,53 @@ export const BoardPage = Html.component({
         .class('w-fit rounded-full border border-rule-strong bg-paper px-2 py-0.5 text-xs font-semibold text-ink')
         .children(`+${String(count)} more`)
 
-    const eventDetails = (event: CalendarEvent, expanded: boolean) =>
-      h.span
-        .key(event.id)
-        .class('eink-card flex min-w-0 flex-col gap-0.5 rounded-lg border border-rule bg-canvas px-3 py-2')
-        .style({
-          borderLeftWidth: '5px',
-          borderLeftColor: highContrast ? '#000000' : accentForSource({ sourceId: event.sourceId, sources }).dot,
-        })
-        .children(
-          h.span
-            .class(expanded ? 'break-words text-lg font-semibold' : 'truncate text-base font-semibold lg:text-lg')
-            .children(event.title),
-          h.span
-            .class('flex items-center gap-2')
-            .children(
-              h.span
-                .class('shrink-0 font-mono-tabular text-sm text-secondary')
-                .children(formatTimeRange({ event, ...time })),
-              h.span
-                .class(expanded ? 'min-w-0' : 'min-w-0 overflow-hidden max-h-5')
-                .children(renderMemberAvatars({ h, event, members, highContrast }))
-            ),
-          Str.isNonEmpty(event.location) &&
+    const openEvent = (dateIso: string, event: Option.Option<CalendarEvent>) =>
+      BoardPageMessage.OpenedEditor({ editor: BoardEditor.Event({ dateIso, event }) })
+    const openChecklist = (checklist: Option.Option<Checklist>) =>
+      BoardPageMessage.OpenedEditor({ editor: BoardEditor.Checklist({ checklist }) })
+
+    const eventDetails = (event: CalendarEvent, dateIso?: string) => {
+      const cardClass = 'eink-card flex min-w-0 flex-col gap-0.5 rounded-lg border border-rule bg-canvas px-3 py-2'
+      const border = {
+        borderLeftWidth: '5px',
+        borderLeftColor: highContrast ? '#000000' : accentForSource({ sourceId: event.sourceId, sources }).dot,
+      }
+      const details = [
+        h.span
+          .class(
+            dateIso === undefined ? 'truncate text-base font-semibold lg:text-lg' : 'break-words text-lg font-semibold'
+          )
+          .children(event.title),
+        h.span
+          .class('flex items-center gap-2')
+          .children(
             h.span
-              .class(expanded ? 'break-words text-sm text-secondary' : 'truncate text-sm text-secondary')
-              .children(event.location),
-          expanded &&
-            Str.isNonEmpty(event.description) &&
-            h.span.class('whitespace-pre-wrap break-words text-sm text-secondary').children(event.description)
-        )
+              .class('shrink-0 font-mono-tabular text-sm text-secondary')
+              .children(formatTimeRange({ event, ...time })),
+            h.span
+              .class(dateIso === undefined ? 'min-w-0 overflow-hidden max-h-5' : 'min-w-0')
+              .children(renderMemberAvatars({ h, event, members, highContrast }))
+          ),
+        Str.isNonEmpty(event.location) &&
+          h.span
+            .class(dateIso === undefined ? 'truncate text-sm text-secondary' : 'break-words text-sm text-secondary')
+            .children(event.location),
+        dateIso !== undefined &&
+          Str.isNonEmpty(event.description) &&
+          h.span.class('whitespace-pre-wrap break-words text-sm text-secondary').children(event.description),
+      ]
+      return dateIso === undefined
+        ? h.span.key(event.id).class(cardClass).style(border).children(details)
+        : h.button
+            .key(event.id)
+            .class(cardClass, 'touch-target', triggerClass)
+            .style(border)
+            .attr('type', 'button')
+            .attr('aria-haspopup', 'dialog')
+            .attr('aria-label', `Edit ${event.title}`)
+            .on('click', openEvent(dateIso, Option.some(event)))
+            .children(details)
+    }
 
     const renderUpcomingDay = (dateIso: string) => {
       const parts = formatDayShort(dateIso)
@@ -246,47 +322,55 @@ export const BoardPage = Html.component({
         )
     }
 
-    const inkProps = { dateIso: todayIso, highContrast, effectiveTheme }
-    const expandedAgenda = (dateIso: string, agenda: ReadonlyArray<CalendarEvent>) => ({
-      title: dateIso === todayIso ? 'Today' : formatDayLong(dateIso),
-      content:
-        agenda.length > 0
-          ? Arr.map(agenda, (event) => eventDetails(event, true))
-          : h.p.children('No scheduled events.'),
-    })
+    const inkProps = { highContrast, effectiveTheme }
+    const scratchpad = (dateIso: string) =>
+      InkScratchpad(h, {
+        key: dateIso,
+        props: { ...inkProps, dateIso, heading: 'Day Ink Scratchpad', compact: true },
+      })
+    const expandedAgenda = (dateIso: string) => {
+      const agenda = eventsOn(dateIso)
+      const note = Option.getOrUndefined(HashMap.get(notesByDate, dateIso))
+      const previewProps = { ...inkProps, dateIso, compact: false }
+      return {
+        title: dateIso === todayIso ? 'Today' : formatDayLong(dateIso),
+        actions: [
+          h.button
+            .attr('type', 'button')
+            .class(primaryButton)
+            .on('click', openEvent(dateIso, Option.none()))
+            .children('+ Add Event'),
+          h.button
+            .attr('type', 'button')
+            .class(secondaryButton)
+            .on('click', open(BoardSection.Drawing({ dateIso })))
+            .children('✎ Draw / Note'),
+        ],
+        content: [
+          ...(agenda.length > 0
+            ? Arr.map(agenda, (event) => eventDetails(event, dateIso))
+            : [h.p.children('No scheduled events.')]),
+          dateIso !== todayIso &&
+            (note === undefined
+              ? InkPreview(h, { key: `upcoming-${dateIso}`, props: previewProps })
+              : InkPreview(h, { key: `upcoming-${dateIso}`, props: { ...previewProps, note } })),
+        ],
+      }
+    }
     const overlay = Option.map(model.expanded, (section) =>
       BoardSection.match(section, {
-        Today: () => expandedAgenda(todayIso, todayEvents),
-        Upcoming: ({ dateIso }) => {
-          const agenda = eventsOn(dateIso)
-          const events =
-            agenda.length > 0
-              ? Arr.map(agenda, (event) => eventDetails(event, true))
-              : [h.p.children('No scheduled events.')]
-          const note = Option.getOrUndefined(HashMap.get(notesByDate, dateIso))
-          const previewProps = {
-            dateIso,
-            highContrast,
-            effectiveTheme,
-            compact: false,
-          }
-          return {
-            title: formatDayLong(dateIso),
-            content: [
-              ...events,
-              note === undefined
-                ? InkPreview(h, { key: `upcoming-${dateIso}`, props: previewProps })
-                : InkPreview(h, { key: `upcoming-${dateIso}`, props: { ...previewProps, note } }),
-            ],
-          }
-        },
-        Note: () =>
-          settings.showPinnedNote
-            ? {
-                title: 'Pinned Note',
-                content: InkPreview(h, { key: `expanded-${todayIso}`, props: { ...inkProps, compact: false } }),
-              }
-            : undefined,
+        Today: () => expandedAgenda(todayIso),
+        Upcoming: ({ dateIso }) => expandedAgenda(dateIso),
+        Drawing: ({ dateIso }) => ({
+          title: `Draw / Note: ${formatDayLong(dateIso)}`,
+          actions: h.button
+            .attr('type', 'button')
+            .class(secondaryButton)
+            .on('click', open(dateIso === todayIso ? BoardSection.Today() : BoardSection.Upcoming({ dateIso })))
+            .children('Back'),
+          content: scratchpad(dateIso),
+        }),
+        Note: () => (settings.showPinnedNote ? { title: 'Pinned Note', content: scratchpad(todayIso) } : undefined),
         Reminders: ({ checklistId }) => {
           if (!settings.showRemindersOnBoard) {
             return undefined
@@ -294,24 +378,85 @@ export const BoardPage = Html.component({
           const selected = checklistId === null ? checklists : Arr.filter(checklists, ({ id }) => id === checklistId)
           return {
             title: 'Daily Reminders',
-            content:
-              selected.length === 0
-                ? h.p.children('No pinned reminders.')
-                : Arr.map(selected, (checklist) =>
-                    ChecklistCard(h, {
-                      key: checklist.id,
-                      props: {
-                        checklist,
-                        todayIso,
-                        weekStartIso: mondayOfWeek(todayIso),
-                        editable: false,
-                        compact: false,
-                        highContrast,
-                      },
-                    })
-                  ),
+            actions: h.button
+              .attr('type', 'button')
+              .class(primaryButton)
+              .on('click', openChecklist(Option.none()))
+              .children('+ New Checklist'),
+            content: Match.valueTags(h.queries.checklists, {
+              Initial: () => h.p.attr('role', 'status').children('Loading reminders…'),
+              Failure: () => h.p.attr('role', 'status').children('Could not load reminders.'),
+              Success: () =>
+                selected.length === 0
+                  ? h.p.children('No pinned reminders.')
+                  : Arr.map(selected, (checklist) =>
+                      ChecklistCard(h, {
+                        key: checklist.id,
+                        props: {
+                          checklist,
+                          todayIso,
+                          weekStartIso: mondayOfWeek(todayIso),
+                          editable: true,
+                          compact: false,
+                          highContrast,
+                        },
+                        onEmit: () => openChecklist(Option.some(checklist)),
+                      })
+                    ),
+            }),
           }
         },
+        Colors: () => ({
+          title: 'Board Colors',
+          content: [
+            highContrast && h.p.class('text-sm').children('Turn off E-Ink Mode to see the new board color.'),
+            Match.valueTags(h.queries.bootstrap, {
+              Initial: () => h.p.attr('role', 'status').children('Loading colors…'),
+              Failure: () => h.p.attr('role', 'status').children('Could not load colors.'),
+              Success: () =>
+                h.div.class('grid grid-cols-2 gap-2 sm:grid-cols-4').children(
+                  Arr.map(boardColorSwatches, ({ preset, color }) => {
+                    const selected = settings.themePreset === preset
+                    return h.button
+                      .key(preset)
+                      .attr('type', 'button')
+                      .attr('aria-pressed', selected ? 'true' : 'false')
+                      .class(
+                        'touch-target flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-semibold disabled:opacity-60',
+                        selected
+                          ? 'border-ink bg-action text-on-action hover:bg-action-hover'
+                          : 'border-rule-strong hover:bg-surface'
+                      )
+                      .disabled(h.isRunning(UpdateHubSettingsCommand))
+                      .on('click', BoardPageMessage.PickedColor({ preset }))
+                      .children(
+                        !highContrast &&
+                          h.span
+                            .class('size-6 shrink-0 rounded-full border border-rule-strong')
+                            .style({ background: color }),
+                        preset === 'pink' ? 'Blush Pink' : paletteLabels[preset]
+                      )
+                  })
+                ),
+            }),
+            model.colorFailed && h.p.attr('role', 'alert').children('Could not change the board color. Try again.'),
+          ],
+        }),
+      })
+    ).pipe(Option.getOrUndefined)
+    const editor = Option.map(model.editor, (editor) =>
+      BoardEditor.match(editor, {
+        Event: ({ dateIso, event }) =>
+          EventModal(h, {
+            key: Option.isSome(event) ? `edit-${event.value.id}` : `create-${dateIso}`,
+            props: { event, defaultDateIso: dateIso, offsetMinutes, timezone, members, native: true, highContrast },
+            onEmit: () => BoardPageMessage.ClosedEditor(),
+          }),
+        Checklist: ({ checklist }) =>
+          ChecklistEditor(h, {
+            props: { checklist, pinNewToBoard: true },
+            onEmit: () => BoardPageMessage.ClosedEditor(),
+          }),
       })
     ).pipe(Option.getOrUndefined)
 
@@ -346,7 +491,13 @@ export const BoardPage = Html.component({
                   highContrast ? 'border-2 bg-action text-on-action' : 'bg-paper text-ink hover:bg-surface'
                 )
                 .on('click', BoardPageMessage.ToggledHighContrast())
-                .children(highContrast ? 'E-Ink: On' : 'E-Ink Mode')
+                .children(highContrast ? 'E-Ink: On' : 'E-Ink Mode'),
+              h.button
+                .attr('type', 'button')
+                .attr('aria-haspopup', 'dialog')
+                .class(secondaryButton)
+                .on('click', open(BoardSection.Colors()))
+                .children('Colors')
             )
           ),
         h.main.class('grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12 lg:grid-rows-1').children(
@@ -358,7 +509,7 @@ export const BoardPage = Html.component({
                 h.h2.class('text-xl font-bold').children('Today'),
                 today.items.length === 0
                   ? h.p.class('text-muted').children('No scheduled events today.')
-                  : Arr.map(today.items, (event) => eventDetails(event, false)),
+                  : Arr.map(today.items, (event) => eventDetails(event)),
                 h.button
                   .attr('type', 'button')
                   .attr('aria-haspopup', 'dialog')
@@ -382,9 +533,12 @@ export const BoardPage = Html.component({
                 .attr('aria-label', 'Pinned ink note')
                 .children(
                   h.h2.class('shrink-0 text-xl font-bold').children('Pinned Note'),
-                  h.div
-                    .class('flex min-h-0 flex-1 flex-col overflow-hidden')
-                    .children(InkPreview(h, { key: `board-${todayIso}`, props: { ...inkProps, compact: true } })),
+                  h.div.class('flex min-h-0 flex-1 flex-col overflow-hidden').children(
+                    InkPreview(h, {
+                      key: `board-${todayIso}`,
+                      props: { ...inkProps, dateIso: todayIso, compact: true },
+                    })
+                  ),
                   h.button
                     .attr('type', 'button')
                     .attr('aria-haspopup', 'dialog')
@@ -411,7 +565,14 @@ export const BoardPage = Html.component({
                 .class('paper-card eink-card flex min-h-0 flex-col gap-2 overflow-hidden p-3')
                 .attr('aria-label', 'Daily reminders')
                 .children(
-                  h.h2.class('text-xl font-bold').children('Daily Reminders'),
+                  h.h2.class('text-xl font-bold').children(
+                    h.button
+                      .attr('type', 'button')
+                      .attr('aria-haspopup', 'dialog')
+                      .class('touch-target rounded-lg text-left hover:underline')
+                      .on('click', open(BoardSection.Reminders({ checklistId: null })))
+                      .children('Daily Reminders')
+                  ),
                   Match.valueTags(h.queries.checklists, {
                     Initial: () => h.p.attr('role', 'status').children('Loading reminders…'),
                     Failure: () => h.p.attr('role', 'status').children('Could not load reminders.'),
@@ -464,21 +625,25 @@ export const BoardPage = Html.component({
                 .class('flex max-h-[calc(100dvh-2rem)] flex-col')
                 .children(
                   h.header
-                    .class('flex shrink-0 items-center justify-between gap-3 border-b border-rule px-4 py-3')
+                    .class('flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-rule px-4 py-3')
                     .children(
                       h.h2.id('board-overlay-title').class('text-xl font-bold').children(overlay.title),
-                      h.button
-                        .attr('type', 'button')
-                        .attr('autofocus', '')
-                        .class(
-                          'touch-target rounded-lg bg-action px-4 font-semibold text-on-action hover:bg-action-hover'
+                      h.div
+                        .class('flex flex-wrap gap-2')
+                        .children(
+                          'actions' in overlay && overlay.actions,
+                          h.button
+                            .attr('type', 'button')
+                            .attr('autofocus', '')
+                            .class(secondaryButton)
+                            .on('click', BoardPageMessage.ClosedSection())
+                            .children('Close')
                         )
-                        .on('click', BoardPageMessage.ClosedSection())
-                        .children('Close')
                     ),
                   h.div.class('flex min-h-0 flex-col gap-3 overflow-y-auto p-4').children(overlay.content)
                 )
-            )
+            ),
+        editor
       )
   },
 })

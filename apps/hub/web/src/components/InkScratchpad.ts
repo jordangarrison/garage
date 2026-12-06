@@ -101,6 +101,7 @@ export const InkScratchpad = Html.component({
     heading: Schema.String,
     compact: Schema.Boolean,
     effectiveTheme: EffectiveTheme,
+    highContrast: Schema.optionalKey(Schema.Boolean),
   }),
   model: InkScratchpadModel,
   message: InkScratchpadMessage,
@@ -238,7 +239,8 @@ export const InkScratchpad = Html.component({
     const isSaving = h.isRunning(SaveDayNoteCommand)
     const isLoading = Predicate.isTagged(h.queries.note, 'Initial')
     const canEdit = !isSaving && (model.dirty || Predicate.isTagged(h.queries.note, 'Success'))
-    const palette = inkPalette({ theme: h.props.effectiveTheme, eink: false })
+    const highContrast = h.props.highContrast === true
+    const palette = inkPalette({ theme: h.props.effectiveTheme, eink: highContrast })
     const shortDate = formatDayShort(h.props.dateIso)
     const strokeCount = Arr.length(current.strokes)
 
@@ -250,6 +252,7 @@ export const InkScratchpad = Html.component({
         width: INK_SCENE_WIDTH,
         height: INK_SCENE_HEIGHT,
         ...palette,
+        forceMonochrome: highContrast,
       },
     })
 
@@ -316,7 +319,11 @@ export const InkScratchpad = Html.component({
                   model.selectedColor === color ? 'border-ink' : 'border-transparent hover:border-rule'
                 )
                 .on('click', InkScratchpadMessage.SelectedColor({ color }))
-                .children(h.span.class('size-7 rounded-full').style({ backgroundColor: color ?? palette.inkColor }))
+                .children(
+                  highContrast
+                    ? h.span.attr('aria-hidden', 'true').class('px-2 text-xs').children(label)
+                    : h.span.class('size-7 rounded-full').style({ backgroundColor: color ?? palette.inkColor })
+                )
             )
           ),
         h.div.class('overflow-hidden rounded-xl border border-rule bg-ink-paper').children(
@@ -331,7 +338,7 @@ export const InkScratchpad = Html.component({
             onPointerMove: ({ pointerType, x, y }) => InkScratchpadMessage.PointerMove({ x, y, pointerType }),
             onPointerUp: ({ pointerType, x, y }) => InkScratchpadMessage.PointerUp({ x, y, pointerType }),
           })
-            .class('ink-scene ink-canvas')
+            .class('ink-scene ink-canvas touch-target')
             .style({
               ...inkCanvasLayoutStyle,
               touchAction: 'none',
@@ -346,7 +353,7 @@ export const InkScratchpad = Html.component({
             .attr('rows', h.props.compact ? '2' : '3')
             .attr('placeholder', 'Jot reminders, shopping items, or pickup notes...')
             .class(
-              'w-full rounded-xl border border-rule bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-action focus:bg-paper'
+              'touch-target w-full rounded-xl border border-rule bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-action focus:bg-paper'
             )
             .value(current.text)
             .on('input', ({ value }) => InkScratchpadMessage.UpdatedText({ text: value }))

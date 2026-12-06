@@ -117,6 +117,8 @@ export const EventModal = Html.component({
     offsetMinutes: Schema.Finite,
     timezone: Schema.String,
     members: Schema.Array(CalendarMember),
+    native: Schema.optionalKey(Schema.Boolean),
+    highContrast: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({
     sourceId: Schema.Option(Schema.String),
@@ -259,83 +261,172 @@ export const EventModal = Html.component({
     const inputClass =
       'touch-target w-full rounded-xl border border-rule bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-action focus:bg-paper disabled:opacity-60'
 
-    return h.div
-      .class('fixed inset-0 z-40 flex items-end justify-center bg-scrim/35 p-0 sm:items-center sm:p-4')
-      .attr('role', 'dialog')
-      .attr('aria-modal', 'true')
-      .attr('aria-label', isEditing ? 'Edit event' : 'New event')
+    const highContrast = h.props.highContrast === true
+    const label = isEditing ? 'Edit event' : 'New event'
+    const panel = h.div
+      .class(
+        'p-5 sm:p-6',
+        h.props.native !== true &&
+          'paper-card max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-b-none sm:rounded-2xl'
+      )
       .children(
         h.div
-          .class('paper-card max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-b-none p-5 sm:rounded-2xl sm:p-6')
+          .class('mb-4 flex items-center justify-between gap-3')
           .children(
-            h.div
-              .class('mb-4 flex items-center justify-between gap-3')
-              .children(
-                h.h2
-                  .class('text-lg font-semibold tracking-tight text-ink')
-                  .children(isEditing ? 'Edit Event' : 'New Event'),
-                h.button
-                  .attr('type', 'button')
-                  .attr('aria-label', 'Close modal')
-                  .class(
-                    'touch-target inline-flex items-center justify-center rounded-lg border border-rule px-3 py-2 text-sm font-medium text-secondary hover:bg-surface'
-                  )
-                  .on('click', EventModalMessage.ClickedCancel())
-                  .children('Close')
+            h.h2
+              .class('text-lg font-semibold tracking-tight text-ink')
+              .children(isEditing ? 'Edit Event' : 'New Event'),
+            h.button
+              .attr('type', 'button')
+              .attr('aria-label', 'Close modal')
+              .class(
+                'touch-target inline-flex items-center justify-center rounded-lg border border-rule px-3 py-2 text-sm font-medium text-secondary hover:bg-surface'
+              )
+              .on('click', EventModalMessage.ClickedCancel())
+              .children('Close')
+          ),
+        existingCalendar,
+        Option.match(model.errorText, {
+          onNone: () => undefined,
+          onSome: (err) =>
+            h.p
+              .attr('role', 'alert')
+              .class('mb-4 rounded-xl border border-danger-rule bg-danger-surface px-3.5 py-2.5 text-sm text-danger')
+              .children(err),
+        }),
+        h.form
+          .attr('novalidate', '')
+          .class('flex flex-col gap-4')
+          .on('submit', EventModalMessage.SubmittedForm(), { preventDefault: true })
+          .children(
+            !isEditing &&
+              h.div.class('grid gap-1.5 rounded-xl border border-rule bg-canvas p-3').children(
+                h.label.class('grid gap-1.5').children(
+                  h.span.class('text-xs font-medium text-secondary').children('Calendar'),
+                  h.select
+                    .class(inputClass)
+                    .attr('aria-describedby', 'event-calendar-hint')
+                    .disabled(isBusy)
+                    .on('change', ({ value }) => EventModalMessage.UpdatedSource({ value }))
+                    .children(
+                      Arr.map(activeGoogle, (source) =>
+                        h.option
+                          .key(source.id)
+                          .attr('value', source.id)
+                          .selected(targetSourceId === source.id)
+                          .children(calendarSourceOptionLabel(source))
+                      ),
+                      h.option
+                        .key(localSourceId)
+                        .attr('value', localSourceId)
+                        .selected(targetSourceId === localSourceId)
+                        .children(localCalendarLabel)
+                    )
+                ),
+                h.p.id('event-calendar-hint').class('text-xs text-secondary').children(saveHint)
               ),
-            existingCalendar,
-            Option.match(model.errorText, {
-              onNone: () => undefined,
-              onSome: (err) =>
-                h.p
-                  .attr('role', 'alert')
-                  .class(
-                    'mb-4 rounded-xl border border-danger-rule bg-danger-surface px-3.5 py-2.5 text-sm text-danger'
-                  )
-                  .children(err),
-            }),
-            h.form
-              .attr('novalidate', '')
-              .class('flex flex-col gap-4')
-              .on('submit', EventModalMessage.SubmittedForm(), { preventDefault: true })
+            h.div.class('flex flex-col gap-1.5').children(
+              h.label.attr('for', 'event-title').class('text-xs font-medium text-secondary').children('Title'),
+              h.input
+                .id('event-title')
+                .attr('type', 'text')
+                .attr('placeholder', 'Family dinner, dentist, soccer practice...')
+                .disabled(isBusy)
+                .class(inputClass)
+                .value(model.title)
+                .on('input', ({ value }) => EventModalMessage.UpdatedTitle({ value }))
+            ),
+            h.label
+              .class('touch-target inline-flex cursor-pointer items-center gap-3 self-start rounded-lg pr-2')
               .children(
-                !isEditing &&
-                  h.div.class('grid gap-1.5 rounded-xl border border-rule bg-canvas p-3').children(
-                    h.label.class('grid gap-1.5').children(
-                      h.span.class('text-xs font-medium text-secondary').children('Calendar'),
-                      h.select
-                        .class(inputClass)
-                        .attr('aria-describedby', 'event-calendar-hint')
-                        .disabled(isBusy)
-                        .on('change', ({ value }) => EventModalMessage.UpdatedSource({ value }))
-                        .children(
-                          Arr.map(activeGoogle, (source) =>
-                            h.option
-                              .key(source.id)
-                              .attr('value', source.id)
-                              .selected(targetSourceId === source.id)
-                              .children(calendarSourceOptionLabel(source))
-                          ),
-                          h.option
-                            .key(localSourceId)
-                            .attr('value', localSourceId)
-                            .selected(targetSourceId === localSourceId)
-                            .children(localCalendarLabel)
-                        )
-                    ),
-                    h.p.id('event-calendar-hint').class('text-xs text-secondary').children(saveHint)
-                  ),
+                h.input
+                  .attr('type', 'checkbox')
+                  .disabled(isBusy)
+                  .class('h-5 w-5 rounded border-rule-strong accent-action')
+                  .checked(model.allDay)
+                  .on('change', ({ checked }) => EventModalMessage.ToggledAllDay({ checked })),
+                h.span.class('text-sm font-medium text-ink').children('All-day event')
+              ),
+            h.div.class('grid grid-cols-1 gap-3 sm:grid-cols-2').children(
+              h.div.class('flex flex-col gap-1.5').children(
+                h.label
+                  .attr('for', 'event-start-date')
+                  .class('text-xs font-medium text-secondary')
+                  .children('Start date'),
+                h.input
+                  .id('event-start-date')
+                  .attr('type', 'date')
+                  .disabled(isBusy)
+                  .class(inputClass)
+                  .value(model.startDateIso)
+                  .on('input', ({ value }) => EventModalMessage.UpdatedStartDate({ value }))
+              ),
+              !model.allDay &&
                 h.div.class('flex flex-col gap-1.5').children(
-                  h.label.attr('for', 'event-title').class('text-xs font-medium text-secondary').children('Title'),
+                  h.label
+                    .attr('for', 'event-start-time')
+                    .class('text-xs font-medium text-secondary')
+                    .children('Start time'),
                   h.input
-                    .id('event-title')
-                    .attr('type', 'text')
-                    .attr('placeholder', 'Family dinner, dentist, soccer practice...')
+                    .id('event-start-time')
+                    .attr('type', 'time')
                     .disabled(isBusy)
                     .class(inputClass)
-                    .value(model.title)
-                    .on('input', ({ value }) => EventModalMessage.UpdatedTitle({ value }))
+                    .value(model.startTimeHm)
+                    .on('input', ({ value }) => EventModalMessage.UpdatedStartTime({ value }))
                 ),
+              h.div.class('flex flex-col gap-1.5').children(
+                h.label.attr('for', 'event-end-date').class('text-xs font-medium text-secondary').children('End date'),
+                h.input
+                  .id('event-end-date')
+                  .attr('type', 'date')
+                  .disabled(isBusy)
+                  .class(inputClass)
+                  .value(model.endDateIso)
+                  .on('input', ({ value }) => EventModalMessage.UpdatedEndDate({ value }))
+              ),
+              !model.allDay &&
+                h.div.class('flex flex-col gap-1.5').children(
+                  h.label
+                    .attr('for', 'event-end-time')
+                    .class('text-xs font-medium text-secondary')
+                    .children('End time'),
+                  h.input
+                    .id('event-end-time')
+                    .attr('type', 'time')
+                    .disabled(isBusy)
+                    .class(inputClass)
+                    .value(model.endTimeHm)
+                    .on('input', ({ value }) => EventModalMessage.UpdatedEndTime({ value }))
+                )
+            ),
+            h.div.class('flex flex-col gap-1.5').children(
+              h.span.class('text-xs font-medium text-secondary').children('Household members'),
+              h.div.class('flex flex-wrap gap-2').children(
+                Arr.map(h.props.members, (member) => {
+                  const selected = Arr.contains(model.memberIds, member.id)
+                  const accent = accentForToken(member.colorToken)
+                  return h.button
+                    .key(member.id)
+                    .attr('type', 'button')
+                    .attr('aria-pressed', selected ? 'true' : 'false')
+                    .disabled(isBusy)
+                    .class(
+                      'touch-target inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium'
+                    )
+                    .style({
+                      backgroundColor: selected ? (highContrast ? '#000000' : accent.background) : 'var(--hub-paper)',
+                      borderColor: selected && !highContrast ? accent.dot : 'var(--hub-border)',
+                      color: selected ? (highContrast ? '#FFFFFF' : accent.foreground) : 'var(--hub-ink-secondary)',
+                    })
+                    .on('click', EventModalMessage.ToggledMember({ memberId: member.id }))
+                    .children(
+                      !highContrast && h.span.class('h-2.5 w-2.5 rounded-full').style({ backgroundColor: accent.dot }),
+                      member.displayName
+                    )
+                })
+              ),
+              isRecurring &&
                 h.label
                   .class('touch-target inline-flex cursor-pointer items-center gap-3 self-start rounded-lg pr-2')
                   .children(
@@ -343,187 +434,100 @@ export const EventModal = Html.component({
                       .attr('type', 'checkbox')
                       .disabled(isBusy)
                       .class('h-5 w-5 rounded border-rule-strong accent-action')
-                      .checked(model.allDay)
-                      .on('change', ({ checked }) => EventModalMessage.ToggledAllDay({ checked })),
-                    h.span.class('text-sm font-medium text-ink').children('All-day event')
-                  ),
-                h.div.class('grid grid-cols-1 gap-3 sm:grid-cols-2').children(
-                  h.div.class('flex flex-col gap-1.5').children(
-                    h.label
-                      .attr('for', 'event-start-date')
-                      .class('text-xs font-medium text-secondary')
-                      .children('Start date'),
-                    h.input
-                      .id('event-start-date')
-                      .attr('type', 'date')
-                      .disabled(isBusy)
-                      .class(inputClass)
-                      .value(model.startDateIso)
-                      .on('input', ({ value }) => EventModalMessage.UpdatedStartDate({ value }))
-                  ),
-                  !model.allDay &&
-                    h.div.class('flex flex-col gap-1.5').children(
-                      h.label
-                        .attr('for', 'event-start-time')
-                        .class('text-xs font-medium text-secondary')
-                        .children('Start time'),
-                      h.input
-                        .id('event-start-time')
-                        .attr('type', 'time')
-                        .disabled(isBusy)
-                        .class(inputClass)
-                        .value(model.startTimeHm)
-                        .on('input', ({ value }) => EventModalMessage.UpdatedStartTime({ value }))
-                    ),
-                  h.div.class('flex flex-col gap-1.5').children(
-                    h.label
-                      .attr('for', 'event-end-date')
-                      .class('text-xs font-medium text-secondary')
-                      .children('End date'),
-                    h.input
-                      .id('event-end-date')
-                      .attr('type', 'date')
-                      .disabled(isBusy)
-                      .class(inputClass)
-                      .value(model.endDateIso)
-                      .on('input', ({ value }) => EventModalMessage.UpdatedEndDate({ value }))
-                  ),
-                  !model.allDay &&
-                    h.div.class('flex flex-col gap-1.5').children(
-                      h.label
-                        .attr('for', 'event-end-time')
-                        .class('text-xs font-medium text-secondary')
-                        .children('End time'),
-                      h.input
-                        .id('event-end-time')
-                        .attr('type', 'time')
-                        .disabled(isBusy)
-                        .class(inputClass)
-                        .value(model.endTimeHm)
-                        .on('input', ({ value }) => EventModalMessage.UpdatedEndTime({ value }))
-                    )
-                ),
-                h.div.class('flex flex-col gap-1.5').children(
-                  h.span.class('text-xs font-medium text-secondary').children('Household members'),
-                  h.div.class('flex flex-wrap gap-2').children(
-                    Arr.map(h.props.members, (member) => {
-                      const selected = Arr.contains(model.memberIds, member.id)
-                      const accent = accentForToken(member.colorToken)
-                      return h.button
-                        .key(member.id)
-                        .attr('type', 'button')
-                        .attr('aria-pressed', selected ? 'true' : 'false')
-                        .disabled(isBusy)
-                        .class(
-                          'touch-target inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium'
-                        )
-                        .style({
-                          backgroundColor: selected ? accent.background : 'var(--hub-paper)',
-                          borderColor: selected ? accent.dot : 'var(--hub-border)',
-                          color: selected ? accent.foreground : 'var(--hub-ink-secondary)',
-                        })
-                        .on('click', EventModalMessage.ToggledMember({ memberId: member.id }))
-                        .children(
-                          h.span.class('h-2.5 w-2.5 rounded-full').style({ backgroundColor: accent.dot }),
-                          member.displayName
-                        )
-                    })
-                  ),
-                  isRecurring &&
-                    h.label
-                      .class('touch-target inline-flex cursor-pointer items-center gap-3 self-start rounded-lg pr-2')
-                      .children(
-                        h.input
-                          .attr('type', 'checkbox')
-                          .disabled(isBusy)
-                          .class('h-5 w-5 rounded border-rule-strong accent-action')
-                          .checked(model.applyMembersToSeries)
-                          .on('change', ({ checked }) => EventModalMessage.ToggledApplyMembersToSeries({ checked })),
-                        h.span
-                          .class('text-sm font-medium text-ink')
-                          .children('Apply members to all occurrences in this series')
-                      )
-                ),
-                h.div.class('flex flex-col gap-1.5').children(
-                  h.label
-                    .attr('for', 'event-location')
-                    .class('text-xs font-medium text-secondary')
-                    .children('Location'),
-                  h.input
-                    .id('event-location')
-                    .attr('type', 'text')
-                    .attr('placeholder', 'Optional address or room')
-                    .disabled(isBusy)
-                    .class(inputClass)
-                    .value(model.location)
-                    .on('input', ({ value }) => EventModalMessage.UpdatedLocation({ value }))
-                ),
-                h.div.class('flex flex-col gap-1.5').children(
-                  h.label
-                    .attr('for', 'event-description')
-                    .class('text-xs font-medium text-secondary')
-                    .children('Notes'),
-                  h.textarea
-                    .id('event-description')
-                    .attr('rows', '3')
-                    .attr('placeholder', 'Optional details...')
-                    .disabled(isBusy)
-                    .class(inputClass)
-                    .value(model.description)
-                    .on('input', ({ value }) => EventModalMessage.UpdatedDescription({ value }))
-                ),
-                h.div
-                  .class('mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4')
-                  .children(
-                    isEditing
-                      ? model.confirmingDelete
-                        ? h.div
-                            .class('flex items-center gap-2')
-                            .children(
-                              h.button
-                                .attr('type', 'button')
-                                .disabled(isBusy)
-                                .class(
-                                  'touch-target inline-flex items-center justify-center rounded-lg bg-danger-action px-4 py-2 text-sm font-medium text-on-danger hover:opacity-90 disabled:opacity-40'
-                                )
-                                .on('click', EventModalMessage.ClickedDeleteConfirm())
-                                .children('Confirm Delete'),
-                              h.button
-                                .attr('type', 'button')
-                                .class(
-                                  'touch-target inline-flex items-center justify-center rounded-lg border border-rule px-3 py-2 text-sm text-secondary'
-                                )
-                                .on('click', EventModalMessage.ClickedDeleteCancel())
-                                .children('Keep')
-                            )
-                        : h.button
-                            .attr('type', 'button')
-                            .disabled(isBusy)
-                            .class(
-                              'touch-target inline-flex items-center justify-center rounded-lg border border-danger-rule bg-danger-surface px-4 py-2 text-sm font-medium text-danger hover:bg-danger-hover'
-                            )
-                            .on('click', EventModalMessage.ClickedDeletePrompt())
-                            .children('Delete')
-                      : h.span(),
-                    h.div.class('flex items-center gap-2').children(
-                      h.button
-                        .attr('type', 'button')
-                        .class(
-                          'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-paper px-4 py-2 text-sm font-medium text-secondary hover:bg-surface'
-                        )
-                        .on('click', EventModalMessage.ClickedCancel())
-                        .children('Cancel'),
-                      h.button
-                        .attr('type', 'submit')
-                        .disabled(isBusy)
-                        .class(
-                          'touch-target inline-flex items-center justify-center rounded-lg bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-40'
-                        )
-                        .children(isBusy ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Event')
-                    )
+                      .checked(model.applyMembersToSeries)
+                      .on('change', ({ checked }) => EventModalMessage.ToggledApplyMembersToSeries({ checked })),
+                    h.span
+                      .class('text-sm font-medium text-ink')
+                      .children('Apply members to all occurrences in this series')
                   )
+            ),
+            h.div.class('flex flex-col gap-1.5').children(
+              h.label.attr('for', 'event-location').class('text-xs font-medium text-secondary').children('Location'),
+              h.input
+                .id('event-location')
+                .attr('type', 'text')
+                .attr('placeholder', 'Optional address or room')
+                .disabled(isBusy)
+                .class(inputClass)
+                .value(model.location)
+                .on('input', ({ value }) => EventModalMessage.UpdatedLocation({ value }))
+            ),
+            h.div.class('flex flex-col gap-1.5').children(
+              h.label.attr('for', 'event-description').class('text-xs font-medium text-secondary').children('Notes'),
+              h.textarea
+                .id('event-description')
+                .attr('rows', '3')
+                .attr('placeholder', 'Optional details...')
+                .disabled(isBusy)
+                .class(inputClass)
+                .value(model.description)
+                .on('input', ({ value }) => EventModalMessage.UpdatedDescription({ value }))
+            ),
+            h.div.class('mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4').children(
+              isEditing
+                ? model.confirmingDelete
+                  ? h.div
+                      .class('flex items-center gap-2')
+                      .children(
+                        h.button
+                          .attr('type', 'button')
+                          .disabled(isBusy)
+                          .class(
+                            'touch-target inline-flex items-center justify-center rounded-lg bg-danger-action px-4 py-2 text-sm font-medium text-on-danger hover:opacity-90 disabled:opacity-40'
+                          )
+                          .on('click', EventModalMessage.ClickedDeleteConfirm())
+                          .children('Confirm Delete'),
+                        h.button
+                          .attr('type', 'button')
+                          .class(
+                            'touch-target inline-flex items-center justify-center rounded-lg border border-rule px-3 py-2 text-sm text-secondary'
+                          )
+                          .on('click', EventModalMessage.ClickedDeleteCancel())
+                          .children('Keep')
+                      )
+                  : h.button
+                      .attr('type', 'button')
+                      .disabled(isBusy)
+                      .class(
+                        'touch-target inline-flex items-center justify-center rounded-lg border border-danger-rule bg-danger-surface px-4 py-2 text-sm font-medium text-danger hover:bg-danger-hover'
+                      )
+                      .on('click', EventModalMessage.ClickedDeletePrompt())
+                      .children('Delete')
+                : h.span(),
+              h.div.class('flex items-center gap-2').children(
+                h.button
+                  .attr('type', 'button')
+                  .class(
+                    'touch-target inline-flex items-center justify-center rounded-lg border border-rule bg-paper px-4 py-2 text-sm font-medium text-secondary hover:bg-surface'
+                  )
+                  .on('click', EventModalMessage.ClickedCancel())
+                  .children('Cancel'),
+                h.button
+                  .attr('type', 'submit')
+                  .disabled(isBusy)
+                  .class(
+                    'touch-target inline-flex items-center justify-center rounded-lg bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-40'
+                  )
+                  .children(isBusy ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Event')
               )
+            )
           )
       )
+
+    return h.props.native === true
+      ? h.dialog
+          .modal(true)
+          .attr('aria-label', label)
+          .class(
+            'paper-card eink-card m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto p-0 backdrop:bg-scrim/45'
+          )
+          .on('cancel', EventModalMessage.ClickedCancel())
+          .children(panel)
+      : h.div
+          .class('fixed inset-0 z-40 flex items-end justify-center bg-scrim/35 p-0 sm:items-center sm:p-4')
+          .attr('role', 'dialog')
+          .attr('aria-modal', 'true')
+          .attr('aria-label', label)
+          .children(panel)
   },
 })
