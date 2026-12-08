@@ -58,11 +58,11 @@
 
 .garage-switcher__trigger:hover,
 .garage-switcher__link:hover,
-.garage-switcher__link[aria-current="page"] {
+.garage-switcher__link[aria-current="true"] {
   background: var(--garage-switcher-highlight, ButtonFace);
 }
 
-.garage-switcher__link[aria-current="page"] {
+.garage-switcher__link[aria-current="true"] {
   font-weight: 700;
 }
 

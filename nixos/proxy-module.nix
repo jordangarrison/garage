@@ -1,6 +1,17 @@
 { config, lib, ... }:
 let
   cfg = config.services.garage-proxy;
+  reservedAppNames = [
+    "api"
+    "assets"
+    "board"
+    "calendar"
+    "mcp"
+    "planner"
+    "reminders"
+    "rpc"
+    "settings"
+  ];
   upstream = port: "127.0.0.1:${toString port}";
   appRoute = name: port: ''
     @${name} path /${name} /${name}/*
@@ -44,10 +55,10 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = lib.all (name: name != "planner" && builtins.match "[a-z][a-z0-9-]*" name != null) (
+        assertion = lib.all (name: !(builtins.elem name reservedAppNames) && builtins.match "[a-z][a-z0-9-]*" name != null) (
           builtins.attrNames cfg.extraApps
         );
-        message = "Garage extraApps names must be lowercase path segments and cannot be planner.";
+        message = "Garage extraApps names must be lowercase path segments and cannot collide with reserved Hub or Planner routes.";
       }
     ];
 

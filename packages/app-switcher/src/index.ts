@@ -69,7 +69,7 @@ export const AppSwitcher = Html.component({
               .class('garage-switcher__link')
               .attr('href', href)
               .attr('target', '_top')
-              .attr('aria-current', id === active ? 'page' : undefined)
+              .attr('aria-current', id === active ? 'true' : undefined)
               .children(label)
           )
         )

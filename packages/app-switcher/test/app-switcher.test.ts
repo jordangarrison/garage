@@ -34,7 +34,7 @@ it.effect('opens the labeled disclosure with native links and marks the active a
     scene.expect(hub).toHaveAttribute('aria-current', false)
     scene.expect(planner).toHaveAttribute('href', '/planner/')
     scene.expect(planner).toHaveAttribute('target', '_top')
-    scene.expect(planner).toHaveAttribute('aria-current', 'page')
+    scene.expect(planner).toHaveAttribute('aria-current', 'true')
     scene.click(trigger).expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 )

@@ -166,7 +166,7 @@ html[data-theme='dark'] {
 /* ---------------- mobile / phone (shared chrome) ---------------- */
 @media (max-width:768px) {
   .sidebar { display:none; }
-  .mobile-app-switcher { display:block; padding:10px 12px 0; }
+  .mobile-app-switcher { display:block; position:sticky; top:0; z-index:20; background:var(--bg); padding:10px 60px 8px 12px; }
   .mobile-app-switcher .garage-switcher { --garage-switcher-fallback-top: 3.75rem; }
   .pad { padding:14px 18px 96px; }
   .screen { max-width:none; }
