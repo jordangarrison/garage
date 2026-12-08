@@ -1,6 +1,9 @@
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
+// @effect-diagnostics-next-line processEnv:off -- Vite config reads the dev proxy override at startup.
+const plannerDevUrl = process.env.PLANNER_DEV_URL ?? 'http://127.0.0.1:5174'
+
 export default defineConfig({
   plugins: [tailwindcss()],
   build: {
@@ -23,6 +26,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://127.0.0.1:3000',
       '/rpc': { target: 'http://127.0.0.1:3000', ws: true },
+      '^/planner(?:/|\\?|$)': { target: plannerDevUrl, ws: true },
     },
   },
 })

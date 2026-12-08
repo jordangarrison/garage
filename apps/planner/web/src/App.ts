@@ -1,5 +1,6 @@
 import { Command, Head, Router, UiSchema } from '@effect/ui'
 import { Html, HtmlHead, HtmlSubscription } from '@effect/ui/html'
+import { AppSwitcher } from '@garage/app-switcher'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -230,10 +231,15 @@ export const App = Html.component({
           })
     return h.div.class('window').children(
       h.aside.class('sidebar').children(
-        h.a
-          .class('brand')
-          .attr('href', AppRoute.print(AppRoute.Home()))
-          .children(leaf(h)('var(--olive)'), h.span.class('name').children('Planner')),
+        h.div
+          .class('sidebar-brand')
+          .children(
+            AppSwitcher(h, { key: 'desktop', props: { active: 'planner', panelId: 'planner-app-switcher' } }),
+            h.a
+              .class('brand')
+              .attr('href', AppRoute.print(AppRoute.Home()))
+              .children(leaf(h)('var(--olive)'), h.span.class('name').children('Planner'))
+          ),
         h.button
           .class('qc-btn')
           .attr('type', 'button')
@@ -250,6 +256,11 @@ export const App = Html.component({
       h.main
         .class('main')
         .children(
+          h.div
+            .class('mobile-app-switcher')
+            .children(
+              AppSwitcher(h, { key: 'mobile', props: { active: 'planner', panelId: 'planner-mobile-app-switcher' } })
+            ),
           !Predicate.isTagged(route, 'Money') &&
             h.a.class('money-mobile').attr('href', AppRoute.print(AppRoute.Money())).children('Money →'),
           model.error !== '' && h.p.class('app-error').attr('role', 'alert').children(model.error),

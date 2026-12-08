@@ -13,6 +13,7 @@ import * as Layer from 'effect/Layer'
 import * as Ref from 'effect/Ref'
 import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
+import * as Str from 'effect/String'
 
 import type { PlannerApi } from '../src/api.js'
 import { App } from '../src/App.js'
@@ -110,6 +111,40 @@ it.effect('reads all six routes and renders their snapshot-backed screens', () =
       ),
     { concurrency: 1, discard: true }
   )
+)
+
+it.effect('mounts separate desktop and mobile switchers with native links to Hub', () =>
+  Effect.gen(function* () {
+    const page = yield* HtmlServer.renderToHtml(App, { route: AppRoute.Home(), nowMs })
+    assert.include(page.html, 'aria-controls="planner-app-switcher"')
+    assert.include(page.html, 'aria-controls="planner-mobile-app-switcher"')
+    const hubLinks = Str.matchAll(/<a[^>]+href="\/"[^>]+target="_top"[^>]*>Hub<\/a>/gu)(page.html)
+    assert.lengthOf([...hubLinks], 2)
+  }).pipe(
+    Effect.provide([
+      Router.static({ routes: AppRoute, url: '/' }),
+      AppServicesLayer.pipe(Layer.provideMerge(defaultApi)),
+    ])
+  )
+)
+
+it.effect('prints project detail links after the router sets the base', () =>
+  Effect.gen(function* () {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => AppRoute.setBase('/planner')),
+      () => Effect.sync(() => AppRoute.setBase(''))
+    )
+    const url = '/planner/projects/garden'
+    const page = yield* Effect.gen(function* () {
+      const route = yield* Router.currentRoute(AppRoute)
+      return yield* HtmlServer.renderToHtml(App, { route, nowMs })
+    }).pipe(
+      Effect.provide([Router.static({ routes: AppRoute, url }), AppServicesLayer.pipe(Layer.provideMerge(defaultApi))])
+    )
+    assert.match(page.html, /<a class="pd-back" href="\/planner\/projects"/u)
+    assert.match(page.html, /<a class="pd-rail-k" href="\/planner\/money"/u)
+    assert.match(page.html, /<a class="pd-rail-k" href="\/planner\/time"/u)
+  })
 )
 
 it.effect('shows live calendar status and formats timed and all-day events on Time', () =>

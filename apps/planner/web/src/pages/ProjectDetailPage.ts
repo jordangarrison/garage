@@ -8,10 +8,6 @@ import { PieceDrawer } from '../components/PieceDrawer.js'
 import { AppRoute, documentsPath, projectPath } from '../routes.js'
 import { leaf, piecePills, statusDot, statusPill } from '../view-helpers.js'
 
-const moneyPath = AppRoute.print(AppRoute.Money())
-const timePath = AppRoute.print(AppRoute.Time())
-const projectsPath = AppRoute.print(AppRoute.Projects())
-
 const stat = <Msg>(h: Html.H<Msg>, label: string, value: string, sub: string, href?: string, compact = false) =>
   h.a
     .class('card pd-stat', href !== undefined && 'pd-stat-link')
@@ -39,10 +35,12 @@ export const ProjectDetailPage =
     close: Msg,
     newDocument: Msg
   ) => {
-    const back = h.a.class('pd-back').attr('href', projectsPath).children('← Projects')
+    const back = h.a.class('pd-back').attr('href', AppRoute.print(AppRoute.Projects())).children('← Projects')
     if (Option.isNone(selected)) {
       return h.div.class('pad screen').children(back, h.h1.class('screen-title').children('Project not found'))
     }
+    const moneyPath = AppRoute.print(AppRoute.Money())
+    const timePath = AppRoute.print(AppRoute.Time())
     const project = selected.value
     const next = Option.getOrUndefined(nextPiece(project.pieces))
     const { done, total } = projectProgress(project)

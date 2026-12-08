@@ -1,4 +1,13 @@
 @import "tailwindcss";
+@import "@garage/app-switcher/styles.css";
+
+.garage-switcher {
+  --garage-switcher-ink: var(--hub-ink);
+  --garage-switcher-surface: var(--hub-paper);
+  --garage-switcher-border: var(--hub-border);
+  --garage-switcher-highlight: var(--hub-paper-muted);
+  --garage-switcher-focus: var(--hub-focus);
+}
 
 @theme inline {
   --color-canvas: var(--hub-canvas);

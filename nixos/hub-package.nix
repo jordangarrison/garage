@@ -38,7 +38,7 @@ let
     SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
     outputHashAlgo = "sha256";
     outputHashMode = "recursive";
-    outputHash = "sha256-DQXjv7FhVHkfOLqR/YlnL4nIiEflBnvrcMNokkMcd/Y=";
+    outputHash = "sha256-lRNkzbhKYe9w+l0edCVwQHgRcpVPwR5mAn12lDSYG4c=";
   } ''
     export HOME="$TMPDIR"
     cp -r ${manifests} source

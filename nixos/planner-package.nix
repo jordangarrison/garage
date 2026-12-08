@@ -5,6 +5,7 @@
   cacert,
   makeWrapper,
   nodejs,
+  basePath ? "/planner/",
 }:
 
 let
@@ -38,7 +39,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-LMg8wfywJZTJN0W/cRYuug+gL0a6pKhfLH2rVLNiaL4=";
+    outputHash = "sha256-kTRq50tbgs26RMoSlXb/LpWWNmck2vaOHlp3iA90630=";
 
     buildPhase = ''
       runHook preBuild
@@ -65,6 +66,7 @@ stdenv.mkDerivation {
   version = "0.1.0";
   inherit src;
   nativeBuildInputs = [ bun makeWrapper nodejs ];
+  PLANNER_BASE_PATH = basePath;
   dontConfigure = true;
 
   buildPhase = ''
