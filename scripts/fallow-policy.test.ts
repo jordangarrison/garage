@@ -15,7 +15,12 @@ it('keeps strict all-code dead-code gate enabled', () => {
 it('keeps the complete Fallow configuration narrow and reviewable', () => {
   assert.deepStrictEqual(fallowConfig, {
     $schema: 'https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json',
-    entry: ['apps/hub/server/src/main.ts', 'apps/hub/web/index.html'],
+    entry: [
+      'apps/hub/server/src/main.ts',
+      'apps/hub/web/index.html',
+      'apps/planner/server/src/main.ts',
+      'apps/planner/web/index.html',
+    ],
     dynamicallyLoaded: ['tools/oxlint/anti-slop/effect/index.ts'],
     rules: { 'boundary-violation': 'error', 'policy-violation': 'error' },
     ignoreDependencies: ['@enfect/oxlint', '@oxlint/plugins', 'oxlint-plugin-effect'],

@@ -87,3 +87,30 @@ bind address is not loopback:
 ```nix
 services.garage-hub.openFirewall = true;
 ```
+
+## Garage Planner on NixOS
+
+Import `inputs.garage.nixosModules.planner` and enable the service:
+
+```nix
+services.garage-planner = {
+  enable = true;
+  # Optional: read upcoming events from Garage Hub over Calendar RPC.
+  calendarUrl = "http://127.0.0.1:3000";
+};
+```
+
+The service uses `inputs.garage.packages.<system>.planner`, which bundles the
+server and web app. Use `webDist` only to override the bundled web app. Planner
+listens on `127.0.0.1:3001` and stores its database in
+`/var/lib/garage-planner/planner.sqlite` by default. Demo mode is off unless you
+set `demoMode = true`.
+
+Prefer `calendarUrl` when sharing Hub's calendar. The `calendarDatabasePath`
+option passes a local SQLite path to Planner and mounts it read-only. Planner's
+current SQLite adapter runs schema setup at startup, so use RPC rather than
+pointing this option at Hub's protected database. Without either option,
+Planner uses its own database for calendar data.
+
+Planner does not authenticate clients. Keep the default loopback bind or put
+an authenticated reverse proxy in front of Planner before exposing it.

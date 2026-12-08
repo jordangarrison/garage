@@ -19,6 +19,8 @@
       };
       isLinux = pkgs.stdenv.hostPlatform.isLinux;
     in {
+      packages.planner = pkgs.callPackage ./nixos/planner-package.nix { };
+
       devShells.default = pkgs.mkShell ({
         buildInputs = with pkgs; [
           ast-grep
@@ -38,6 +40,7 @@
     })
     // {
       nixosModules.hub = import ./nixos/hub-module.nix;
+      nixosModules.planner = import ./nixos/planner-module.nix self;
       nixosModules.default = self.nixosModules.hub;
     };
 }

@@ -1,0 +1,71 @@
+import { demoPlannerSnapshot } from '@garage/planner'
+import * as Effect from 'effect/Effect'
+import * as HttpClient from 'effect/http/HttpClient'
+import * as HttpClientRequest from 'effect/http/HttpClientRequest'
+import * as HttpClientResponse from 'effect/http/HttpClientResponse'
+import * as HttpRouter from 'effect/http/HttpRouter'
+import * as Layer from 'effect/Layer'
+import type * as Rpc from 'effect/rpc/Rpc'
+import * as RpcClient from 'effect/rpc/RpcClient'
+import type * as RpcGroup from 'effect/rpc/RpcGroup'
+import * as RpcSerialization from 'effect/rpc/RpcSerialization'
+import * as RpcServer from 'effect/rpc/RpcServer'
+import * as Stream from 'effect/Stream'
+
+import { PlannerApi } from '../src/api.js'
+import { PlannerWebRpcGroup } from '../src/rpc.js'
+
+const unexpected = Effect.die(new Error('Unexpected RPC call in test'))
+const defaults = PlannerWebRpcGroup.of({
+  'planner.getSnapshot': () => Effect.succeed(demoPlannerSnapshot),
+  'planner.subscribe': () => Stream.never,
+  'planner.toggleTask': () => unexpected,
+  'planner.quickCapture': () => unexpected,
+  'planner.setLeverage': () => unexpected,
+  'planner.duplicateProject': () => unexpected,
+  'planner.addTask': () => unexpected,
+  'planner.updateTask': () => unexpected,
+  'planner.deleteTask': () => unexpected,
+  'planner.updatePiece': () => unexpected,
+  'planner.createDoc': () => unexpected,
+  'planner.updateDoc': () => unexpected,
+  'planner.deleteDoc': () => unexpected,
+  'planner.toggleDocTodo': () => unexpected,
+})
+
+type Handlers = {
+  readonly [Procedure in RpcGroup.Rpcs<typeof PlannerWebRpcGroup> as Procedure['_tag']]?: Rpc.ToHandlerFn<
+    Procedure,
+    never
+  >
+}
+
+export const plannerTestApi = (handlers: Effect.Effect<Handlers>) => {
+  const routes = RpcServer.layerHttp({ group: PlannerWebRpcGroup, path: '/rpc/http', protocol: 'http' }).pipe(
+    Layer.provide([
+      PlannerWebRpcGroup.toLayer(Effect.map(handlers, (overrides) => ({ ...defaults, ...overrides }))),
+      RpcSerialization.layerNdjson,
+    ])
+  )
+  const http = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(
+      Effect.acquireRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+        ({ dispose }) => Effect.promise(dispose)
+      ),
+      ({ handler }) =>
+        HttpClient.make((request) =>
+          HttpClientRequest.toWeb(request).pipe(
+            Effect.orDie,
+            Effect.flatMap((webRequest) => Effect.promise(() => handler(webRequest))),
+            Effect.map((response) => HttpClientResponse.fromWeb(request, response))
+          )
+        )
+    )
+  )
+  const protocol = RpcClient.layerProtocolHttp({ url: 'http://localhost/rpc/http' }).pipe(
+    Layer.provide([http, RpcSerialization.layerNdjson])
+  )
+  return PlannerApi.layer.pipe(Layer.provide(protocol))
+}

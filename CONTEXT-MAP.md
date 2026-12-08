@@ -9,6 +9,8 @@ row before editing.
 | Calendar | `packages/calendar/**` | `packages/calendar/AGENTS.md` | `packages/calendar/CONTEXT.md` | — | `CONTRIBUTING.md` | Own calendar sources, events, members, and day notes, including the SQLite repository and Google sync provider. |
 | Checklists | `packages/checklists/**` | `packages/checklists/AGENTS.md` | `packages/checklists/CONTEXT.md` | — | `CONTRIBUTING.md` | Own recurring checklists, their ordered items, and saved checks by date. |
 | Hub | `apps/hub/**` | `apps/hub/AGENTS.md` | `apps/hub/CONTEXT.md` | — | `CONTRIBUTING.md` | Own hub runtime configuration, storage, provider selection, HTTP routing, and the web app. |
+| Planner | `packages/planner/**` | `packages/planner/AGENTS.md` | `packages/planner/CONTEXT.md` | — | `CONTRIBUTING.md` | Own life-project planning: projects, pieces, checklists, documents, time pockets, and cash-flow/leverage snapshots, including the SQLite repository and RPC contracts. |
+| Planner App | `apps/planner/**` | `apps/planner/AGENTS.md` | `apps/planner/CONTEXT.md` | — | `CONTRIBUTING.md` | Own planner runtime configuration, storage, HTTP/RPC routing, live sync, and the web app. |
 
 `README.md` and `VISION.md` describe Garage's repository-wide purpose; they do
 not create an additional bounded context. Generated output, dependency

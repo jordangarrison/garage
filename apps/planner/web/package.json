@@ -1,0 +1,23 @@
+{
+  "name": "@garage/planner-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "bun --bun vitest run",
+    "format": "oxfmt --config ../../../oxfmt.config.mjs --check index.html package.json tsconfig.json vite.config.ts vitest.config.ts src test",
+    "format:fix": "oxfmt --config ../../../oxfmt.config.mjs index.html package.json tsconfig.json vite.config.ts vitest.config.ts src test"
+  },
+  "dependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
+    "@garage/planner": "workspace:*",
+    "effect": "4.1.5"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.1.5",
+    "vite": "^8.2.2",
+    "vitest": "5.1.0"
+  }
+}
