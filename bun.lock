@@ -45,6 +45,7 @@
       "name": "@garage/hub-web",
       "dependencies": {
         "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
+        "@garage/app-switcher": "workspace:*",
         "@garage/calendar": "workspace:*",
         "@garage/checklists": "workspace:*",
         "effect": "4.1.5",
@@ -75,12 +76,24 @@
       "name": "@garage/planner-web",
       "dependencies": {
         "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
+        "@garage/app-switcher": "workspace:*",
         "@garage/planner": "workspace:*",
         "effect": "4.1.5",
       },
       "devDependencies": {
         "@effect/vitest": "4.1.5",
         "vite": "^8.2.2",
+        "vitest": "5.1.0",
+      },
+    },
+    "packages/app-switcher": {
+      "name": "@garage/app-switcher",
+      "dependencies": {
+        "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
+        "effect": "4.1.5",
+      },
+      "devDependencies": {
+        "@effect/vitest": "4.1.5",
         "vitest": "5.1.0",
       },
     },
@@ -258,6 +271,8 @@
     "@fallow-cli/win32-arm64-msvc": ["@fallow-cli/win32-arm64-msvc@3.38.1", "", { "os": "win32", "cpu": "arm64" }, "sha512-TMHP+tslDTh+ANvSLaTimK2s5rSNhaibCCj69BUMRleKgbmWS+ncjji0UjjSaiETx/fJ2LJdOWT9r+CBJAfypA=="],
 
     "@fallow-cli/win32-x64-msvc": ["@fallow-cli/win32-x64-msvc@3.38.1", "", { "os": "win32", "cpu": "x64" }, "sha512-27HnShKI58XPYMLUIwMstf2DDhOGQAorSIJk1kZy0HRrB3RBhTfee3Mh9nHKi7GCFjPp4XjQ2YtdTyifX0jHfg=="],
+
+    "@garage/app-switcher": ["@garage/app-switcher@workspace:packages/app-switcher"],
 
     "@garage/calendar": ["@garage/calendar@workspace:packages/calendar"],
 

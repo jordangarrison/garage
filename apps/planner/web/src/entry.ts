@@ -7,9 +7,11 @@ import * as Layer from 'effect/Layer'
 import * as RpcClient from 'effect/rpc/RpcClient'
 import * as RpcSerialization from 'effect/rpc/RpcSerialization'
 import * as Socket from 'effect/socket/Socket'
+import * as Str from 'effect/String'
 
 import { PlannerApi } from './api.js'
 import { App } from './App.js'
+import { plannerSocketUrl } from './base-path.js'
 import { AppRoute } from './routes.js'
 import { AppServicesLayer } from './services.js'
 import { initialBrowserTheme } from './theme.js'
@@ -20,16 +22,13 @@ const initialProps = Effect.gen(function* () {
   return { route, nowMs: DateTime.toEpochMillis(now), initialTheme: initialBrowserTheme() }
 })
 
-const rpcSocketUrl = Effect.sync(() => {
-  const url = new URL('/rpc', location.origin)
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  return url.href
-})
+const base = import.meta.env.BASE_URL
+const rpcSocketUrl = Effect.sync(() => plannerSocketUrl({ base, origin: location.origin }))
 const socket = Socket.layerWebSocket(rpcSocketUrl).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
 const protocol = RpcClient.layerProtocolSocket().pipe(Layer.provide([RpcSerialization.layerJson, socket]))
 const api = PlannerApi.layer.pipe(Layer.provide(protocol))
 const runtime = Layer.mergeAll(
-  BrowserRouter.layer({ routes: AppRoute }),
+  BrowserRouter.layer(base === '/' ? { routes: AppRoute } : { routes: AppRoute, base: Str.slice(0, -1)(base) }),
   AppServicesLayer.pipe(Layer.provideMerge(api))
 )
 

@@ -117,6 +117,39 @@ Planner uses its own database for calendar data.
 Planner does not authenticate clients. Keep the default loopback bind or put
 an authenticated reverse proxy in front of Planner before exposing it.
 
+## One origin for the Garage PWA
+
+Import `inputs.garage.nixosModules.proxy` to make the optional Caddy module
+available. It does nothing until enabled:
+
+```nix
+services.garage-proxy = {
+  enable = true;
+  host = "garage.example.net";
+  # Optional: hubPort = 3000; plannerPort = 3001;
+  # Optional: extraApps = { recipes = 3002; };
+};
+```
+
+The proxy sends `/` and other Hub routes to Hub. It sends `/planner` and
+`/planner/*` to Planner after removing `/planner`. Caddy preserves `Host`
+and handles WebSocket upgrades. This module does not enable the app services,
+open firewall ports, or add authentication. Keep it on a trusted network or
+add access controls before exposing it. Keep Hub serving its web app (do not
+set `services.garage-hub.webDist = null`) so it serves the shared manifest at
+`/manifest.webmanifest`.
+
+If you manage your own proxy, use the same routes and leave this module off.
+The Planner package builds with `basePath = "/planner/"`. For a standalone
+Planner site at `/`, set `services.garage-planner.package` to
+`inputs.garage.packages.<system>.planner.override { basePath = "/"; }`.
+Cross-app links and PWA install expect Hub and Planner on the shared origin.
+
+For local development, run both apps and open Hub's Vite URL. Hub forwards
+`/planner/` and its WebSockets to Planner Vite on port 5174 by default. Set
+`PLANNER_DEV_URL` on Hub Vite if that address differs. Set `PLANNER_BASE_PATH=/`
+on Planner Vite to develop Planner at the root on its own origin.
+
 ## Dependency updates
 
 After changing `bun.lock`, run `nix build .#hub` and `nix build .#planner`.

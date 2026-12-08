@@ -49,6 +49,7 @@
         self.packages.${pkgs.stdenv.hostPlatform.system}.hub
       );
       nixosModules.planner = import ./nixos/planner-module.nix self;
+      nixosModules.proxy = import ./nixos/proxy-module.nix;
       nixosModules.default = self.nixosModules.hub;
     };
 }

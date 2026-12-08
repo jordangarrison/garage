@@ -47,6 +47,16 @@ it.effect('renders the home route and mounts the day ink scratchpad', () =>
   })
 )
 
+it.effect('offers native Planner navigation in the app shell but not on the Wall Board', () =>
+  Effect.gen(function* () {
+    const home = yield* renderRoute('/')
+    const board = yield* renderRoute('/board')
+    assert.include(home.html, 'aria-label="Switch Garage app"')
+    assert.match(home.html, /<a[^>]+href="\/planner\/"[^>]+target="_top"[^>]*>Planner<\/a>/u)
+    assert.notInclude(board.html, 'aria-label="Switch Garage app"')
+  })
+)
+
 it.effect('follows week, month, and day routes and shows an ink scratchpad only in day view', () =>
   Effect.gen(function* () {
     const week = yield* renderRoute(`/calendar?date=${dateIso}`)

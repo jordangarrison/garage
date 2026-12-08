@@ -1,5 +1,6 @@
 import type { View } from '@effect/ui'
 import type { Html } from '@effect/ui/html'
+import { AppSwitcher } from '@garage/app-switcher'
 import * as Option from 'effect/Option'
 
 import { AppRoute } from '../routes.js'
@@ -25,7 +26,7 @@ const mobileTabClass = (isActive: boolean): string =>
     : 'touch-target flex flex-1 flex-col items-center justify-center rounded-lg px-1 py-2 text-xs font-medium text-secondary hover:bg-surface'
 
 export interface AppShellInput<Msg, R> {
-  readonly h: Html.Tags<Msg>
+  readonly h: Html.H<Msg>
   readonly active: 'home' | 'calendar' | 'reminders' | 'settings'
   readonly hubTitle: Option.Option<string>
   readonly subtitle: string
@@ -42,6 +43,7 @@ export const renderAppShell = <Msg, R>(input: AppShellInput<Msg, R>) => {
     h.header.class('sticky top-0 z-20 border-b border-rule bg-canvas/95 backdrop-blur-xs').children(
       h.div.class('mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8').children(
         h.div.class('flex min-w-0 items-center gap-3').children(
+          AppSwitcher(h, { props: { active: 'hub', panelId: 'hub-app-switcher' } }),
           h.a
             .attr('href', homeHref)
             .class('touch-target flex items-center gap-3 rounded-lg pr-2')

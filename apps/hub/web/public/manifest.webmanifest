@@ -2,6 +2,7 @@
   "name": "Hub",
   "short_name": "Hub",
   "description": "Household calendar, stylus ink scratchpad, and glanceable wall board.",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
