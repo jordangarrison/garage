@@ -1,23 +1,27 @@
 # Garage hub on NixOS
 
-Import `inputs.garage.nixosModules.hub`. The same module is
-`inputs.garage.nixosModules.default`.
+With `garage` as a flake input, add the module to your `nixosSystem`:
 
-The service listens on `127.0.0.1:3000` unless you set `host` and `port`.
-It runs `bun <appDir>/apps/hub/server/src/main.ts`. `appDir` defaults to
-`package`. Set `appDir` to a repo checkout to run that source entry.
+```nix
+modules = [
+  garage.nixosModules.hub
+  { services.garage-hub.enable = true; }
+];
+```
 
-Set `webDist` to the built `apps/hub/web/dist` directory to serve the PWA.
-The service exports that path as `HUB_WEB_DIST`. Leave `webDist` unset to
-serve the API only.
+The service listens on `127.0.0.1:3000` by default. It runs the bundled server
+and serves the built PWA from the Nix store. No checkout or dependency install
+is needed on the host. Set `services.garage-hub.webDist = null` to serve only the
+API. Keep the Hub behind access controls on untrusted networks.
+
+From the Garage repo, build the same package with
+`nix build .#hub` (`nix build` also works). If you want to run a checkout instead,
+set `appDir` to that checkout, install its dependencies, and set `webDist` to
+its built `apps/hub/web/dist` to serve the PWA.
 
 Do not put secrets in the NixOS configuration. Pass an environment file from
 sops-nix or agenix. That file holds `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
 `ENCRYPTION_KEY`, and optional `EXECUTOR_URL`.
-
-`apps/hub` is not packaged yet. The default `package` is a placeholder that
-exits. Set `appDir` to a repo checkout before you rely on the service.
-The checkout must contain `apps/hub/server/src/main.ts`.
 
 ## sops-nix
 
@@ -32,8 +36,6 @@ The checkout must contain `apps/hub/server/src/main.ts`.
         ({ config, ... }: {
           services.garage-hub = {
             enable = true;
-            # appDir = /path/to/garage; # repo checkout
-            # webDist = /path/to/garage/apps/hub/web/dist;
             environmentFile = config.sops.secrets.garage-hub-env.path;
           };
 
@@ -114,3 +116,12 @@ Planner uses its own database for calendar data.
 
 Planner does not authenticate clients. Keep the default loopback bind or put
 an authenticated reverse proxy in front of Planner before exposing it.
+
+## Dependency updates
+
+After changing `bun.lock`, run `nix build .#hub` and `nix build .#planner`.
+The packages do not share a dependency derivation. If Nix reports a hash
+mismatch, update `outputHash` in [`hub-package.nix`](hub-package.nix) or
+[`planner-package.nix`](planner-package.nix) with the reported `got` hash and
+rebuild. Run `nix develop --command bun run validate:release` to smoke-test
+the built Hub.

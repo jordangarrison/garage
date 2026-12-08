@@ -19,12 +19,18 @@
       };
       isLinux = pkgs.stdenv.hostPlatform.isLinux;
     in {
-      packages.planner = pkgs.callPackage ./nixos/planner-package.nix { };
+      packages = {
+        planner = pkgs.callPackage ./nixos/planner-package.nix { };
+      } // pkgs.lib.optionalAttrs (pkgs.lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.bun) {
+        hub = pkgs.callPackage ./nixos/hub-package.nix { };
+        default = self.packages.${system}.hub;
+      };
 
       devShells.default = pkgs.mkShell ({
         buildInputs = with pkgs; [
           ast-grep
           bun
+          curl
           git
           jq
           lefthook
@@ -39,7 +45,9 @@
       });
     })
     // {
-      nixosModules.hub = import ./nixos/hub-module.nix;
+      nixosModules.hub = import ./nixos/hub-module.nix (pkgs:
+        self.packages.${pkgs.stdenv.hostPlatform.system}.hub
+      );
       nixosModules.planner = import ./nixos/planner-module.nix self;
       nixosModules.default = self.nixosModules.hub;
     };

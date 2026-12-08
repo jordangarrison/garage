@@ -1,8 +1,5 @@
-# NixOS service for the Garage hub.
-#
-# apps/hub is not packaged yet. The default package is a placeholder so this
-# module evaluates. Point `appDir` at a repo checkout to run the source entry.
-# The service runs: bun <appDir>/apps/hub/server/src/main.ts
+# NixOS service for the Garage Hub.
+hubPackage:
 {
   config,
   lib,
@@ -12,19 +9,9 @@
 let
   cfg = config.services.garage-hub;
 
-  # Relative Bun entry inside appDir. A repo checkout contains this source file.
-  hubEntry = "apps/hub/server/src/main.ts";
-
-  # Store path that evaluates before a real hub build exists.
-  placeholder = pkgs.runCommand "garage-hub-placeholder" {
-    meta.description = "Placeholder garage-hub tree. Set services.garage-hub.package or appDir.";
-  } ''
-    mkdir -p "$out/apps/hub/server/src"
-    cat > "$out/apps/hub/server/src/main.ts" <<'EOF'
-    console.error("garage-hub is not packaged yet. Set services.garage-hub.package or services.garage-hub.appDir.");
-    process.exit(1);
-    EOF
-  '';
+  # Choose the layout without checking unrealized paths in the Nix store.
+  usePackage = toString cfg.appDir == toString cfg.package;
+  hubEntry = if usePackage then "server/main.js" else "apps/hub/server/src/main.ts";
 in
 {
   options.services.garage-hub = {
@@ -32,12 +19,11 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = placeholder;
-      defaultText = "placeholder package (override with a built hub)";
+      default = hubPackage pkgs;
+      defaultText = lib.literalExpression "garage.packages.\${pkgs.stdenv.hostPlatform.system}.hub";
       description = ''
-        Built Garage hub package. The service runs it with `pkgs.bun`.
-        Override this with the built hub package. `appDir` defaults to this
-        package when you do not set `appDir`.
+        Built Garage Hub package containing `server/main.js` and `web/dist`.
+        The service runs the server with `pkgs.bun`.
       '';
     };
 
@@ -46,9 +32,9 @@ in
       default = cfg.package;
       defaultText = lib.literalExpression "config.services.garage-hub.package";
       description = ''
-        Directory Bun runs. Defaults to `package`.
-        Set this to a repo checkout to run `apps/hub/server/src/main.ts`.
-        The directory must contain that entry.
+        Directory Bun runs from. Defaults to `package` and runs the built server.
+        Set this to a repo checkout with dependencies installed to run
+        `apps/hub/server/src/main.ts` instead.
       '';
     };
 
@@ -93,13 +79,13 @@ in
 
     webDist = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
-      default = null;
+      default = if usePackage then "${cfg.package}/web/dist" else null;
+      defaultText = lib.literalMD "`package/web/dist` for the packaged Hub, otherwise `null`.";
       example = lib.literalExpression "./apps/hub/web/dist";
       description = ''
-        Built hub web app directory. When set, the service exports this path
-        as HUB_WEB_DIST and the server serves that PWA. Leave unset to serve
-        the API only. A repo checkout can point this at `apps/hub/web/dist`
-        after the web build.
+        Built Hub web app directory. The service exports this path as HUB_WEB_DIST.
+        Defaults to the web app in `package` when `appDir` uses that package.
+        Set to `null` to serve the API only.
       '';
     };
 
