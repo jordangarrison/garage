@@ -66,6 +66,9 @@ export class CalendarEventReader extends Context.Service<
             Effect.asSome,
             Effect.catch((error) =>
               Effect.logWarning('Could not read Garage Suite Settings', error).pipe(Effect.as(Option.none()))
+            ),
+            Effect.catchDefect((defect) =>
+              Effect.logWarning('Could not read Garage Suite Settings', defect).pipe(Effect.as(Option.none()))
             )
           ),
         }

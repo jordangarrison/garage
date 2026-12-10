@@ -148,7 +148,7 @@ export const App = Html.component({
       },
       SuiteSettingsLoaded: ({ settings }) =>
         $.evolve({ palette: settings, members: settings.members }).run(
-          ApplyTheme.make({ state: $.model.theme, settings, save: false, cache: true }).pipe(Command.asNoop)
+          ApplyTheme.make({ state: $.model.theme, settings, save: false }).pipe(Command.asNoop)
         ),
       AwaitingSuiteSettings: () => $.model,
       CycleTheme: () => {

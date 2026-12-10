@@ -408,15 +408,60 @@
 }
 
 [data-eink="true"] {
-
+  color-scheme: light;
+  --garage-canvas: #ffffff;
+  --garage-paper: #ffffff;
+  --garage-surface: #ffffff;
+  --garage-weekend: #ffffff;
+  --garage-ink-paper: #ffffff;
+  --garage-ink: #000000;
+  --garage-secondary: #000000;
+  --garage-muted: #000000;
+  --garage-rule: #000000;
+  --garage-rule-strong: #000000;
+  --garage-focus: #000000;
+  --garage-action: #000000;
+  --garage-action-hover: #000000;
+  --garage-on-action: #ffffff;
+  --garage-accent-soft: #ffffff;
+  --hub-canvas: #ffffff;
+  --hub-paper: #ffffff;
+  --hub-paper-muted: #ffffff;
+  --hub-weekend: #ffffff;
+  --hub-ink-paper: #ffffff;
+  --hub-ink: #000000;
+  --hub-ink-secondary: #000000;
+  --hub-ink-muted: #000000;
+  --hub-border: #000000;
+  --hub-border-strong: #000000;
+  --hub-focus: #000000;
+  --hub-action: #000000;
+  --hub-action-hover: #000000;
+  --hub-on-action: #ffffff;
   --hub-scrim: #000000;
+  --hub-blue-dot: #000000;
+  --hub-blue-ink: #000000;
+  --hub-blue-surface: #ffffff;
+  --hub-blue-rule: #000000;
+  --hub-green-dot: #000000;
+  --hub-green-ink: #000000;
+  --hub-green-surface: #ffffff;
+  --hub-green-rule: #000000;
+  --hub-terracotta-dot: #000000;
   --hub-terracotta-ink: #000000;
   --hub-terracotta-surface: #ffffff;
   --hub-terracotta-rule: #000000;
+  --hub-ochre-dot: #000000;
+  --hub-ochre-ink: #000000;
+  --hub-ochre-surface: #ffffff;
+  --hub-ochre-rule: #000000;
+  --hub-plum-dot: #000000;
+  --hub-plum-ink: #000000;
+  --hub-plum-surface: #ffffff;
+  --hub-plum-rule: #000000;
   --hub-danger-action: #000000;
   --hub-danger-hover: #ffffff;
   --hub-on-danger: #ffffff;
-  --hub-green-ink: #000000;
 }
 
 [data-eink="true"] *,

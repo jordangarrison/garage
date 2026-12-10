@@ -133,8 +133,12 @@ it.effect('observes OS and shared storage changes, but not subsequent writes to 
       Stream.runForEach((change) => Queue.offer(queue, change)),
       Effect.forkScoped
     )
-    const initial = yield* Queue.take(queue)
-    assert.deepStrictEqual(initial, BrowserThemeChange.SystemChanged({ systemDark: false }))
+    const initialSystem = yield* Queue.take(queue)
+    const initialPreference = yield* Queue.take(queue)
+    const initialPalette = yield* Queue.take(queue)
+    assert.deepStrictEqual(initialSystem, BrowserThemeChange.SystemChanged({ systemDark: false }))
+    assert.deepStrictEqual(initialPreference, BrowserThemeChange.PreferenceChanged({ preference: 'system' }))
+    assert.deepStrictEqual(initialPalette, BrowserThemeChange.PaletteChanged({ settings: defaultSuiteThemeSettings }))
     media.dispatchEvent(Object.assign(new Event('change'), { matches: true }))
     storage.set('hub-theme', 'light')
     window.dispatchEvent(Object.assign(new Event('storage'), { key: 'hub-theme' }))

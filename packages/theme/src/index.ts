@@ -217,10 +217,15 @@ export const systemThemeSubscription =
               window.removeEventListener?.('storage', onStorage)
             })
           )
-          // Catch an OS change between initial props and attaching the listener.
+          // Catch OS or cross-tab storage changes between initial props and attaching listeners.
           if (media !== undefined) {
             Queue.offerUnsafe(queue, BrowserThemeChange.SystemChanged({ systemDark: media.matches }))
           }
+          Queue.offerUnsafe(
+            queue,
+            BrowserThemeChange.PreferenceChanged({ preference: readThemePreference(legacy)(browserRead) })
+          )
+          Queue.offerUnsafe(queue, BrowserThemeChange.PaletteChanged({ settings: readSuiteThemeSettings() }))
         })
       }).pipe(Stream.map(toMessage))
     )
