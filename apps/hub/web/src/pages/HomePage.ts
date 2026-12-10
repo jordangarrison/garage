@@ -1,6 +1,7 @@
 import { Command, Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { CalendarEvent } from '@garage/calendar'
+import { EffectiveTheme, paletteLabels, screenColorSwatches, ThemePreference } from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -27,7 +28,7 @@ import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { PinnedChecklists } from '../components/PinnedChecklists.js'
 import { AppRoute } from '../routes.js'
 import { HubSettings } from '../rpc.js'
-import { EffectiveTheme, paletteLabels, screenColorSwatches, ThemeEvents, ThemePreference } from '../theme.js'
+import { ThemeEvents } from '../theme.js'
 
 export const HomePageMessage = UiSchema.TaggedEnum({
   AppearanceChanged: { preference: ThemePreference },

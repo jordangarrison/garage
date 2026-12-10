@@ -18,6 +18,7 @@ import { PlannerWebRpcGroup } from '../src/rpc.js'
 const unexpected = Effect.die(new Error('Unexpected RPC call in test'))
 const defaults = PlannerWebRpcGroup.of({
   'planner.getSnapshot': () => Effect.succeed(demoPlannerSnapshot),
+  'planner.suiteSettings': () => Effect.succeedNone,
   'planner.subscribe': () => Stream.never,
   'planner.toggleTask': () => unexpected,
   'planner.quickCapture': () => unexpected,

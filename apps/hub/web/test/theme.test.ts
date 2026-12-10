@@ -2,6 +2,7 @@ import { Router } from '@effect/ui'
 import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing'
 import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
+import { initialBrowserTheme } from '@garage/theme'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { afterEach, vi } from 'vitest'
@@ -10,100 +11,13 @@ import { App } from '../src/App.js'
 import { AppRoute } from '../src/routes.js'
 import { defaultHubSettings } from '../src/rpc.js'
 import { AppServicesLayer } from '../src/services.js'
-import {
-  customPalette,
-  initialBrowserTheme,
-  inkPalette,
-  nextThemePreference,
-  readThemePreference,
-  resolvePaletteTheme,
-  resolveTheme,
-} from '../src/theme.js'
+import { inkPalette } from '../src/theme.js'
 import { hubTestApi } from './rpc-fixture.js'
 
 const themeButton = (name: string) => HtmlLocator.role('button', { name })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-})
-
-it('resolves System from the OS and leaves explicit choices alone', () => {
-  assert.strictEqual(resolveTheme({ preference: 'system', systemDark: true }), 'dark')
-  assert.strictEqual(resolveTheme({ preference: 'system', systemDark: false }), 'light')
-  assert.strictEqual(resolveTheme({ preference: 'light', systemDark: true }), 'light')
-  assert.strictEqual(resolveTheme({ preference: 'dark', systemDark: false }), 'dark')
-})
-
-it('uses a shared preset instead of the device theme, except for System', () => {
-  assert.strictEqual(resolvePaletteTheme({ theme: 'dark', settings: defaultHubSettings }), 'dark')
-  assert.strictEqual(
-    resolvePaletteTheme({ theme: 'dark', settings: { ...defaultHubSettings, themePreset: 'pink' } }),
-    'light'
-  )
-  assert.strictEqual(
-    resolvePaletteTheme({ theme: 'light', settings: { ...defaultHubSettings, themePreset: 'charcoal' } }),
-    'dark'
-  )
-  assert.strictEqual(
-    resolvePaletteTheme({
-      theme: 'light',
-      settings: { ...defaultHubSettings, themePreset: 'custom', customBgHex: '#18101A' },
-    }),
-    'dark'
-  )
-})
-
-it('chooses black or white for readable custom labels on both canvas and accent', () => {
-  assert.deepStrictEqual(customPalette({ customBgHex: '#101017', customAccentHex: '#F3ACCE' }), {
-    canvas: '#101017',
-    accent: '#F3ACCE',
-    ink: '#FFFFFF',
-    onAccent: '#000000',
-    tint: '#000000',
-  })
-  // Midtones near the crossover still meet 4.5:1 with the right ink.
-  assert.deepStrictEqual(customPalette({ customBgHex: '#777777', customAccentHex: '#757575' }), {
-    canvas: '#777777',
-    accent: '#757575',
-    ink: '#000000',
-    onAccent: '#FFFFFF',
-    tint: '#FFFFFF',
-  })
-})
-
-it('cycles from System to Light to Dark and back', () => {
-  assert.strictEqual(nextThemePreference('system'), 'light')
-  assert.strictEqual(nextThemePreference('light'), 'dark')
-  assert.strictEqual(nextThemePreference('dark'), 'system')
-})
-
-it('reads only valid preferences and defaults to System when storage is unavailable', () => {
-  assert.strictEqual(
-    readThemePreference((key) => (key === 'hub-theme' ? 'dark' : '')),
-    'dark'
-  )
-  assert.strictEqual(
-    readThemePreference(() => 'light'),
-    'light'
-  )
-  assert.strictEqual(
-    readThemePreference(() => 'system'),
-    'system'
-  )
-  assert.strictEqual(
-    readThemePreference(() => 'unknown'),
-    'system'
-  )
-  assert.strictEqual(
-    readThemePreference(() => ''),
-    'system'
-  )
-  assert.strictEqual(
-    readThemePreference(() => {
-      throw new DOMException('Storage blocked', 'SecurityError')
-    }),
-    'system'
-  )
 })
 
 it('uses the selected ink palette, with E-Ink taking precedence', () => {
@@ -214,7 +128,7 @@ it.effect('keeps the header, Appearance settings, and browser theme in sync with
       route: AppRoute.Settings({ search: {} }),
       offsetMinutes: 0,
       initialNowMs: 1_796_472_000_000,
-      initialTheme: initialBrowserTheme(),
+      initialTheme: initialBrowserTheme('hub-theme'),
     }).pipe(Effect.provide(context))
     const expectTheme = (theme: 'light' | 'dark') => {
       assert.strictEqual(root.dataset.theme, theme)
@@ -225,7 +139,7 @@ it.effect('keeps the header, Appearance settings, and browser theme in sync with
 
     yield* expectStatus('Following system (Dark)')
     expectTheme('dark')
-    assert.strictEqual(storage.has('hub-theme'), false)
+    assert.strictEqual(storage.has('garage-theme'), false)
     yield* changeOs(false).pipe(Effect.provide(context))
     yield* expectStatus('Following system (Light)')
     expectTheme('light')
@@ -234,18 +148,18 @@ it.effect('keeps the header, Appearance settings, and browser theme in sync with
     yield* expectStatus('Light theme')
     yield* changeOs(true).pipe(Effect.provide(context))
     expectTheme('light')
-    assert.strictEqual(storage.get('hub-theme'), 'light')
+    assert.strictEqual(storage.get('garage-theme'), 'light')
 
     yield* play.click(themeButton('Dark'))
     yield* expectStatus('Dark theme')
     yield* play.expect(themeButton('Theme: Dark. Switch to System')).toHaveCount(1)
     expectTheme('dark')
-    assert.strictEqual(initialBrowserTheme().preference, 'dark')
+    assert.strictEqual(initialBrowserTheme('hub-theme').preference, 'dark')
 
     yield* play.click(themeButton('System'))
     yield* expectStatus('Following system (Dark)')
     yield* play.expect(themeButton('Theme: System. Switch to Light')).toHaveCount(1)
-    assert.strictEqual(storage.get('hub-theme'), 'system')
+    assert.strictEqual(storage.get('garage-theme'), 'system')
     yield* changeOs(false).pipe(Effect.provide(context))
     yield* expectStatus('Following system (Light)')
     expectTheme('light')

@@ -5,32 +5,59 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#FAF8F5" />
     <style>
-      html {
-        background-color: var(--hub-canvas, #faf8f5);
-      }
-      html[data-theme="dark"] {
-        background-color: var(--hub-canvas, #141416);
-      }
+      html { background-color: var(--garage-canvas, var(--garage-first-paint, #faf8f5)); }
     </style>
     <script>
       ;(() => {
-        'use strict'
-        // Keep first paint in sync with the theme resolution in src/theme.ts.
-        let preference
-        try {
-          preference = window.localStorage.getItem('hub-theme')
-        } catch {
-          // Blocked storage is the same as no saved preference.
+        // Keep this synchronous: the app and its stylesheet have not loaded yet.
+        const canvases = {
+          paper: '#FAF8F5', charcoal: '#141416', pink: '#FDF2F8', lavender: '#F4F0FF',
+          sage: '#EDF4EC', sky: '#EDF7FD', butter: '#FFF8DC',
         }
-        const theme =
-          preference === 'light' || preference === 'dark'
-            ? preference
-            : window.matchMedia?.('(prefers-color-scheme: dark)').matches
-              ? 'dark'
-              : 'light'
-        document.documentElement.dataset.theme = theme
-        document.documentElement.style.colorScheme = theme
-        document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#141416' : '#FAF8F5'
+        const isColor = (value) => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
+        let preference
+        let settings
+        try {
+          preference = localStorage.getItem('garage-theme') ?? localStorage.getItem('hub-theme')
+          settings = JSON.parse(localStorage.getItem('garage-palette'))
+        } catch {
+          // Blocked storage or a bad cache leaves the default palette in place.
+        }
+        const preset = settings?.themePreset
+        const validColor = (value) => value === null || isColor(value)
+        const palette = (preset === 'custom' || Object.hasOwn(canvases, preset)) &&
+          validColor(settings.customBgHex) && validColor(settings.customAccentHex) ? preset : 'system'
+        let theme = preference === 'light' || preference === 'dark'
+          ? preference : window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        const root = document.documentElement
+        let canvas
+        if (palette === 'custom') {
+          const inkFor = (hex) => {
+            const linear = (index) => {
+              const channel = Number.parseInt(hex.slice(index, index + 2), 16) / 255
+              return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+            }
+            const light = 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5)
+            return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? '#000000' : '#FFFFFF'
+          }
+          canvas = settings.customBgHex ?? canvases.paper
+          const accent = settings.customAccentHex ?? '#DB2777'
+          const ink = inkFor(canvas)
+          theme = ink === '#FFFFFF' ? 'dark' : 'light'
+          root.style.setProperty('--garage-custom-bg', canvas)
+          root.style.setProperty('--garage-custom-accent', accent)
+          root.style.setProperty('--garage-custom-ink', ink)
+          root.style.setProperty('--garage-custom-on-accent', inkFor(accent))
+          root.style.setProperty('--garage-custom-tint', theme === 'dark' ? '#000000' : '#FFFFFF')
+        } else {
+          if (palette !== 'system') theme = palette === 'charcoal' ? 'dark' : 'light'
+          canvas = canvases[palette === 'system' ? (theme === 'dark' ? 'charcoal' : 'paper') : palette]
+        }
+        root.dataset.theme = theme
+        root.dataset.palette = palette
+        root.style.colorScheme = theme
+        root.style.setProperty('--garage-first-paint', canvas)
+        document.querySelector('meta[name="theme-color"]').content = canvas
       })()
     </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />

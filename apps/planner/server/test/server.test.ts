@@ -9,6 +9,7 @@ import {
   seedDemoCalendar,
 } from '@garage/calendar'
 import { PlannerDocBlock, PlannerRepo, demoPlannerSnapshot, seedDemoPlanner } from '@garage/planner'
+import { SuiteSettingsRpcGroup, defaultSuiteThemeSettings } from '@garage/theme/contracts'
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
@@ -99,6 +100,8 @@ it.effect('loads seeded planner data, upcoming calendar events, and live pockets
     const { httpUrl } = yield* makeServer()
     const rpc = yield* makeHttpRpcClient(httpUrl)
     const snapshot = yield* rpc('planner.getSnapshot', undefined)
+    const suite = yield* rpc('planner.suiteSettings', undefined)
+    assert.isTrue(Option.isNone(suite))
     assert.lengthOf(snapshot.projects, 4)
     assert.lengthOf(snapshot.docs, 6)
     assert.include(
@@ -132,13 +135,20 @@ it.effect('reads a remote Calendar RPC backend and uses its events to compute li
       })
     }).pipe(Effect.provideContext(calendar))
 
+    const settings = {
+      ...defaultSuiteThemeSettings,
+      timezone: 'America/Chicago',
+      themePreset: 'sage' as const,
+      members: [{ id: 'test-member', displayName: 'Sample Member', colorToken: 'green' }],
+    }
     const routes = RpcServer.layerHttp({
-      group: CalendarRpcGroup,
+      group: CalendarRpcGroup.merge(SuiteSettingsRpcGroup),
       path: '/calendar/rpc/http',
       protocol: 'http',
     }).pipe(
       Layer.provide([
         RpcSerialization.layerNdjson,
+        SuiteSettingsRpcGroup.toLayer({ 'garage.suiteSettings': () => Effect.succeed(settings) }),
         calendarRpcHandlersLayer(() => Effect.void).pipe(
           Layer.provide([Layer.succeedContext(calendar), calendarSyncDisabled])
         ),
@@ -162,6 +172,8 @@ it.effect('reads a remote Calendar RPC backend and uses its events to compute li
     const rpc = yield* makeHttpRpcClient(httpUrl)
     const snapshot = yield* rpc('planner.getSnapshot', undefined)
 
+    const suite = yield* rpc('planner.suiteSettings', undefined)
+    assert.deepStrictEqual(suite, Option.some(settings))
     assert.deepStrictEqual(snapshot.calendarEvents, [{ id, title, startMs: startAtMs, endMs: endAtMs, allDay }])
     assert.isNotEmpty(snapshot.pockets)
     assert.isTrue(
@@ -189,6 +201,8 @@ it.effect('keeps stored pockets when the Calendar RPC backend is unavailable', (
     const rpc = yield* makeHttpRpcClient(httpUrl)
     const snapshot = yield* rpc('planner.getSnapshot', undefined)
 
+    const suite = yield* rpc('planner.suiteSettings', undefined)
+    assert.isTrue(Option.isNone(suite))
     assert.isEmpty(snapshot.calendarEvents)
     assert.deepStrictEqual(snapshot.pockets, demoPlannerSnapshot.pockets)
   })

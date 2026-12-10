@@ -1,6 +1,7 @@
 import { Command, Head, Router, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { CalendarEvent, TriggerSyncResponse } from '@garage/calendar'
+import { EffectiveTheme, ThemePreference } from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as HashMap from 'effect/HashMap'
 import * as Match from 'effect/Match'
@@ -32,7 +33,7 @@ import { InkScratchpad } from '../components/InkScratchpad.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
 import { AppRoute, CalendarViewMode } from '../routes.js'
 import { HubSettings } from '../rpc.js'
-import { EffectiveTheme, ThemeEvents, ThemePreference } from '../theme.js'
+import { ThemeEvents } from '../theme.js'
 import { filterEventsByMembers, accentForToken, toggleStringInList, syncSummary } from '../view-helpers.js'
 
 const WEEKDAY_LABELS: ReadonlyArray<string> = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']

@@ -11,6 +11,7 @@
     "format:fix": "oxfmt --config ../../../oxfmt.config.mjs index.html package.json tsconfig.json vite.config.ts vitest.config.ts src test"
   },
   "dependencies": {
+    "@garage/theme": "workspace:*",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
     "@garage/app-switcher": "workspace:*",
     "@garage/planner": "workspace:*",

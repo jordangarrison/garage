@@ -59,6 +59,28 @@ const makeHttpClient = Effect.fn('hub.test.makeHttpRpcClient')(function* (url: s
   return yield* RpcClient.make(HubRpcGroup, { flatten: true }).pipe(Effect.provideContext(protocol))
 })
 
+it.effect('serves saved Suite Settings without Hub-specific fields', () =>
+  Effect.gen(function* () {
+    const { httpUrl } = yield* makeServer()
+    const rpc = yield* makeHttpClient(httpUrl)
+    yield* rpc('hub.updateSettings', {
+      ...defaultHubSettings,
+      timezone: 'America/Chicago',
+      themePreset: 'custom',
+      customBgHex: '#102030',
+      customAccentHex: '#F3ACCE',
+    })
+    const suite = yield* rpc('garage.suiteSettings', undefined)
+    assert.deepStrictEqual(suite, {
+      timezone: 'America/Chicago',
+      themePreset: 'custom',
+      customBgHex: '#102030',
+      customAccentHex: '#F3ACCE',
+      members: demoMembers,
+    })
+  })
+)
+
 const exampleEvent = CalendarEventWrite.make({
   title: 'Example event',
   description: '',

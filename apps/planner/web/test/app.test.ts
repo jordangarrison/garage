@@ -5,6 +5,7 @@ import { Locator, TestHost } from '@effect/ui/testing'
 import { assert, it } from '@effect/vitest'
 import { demoPlannerSnapshot, PlannerDocBlock } from '@garage/planner'
 import type { PlannerDoc, PlannerPiece, PlannerPocket, PlannerSnapshot } from '@garage/planner'
+import { defaultSuiteThemeSettings } from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
@@ -20,7 +21,6 @@ import { App } from '../src/App.js'
 import { AppRoute } from '../src/routes.js'
 import { PlannerChange } from '../src/rpc.js'
 import { AppServicesLayer } from '../src/services.js'
-import { readThemePreference, resolveTheme } from '../src/theme.js'
 import { plannerTestApi } from './rpc-fixture.js'
 
 const nowMs = Date.UTC(2026, 5, 13, 12)
@@ -93,6 +93,27 @@ const screens = [
   { url: '/time', text: 'Fit by effort', title: 'Time' },
   { url: '/documents?doc=d1', text: 'Three beds, repeating structure', title: 'Documents' },
 ]
+
+it.effect('renders the household members supplied by Garage', () =>
+  Effect.gen(function* () {
+    const play = yield* playAt(
+      '/',
+      plannerTestApi(
+        Effect.succeed({
+          'planner.suiteSettings': () =>
+            Effect.succeedSome({
+              ...defaultSuiteThemeSettings,
+              timezone: 'UTC',
+              themePreset: 'sage',
+              members: [{ id: 'sample-member', displayName: 'Sample Member', colorToken: 'green' }],
+            }),
+        })
+      )
+    )
+    yield* play.expect(Locator.inside(Locator.tag('aside'), exact('Sample Member'))).toHaveCount(1)
+    assert.strictEqual(play.root.model()?.palette.themePreset, 'sage')
+  })
+)
 
 it.effect('reads all six routes and renders their snapshot-backed screens', () =>
   Effect.forEach(
@@ -196,15 +217,6 @@ it.effect('cycles System → Light → Dark → System', () =>
     yield* play.click(themeButton('Theme: Light. Switch to Dark'))
     yield* play.click(themeButton('Theme: Dark. Switch to System'))
     yield* play.expect(themeButton('Theme: System. Switch to Light')).toHaveCount(1)
-    assert.strictEqual(
-      readThemePreference((key) => {
-        assert.strictEqual(key, 'planner-theme')
-        return 'dark'
-      }),
-      'dark'
-    )
-    assert.strictEqual(resolveTheme({ preference: 'system', systemDark: true }), 'dark')
-    assert.strictEqual(resolveTheme({ preference: 'light', systemDark: true }), 'light')
   })
 )
 

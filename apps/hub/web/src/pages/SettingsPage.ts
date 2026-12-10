@@ -1,6 +1,17 @@
 import { Command, Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { CalendarMember, CalendarSourceSummary, UpdateSource } from '@garage/calendar'
+import {
+  CacheSuiteTheme,
+  customColorDefaults,
+  EffectiveTheme,
+  HexColor,
+  paletteLabels,
+  SuiteThemeSettings,
+  ThemePreference,
+  ThemePreset,
+  themeLabels,
+} from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -19,7 +30,7 @@ import {
   UpdateSourceCommand,
 } from '../api.js'
 import { renderAppShell } from '../components/AppShell.js'
-import { HexColor, HubSettings, MemberColorToken, ThemePreset } from '../rpc.js'
+import { HubSettings, MemberColorToken } from '../rpc.js'
 import {
   buildMemberWrite,
   calendarSourceStatus,
@@ -27,14 +38,7 @@ import {
   memberDraft,
   MemberDraft,
 } from '../settings-helpers.js'
-import {
-  customColorDefaults,
-  EffectiveTheme,
-  paletteLabels,
-  ThemeEvents,
-  ThemePreference,
-  themeLabels,
-} from '../theme.js'
+import { ThemeEvents } from '../theme.js'
 import { accentForToken, syncSummary } from '../view-helpers.js'
 
 const DisplayForm = HubSettings.mapFields((fields) => ({ ...fields, hubTitle: Schema.String }))
@@ -44,7 +48,6 @@ const DisplayDraft = DisplayForm.mapFields((fields) => ({
   defaultEink: Schema.optionalKey(fields.defaultEink),
   showPinnedNote: Schema.optionalKey(fields.showPinnedNote),
   showRemindersOnBoard: Schema.optionalKey(fields.showRemindersOnBoard),
-  timezone: Schema.optionalKey(fields.timezone),
 }))
 const AppearanceDraft = Schema.Struct({
   themePreset: Schema.optionalKey(ThemePreset),
@@ -86,7 +89,11 @@ const Message = UiSchema.TaggedEnum({
   DisplayWriteFailed: { message: Schema.String },
   ChangedSharedTheme: { fields: AppearanceDraft },
   SaveSharedTheme: { settings: HubSettings },
-  SharedThemeSaved: {},
+  SharedThemeSaved: { settings: SuiteThemeSettings },
+  ChangedTimezone: { timezone: Schema.String },
+  SaveTimezone: { settings: HubSettings },
+  TimezoneSaved: {},
+  TimezoneFailed: { message: Schema.String },
   SharedThemeFailed: { message: Schema.String },
   SyncSources: {},
   FinishedSync: { feedback: Feedback },
@@ -119,6 +126,8 @@ export const SettingsPage = Html.component({
     deleteId: Schema.Option(Schema.String),
     display: DisplayDraft,
     appearance: AppearanceDraft,
+    timezone: Schema.Option(Schema.String),
+    timezoneFeedback: Schema.Option(Feedback),
     appearanceFeedback: Schema.Option(Feedback),
     memberFeedback: Schema.Option(Feedback),
     displayFeedback: Schema.Option(Feedback),
@@ -139,6 +148,8 @@ export const SettingsPage = Html.component({
     deleteId: Option.none(),
     display: {},
     appearance: {},
+    timezone: Option.none(),
+    timezoneFeedback: Option.none(),
     appearanceFeedback: Option.none(),
     memberFeedback: Option.none(),
     displayFeedback: Option.none(),
@@ -218,18 +229,35 @@ export const SettingsPage = Html.component({
         $.evolve({ appearanceFeedback: Option.none() }).run(
           UpdateHubSettingsCommand.make(settings).pipe(
             Command.match({
-              onSuccess: () => Message.SharedThemeSaved(),
+              onSuccess: (settings) => Message.SharedThemeSaved({ settings }),
               onFailure: (error) => Message.SharedThemeFailed({ message: error.message }),
             }),
             Command.afterRefetch('5 seconds')
           )
         ),
-      SharedThemeSaved: () =>
+      SharedThemeSaved: ({ settings }) =>
         $.evolve({
           appearance: {},
           appearanceFeedback: Option.some({ failed: false, message: 'Shared theme saved.' }),
-        }),
+        }).run(CacheSuiteTheme.make(settings).pipe(Command.asNoop)),
       SharedThemeFailed: ({ message }) => $.evolve({ appearanceFeedback: Option.some({ failed: true, message }) }),
+      ChangedTimezone: ({ timezone }) => $.evolve({ timezone: Option.some(timezone), timezoneFeedback: Option.none() }),
+      SaveTimezone: ({ settings }) =>
+        $.evolve({ timezoneFeedback: Option.none() }).run(
+          UpdateHubSettingsCommand.make(settings).pipe(
+            Command.match({
+              onSuccess: () => Message.TimezoneSaved(),
+              onFailure: (error) => Message.TimezoneFailed({ message: error.message }),
+            }),
+            Command.afterRefetch('5 seconds')
+          )
+        ),
+      TimezoneSaved: () =>
+        $.evolve({
+          timezone: Option.none(),
+          timezoneFeedback: Option.some({ failed: false, message: 'Timezone saved.' }),
+        }),
+      TimezoneFailed: ({ message }) => $.evolve({ timezoneFeedback: Option.some({ failed: true, message }) }),
       SyncSources: () =>
         $.evolve({ syncFeedback: Option.none() }).run(
           TriggerSyncCommand.make({}).pipe(
@@ -342,6 +370,7 @@ export const SettingsPage = Html.component({
     const confirmingId = Option.getOrUndefined(model.deleteId)
     const display = metadata === undefined ? undefined : { ...metadata.settings, ...model.display }
     const appearance = metadata === undefined ? undefined : { ...metadata.settings, ...model.appearance }
+    const timezone = Option.getOrUndefined(model.timezone) ?? metadata?.settings.timezone ?? 'local'
     const { preference, effectiveTheme } = h.props
     const colorInput = (label: string, color: string, change: (value: string) => typeof AppearanceDraft.Type) =>
       h.label.class('grid gap-1.5').children(
@@ -378,7 +407,7 @@ export const SettingsPage = Html.component({
       )
 
     const content = h.div.class('mx-auto flex max-w-3xl flex-col gap-5').children(
-      h.h1.class('text-3xl font-bold tracking-tight').children('Settings'),
+      h.h1.class('text-3xl font-bold tracking-tight').children('Garage Settings'),
       h.section
         .class(card)
         .attr('aria-labelledby', 'appearance-heading')
@@ -387,7 +416,7 @@ export const SettingsPage = Html.component({
             h.h2.id('appearance-heading').class('text-xl font-semibold tracking-tight').children('Appearance'),
             h.p
               .class('mt-1 text-sm text-secondary')
-              .children('Device preference applies when the shared theme is System.')
+              .children('Your device preference applies across Garage when the shared theme is System.')
           ),
           h.div
             .attr('role', 'group')
@@ -442,7 +471,7 @@ export const SettingsPage = Html.component({
                       )
                     )
                 ),
-                h.p.class('text-secondary').children('Changes all connected Hub screens, including the Wall Board.'),
+                h.p.class('text-secondary').children('Applies to Hub, Planner, and the Wall Board.'),
                 appearance.themePreset === 'custom' &&
                   h.div.class('flex flex-wrap gap-4').children(
                     colorInput(
@@ -474,10 +503,47 @@ export const SettingsPage = Html.component({
               : 'Loading household settings…'
           ),
       h.section.class(card).children(
-        heading('Family Members'),
+        heading('Garage Timezone'),
+        metadata !== undefined &&
+          h.form
+            .class('flex flex-col gap-3 text-sm')
+            .on('submit', Message.SaveTimezone({ settings: { ...metadata.settings, timezone } }), {
+              preventDefault: true,
+            })
+            .children(
+              h.label.class('grid gap-1.5').children(
+                'Timezone',
+                h.select
+                  .class(field)
+                  .disabled(displayBusy)
+                  .on('change', ({ value }) => Message.ChangedTimezone({ timezone: value }))
+                  .children(
+                    !Arr.some(timezoneChoices, (choice) => choice.timezone === timezone) &&
+                      h.option.attr('value', timezone).selected(true).children(timezone),
+                    Arr.map(timezoneChoices, (choice) =>
+                      h.option
+                        .key(choice.timezone)
+                        .attr('value', choice.timezone)
+                        .selected(timezone === choice.timezone)
+                        .children(choice.label)
+                    )
+                  )
+              ),
+              h.button
+                .attr('type', 'submit')
+                .class(`${primary} self-start`)
+                .disabled(displayBusy)
+                .children('Save Timezone'),
+              feedback(model.timezoneFeedback)
+            )
+      ),
+      h.section.class(card).children(
+        heading('Household Members'),
         metadata !== undefined &&
           (Arr.isReadonlyArrayEmpty(metadata.members)
-            ? h.p.class('text-sm text-secondary').children('No family members yet. Add one to label calendar events.')
+            ? h.p
+                .class('text-sm text-secondary')
+                .children('No household members yet. Add one to share their display name and color across Garage.')
             : h.ul.class('divide-y divide-rule border-y border-rule').children(
                 Arr.map(metadata.members, (member) =>
                   h.li
@@ -494,7 +560,7 @@ export const SettingsPage = Html.component({
                         ),
                       confirmingId === member.id
                         ? h.div.class('flex flex-wrap items-center gap-2').children(
-                            h.span.class('text-secondary').children('Remove from the Hub? Calendar events stay.'),
+                            h.span.class('text-secondary').children('Remove from the household? Calendar events stay.'),
                             h.button
                               .attr('type', 'button')
                               .class(button)
@@ -619,24 +685,6 @@ export const SettingsPage = Html.component({
                         .selected(display.clockFormat === '24h')
                         .children('24-hour')
                     )
-                ),
-                h.label.class('grid gap-1.5').children(
-                  'Timezone',
-                  h.select
-                    .class(field)
-                    .disabled(displayBusy)
-                    .on('change', ({ value }) => Message.ChangedDisplay({ fields: { timezone: value } }))
-                    .children(
-                      !Arr.some(timezoneChoices, (choice) => choice.timezone === display.timezone) &&
-                        h.option.attr('value', display.timezone).selected(true).children(display.timezone),
-                      Arr.map(timezoneChoices, ({ timezone, label }) =>
-                        h.option
-                          .key(timezone)
-                          .attr('value', timezone)
-                          .selected(display.timezone === timezone)
-                          .children(label)
-                      )
-                    )
                 )
               ),
               h.div.class('divide-y divide-rule border-y border-rule').children(
@@ -658,7 +706,7 @@ export const SettingsPage = Html.component({
       ),
       h.section.class(card).children(
         h.div.class('flex flex-wrap items-center justify-between gap-2').children(
-          heading('Calendar Sources'),
+          heading('Calendar Integrations'),
           h.button
             .attr('type', 'button')
             .class(button)
@@ -857,7 +905,7 @@ export const SettingsPage = Html.component({
       h,
       active: 'settings',
       hubTitle: Option.fromNullishOr(metadata?.settings.hubTitle),
-      subtitle: 'Household & Display',
+      subtitle: 'Garage suite',
       preference: h.props.preference,
       changeTheme: (preference) => Message.AppearanceChanged({ preference }),
       content,

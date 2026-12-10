@@ -1,6 +1,7 @@
 import './index.css'
 import { Router } from '@effect/ui'
 import { BrowserHost, BrowserRouter } from '@effect/ui/html'
+import { initialBrowserTheme, readSuiteThemeSettings } from '@garage/theme'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -15,7 +16,6 @@ import { localOffsetMinutes } from './calendar-math.js'
 import { AppRoute } from './routes.js'
 import { AppServicesLayer } from './services.js'
 import serviceWorkerUrl from './sw.js?url&no-inline'
-import { initialBrowserTheme } from './theme.js'
 
 const registerServiceWorker = Effect.sync(() => {
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
@@ -32,7 +32,8 @@ const initialProps = Effect.gen(function* () {
     route,
     offsetMinutes,
     initialNowMs,
-    initialTheme: initialBrowserTheme(),
+    initialTheme: initialBrowserTheme('hub-theme'),
+    initialPalette: readSuiteThemeSettings(),
   }
 })
 

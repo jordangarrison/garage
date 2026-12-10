@@ -1,5 +1,6 @@
 import { CalendarMember, CalendarRpcGroup, calendarRpcHandlersLayer } from '@garage/calendar'
 import { ChecklistRpcGroup, checklistRpcHandlersLayer } from '@garage/checklists'
+import { SuiteSettingsRpcGroup } from '@garage/theme/contracts'
 import * as Effect from 'effect/Effect'
 import * as HttpRouter from 'effect/http/HttpRouter'
 import * as HttpServerRequest from 'effect/http/HttpServerRequest'
@@ -48,7 +49,7 @@ const HubMetaRpcGroup = RpcGroup.make(
   Rpc.make('hub.subscribeUpdates', { success: HubChangeEvent, stream: true })
 )
 
-export const HubRpcGroup = CalendarRpcGroup.merge(ChecklistRpcGroup).merge(HubMetaRpcGroup)
+export const HubRpcGroup = CalendarRpcGroup.merge(ChecklistRpcGroup).merge(HubMetaRpcGroup).merge(SuiteSettingsRpcGroup)
 
 const rpcOriginGuard = HttpRouter.middleware((next) =>
   Effect.gen(function* () {
@@ -77,6 +78,14 @@ export const hubRpcRoutes = ({
   const handlers = Layer.mergeAll(
     calendarRpcHandlersLayer(bus.publish),
     checklistRpcHandlersLayer(() => bus.publish('checklists')),
+    SuiteSettingsRpcGroup.toLayer({
+      'garage.suiteSettings': () =>
+        Effect.gen(function* () {
+          const { timezone, themePreset, customBgHex, customAccentHex } = yield* household.getSettings()
+          const members = yield* household.listMembers()
+          return { timezone, themePreset, customBgHex, customAccentHex, members }
+        }).pipe(Effect.mapError(({ message }) => message)),
+    }),
     HubMetaRpcGroup.toLayer(
       Effect.map(hubBootstrapHandler(demoMode, googleOAuthConfigured, household), (bootstrap) => ({
         'hub.bootstrap': bootstrap,

@@ -60,3 +60,16 @@ it.effect('follows the browser when click-outside dismisses the auto popover', (
     scene.click(trigger).expect(trigger).toHaveAttribute('aria-expanded', 'true')
   })
 )
+
+it.effect('opens shared settings through native navigation and marks it as current', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(AppSwitcher, { active: 'settings', panelId: 'garage-panel' })
+    scene.click(trigger)
+    const settings = HtmlLocator.role('link', { name: 'Settings' })
+    scene.expect(settings).toHaveAttribute('href', '/settings')
+    scene.expect(settings).toHaveAttribute('target', '_top')
+    scene.expect(settings).toHaveAttribute('aria-current', 'true')
+    scene.expect(HtmlLocator.role('link', { name: 'Hub' })).toHaveAttribute('aria-current', false)
+    scene.expect(Locator.tag('hr')).toHaveAttribute('class', 'garage-switcher__divider')
+  })
+)

@@ -1,6 +1,7 @@
 import './index.css'
 import { Router } from '@effect/ui'
 import { BrowserHost, BrowserRouter } from '@effect/ui/html'
+import { initialBrowserTheme, readSuiteThemeSettings } from '@garage/theme'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -14,12 +15,16 @@ import { App } from './App.js'
 import { plannerSocketUrl } from './base-path.js'
 import { AppRoute } from './routes.js'
 import { AppServicesLayer } from './services.js'
-import { initialBrowserTheme } from './theme.js'
 
 const initialProps = Effect.gen(function* () {
   const route = yield* Router.currentRoute(AppRoute)
   const now = yield* DateTime.now
-  return { route, nowMs: DateTime.toEpochMillis(now), initialTheme: initialBrowserTheme() }
+  return {
+    route,
+    nowMs: DateTime.toEpochMillis(now),
+    initialTheme: initialBrowserTheme('planner-theme'),
+    initialPalette: readSuiteThemeSettings(),
+  }
 })
 
 const base = import.meta.env.BASE_URL
