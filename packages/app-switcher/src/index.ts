@@ -21,7 +21,7 @@ const Message = UiSchema.TaggedEnum({
 export const AppSwitcher = Html.component({
   name: 'GarageAppSwitcher',
   props: Schema.Struct({
-    active: Schema.Literals(Arr.map(garageApps, (app) => app.id)),
+    active: Schema.Literals(['hub', 'planner', 'settings']),
     panelId: Schema.NonEmptyString,
   }),
   model: Schema.Struct({ open: Schema.Boolean }),
@@ -71,7 +71,14 @@ export const AppSwitcher = Html.component({
               .attr('target', '_top')
               .attr('aria-current', id === active ? 'true' : undefined)
               .children(label)
-          )
+          ),
+          h.hr.class('garage-switcher__divider'),
+          h.a
+            .class('garage-switcher__link')
+            .attr('href', '/settings')
+            .attr('target', '_top')
+            .attr('aria-current', active === 'settings' ? 'true' : undefined)
+            .children('Settings')
         )
     )
   },

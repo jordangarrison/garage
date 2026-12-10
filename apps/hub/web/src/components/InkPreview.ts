@@ -1,5 +1,6 @@
 import { Canvas, Html } from '@effect/ui/html'
 import { DayNote } from '@garage/calendar'
+import { EffectiveTheme } from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -8,12 +9,12 @@ import * as Str from 'effect/String'
 
 import { GetDayNote } from '../api.js'
 import { INK_SCENE_HEIGHT, INK_SCENE_WIDTH, inkCanvasLayoutStyle, strokesToCanvasShapes } from '../ink.js'
-import { EffectiveTheme, inkPalette } from '../theme.js'
+import { inkPalette } from '../theme.js'
 
 export const renderInkNoteCanvas = <Msg>(input: {
   readonly h: Html.Tags<Msg>
   readonly note: DayNote
-  readonly effectiveTheme: typeof EffectiveTheme.Type
+  readonly effectiveTheme: EffectiveTheme
   readonly highContrast?: boolean
   readonly size: 'month' | 'day' | 'compact' | 'full'
 }) => {

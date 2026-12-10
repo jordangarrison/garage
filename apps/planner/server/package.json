@@ -12,6 +12,7 @@
     "format:fix": "oxfmt --config ../../../oxfmt.config.mjs package.json tsconfig.json vitest.config.ts src test"
   },
   "dependencies": {
+    "@garage/theme": "workspace:*",
     "@effect/platform-bun": "4.1.5",
     "@effect/sql-sqlite-bun": "4.1.5",
     "@garage/calendar": "workspace:*",

@@ -1,13 +1,26 @@
 import { Command, Head, Router, UiSchema } from '@effect/ui'
 import { Html, HtmlHead, HtmlSubscription } from '@effect/ui/html'
 import { AppSwitcher } from '@garage/app-switcher'
+import {
+  ApplyTheme,
+  BrowserThemeChange,
+  defaultSuiteThemeSettings,
+  nextThemePreference,
+  SuiteThemeSettings,
+  systemThemeSubscription,
+  themeLabels,
+  ThemeState,
+} from '@garage/theme'
+import { SuiteSettings } from '@garage/theme/contracts'
 import * as Arr from 'effect/Array'
+import * as HashMap from 'effect/HashMap'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 
-import { GetSnapshot, SetLeverage } from './api.js'
+import { GetSnapshot, GetSuiteSettings, SetLeverage } from './api.js'
 import { DuplicateProjectModal } from './components/DuplicateProjectModal.js'
 import { QuickCaptureModal } from './components/QuickCaptureModal.js'
 import { InvalidateSnapshot, plannerUpdates } from './live-sync.js'
@@ -18,12 +31,13 @@ import { ProjectDetailPage } from './pages/ProjectDetailPage.js'
 import { ProjectsPage } from './pages/ProjectsPage.js'
 import { TimePage } from './pages/TimePage.js'
 import { AppRoute } from './routes.js'
-import { ApplyTheme, systemTheme, themePresentation, ThemeState } from './theme.js'
 import { leaf } from './view-helpers.js'
 
 const Message = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
-  ChangedSystemTheme: { systemDark: Schema.Boolean },
+  BrowserThemeChanged: { change: BrowserThemeChange },
+  SuiteSettingsLoaded: { settings: SuiteSettings },
+  AwaitingSuiteSettings: {},
   CycleTheme: {},
   Refresh: {},
   OpenCapture: {},
@@ -48,14 +62,14 @@ const links = [
   { route: AppRoute.Documents({ search: {} }), label: 'Documents' },
 ]
 
-const user = <Msg>(h: Html.H<Msg>, name: string, initial: string, color: string, own = false) =>
-  h.div
-    .class('user', !own && 'them')
-    .children(
-      h.span.class('avatar').style({ background: color }).attr('aria-hidden', 'true').children(initial),
-      h.span.class('nm').children(name),
-      own && h.span.class('tag-you').children('YOU')
-    )
+const themeGlyphs = { system: '◐', light: '☀', dark: '☾' }
+const memberColors = HashMap.make(
+  ['blue', 'var(--info-fg)'],
+  ['green', 'var(--st-done-fg)'],
+  ['terracotta', 'var(--alert-fg)'],
+  ['ochre', 'var(--warn-fg)'],
+  ['plum', '#a66b99']
+)
 
 const sectionName = (route: AppRoute) => (Predicate.isTagged(route, 'Project') ? 'Projects' : route._tag)
 const finishWrite = Command.match({
@@ -66,23 +80,48 @@ const finishWrite = Command.match({
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI host consumes this component in the framework's native form.
 export const App = Html.component({
   name: 'PlannerApp',
-  props: Schema.Struct({ route: AppRoute, nowMs: Schema.Finite, initialTheme: Schema.optionalKey(ThemeState) }),
+  props: Schema.Struct({
+    route: AppRoute,
+    nowMs: Schema.Finite,
+    initialTheme: Schema.optionalKey(ThemeState),
+    initialPalette: Schema.optionalKey(SuiteThemeSettings),
+  }),
   model: Schema.Struct({
     route: AppRoute,
     theme: ThemeState,
+    palette: SuiteThemeSettings,
+    members: SuiteSettings.fields.members,
     capture: Schema.Boolean,
     duplicate: Schema.Boolean,
     search: Schema.String,
     error: Schema.String,
   }),
   message: Message,
-  queries: { snapshot: { query: GetSnapshot, args: () => ({}) } },
+  queries: {
+    snapshot: { query: GetSnapshot, args: () => ({}) },
+    suiteSettings: {
+      query: GetSuiteSettings,
+      args: () => ({}),
+      onChange: (result) =>
+        Predicate.isTagged(result, 'Success') && Option.isSome(result.value)
+          ? Message.SuiteSettingsLoaded({ settings: result.value.value })
+          : Message.AwaitingSuiteSettings(),
+    },
+  },
 }).make({
   init: ($) => {
     const theme = $.props.initialTheme ?? { preference: 'system', systemDark: false }
-    return $.set({ route: $.props.route, theme, capture: false, duplicate: false, search: '', error: '' }).run(
-      ApplyTheme.make({ state: theme, save: false }).pipe(Command.asNoop)
-    )
+    const palette = $.props.initialPalette ?? defaultSuiteThemeSettings
+    return $.set({
+      route: $.props.route,
+      theme,
+      palette,
+      members: [],
+      capture: false,
+      duplicate: false,
+      search: '',
+      error: '',
+    }).run(ApplyTheme.make({ state: theme, settings: palette, save: false }).pipe(Command.asNoop))
   },
   update: ($, message) =>
     Match.valueTags(message, {
@@ -96,13 +135,27 @@ export const App = Html.component({
               : '',
           error: '',
         }),
-      ChangedSystemTheme: ({ systemDark }) => {
-        const theme = { ...$.model.theme, systemDark }
-        return $.evolve({ theme }).run(ApplyTheme.make({ state: theme, save: false }).pipe(Command.asNoop))
+      BrowserThemeChanged: ({ change }) => {
+        const theme = Match.valueTags(change, {
+          SystemChanged: ({ systemDark }) => ({ ...$.model.theme, systemDark }),
+          PreferenceChanged: ({ preference }) => ({ ...$.model.theme, preference }),
+          PaletteChanged: () => $.model.theme,
+        })
+        const palette = Predicate.isTagged(change, 'PaletteChanged') ? change.settings : $.model.palette
+        return $.evolve({ theme, palette }).run(
+          ApplyTheme.make({ state: theme, settings: palette, save: false }).pipe(Command.asNoop)
+        )
       },
+      SuiteSettingsLoaded: ({ settings }) =>
+        $.evolve({ palette: settings, members: settings.members }).run(
+          ApplyTheme.make({ state: $.model.theme, settings, save: false, cache: true }).pipe(Command.asNoop)
+        ),
+      AwaitingSuiteSettings: () => $.model,
       CycleTheme: () => {
-        const theme = { ...$.model.theme, preference: themePresentation[$.model.theme.preference].next }
-        return $.evolve({ theme }).run(ApplyTheme.make({ state: theme, save: true }).pipe(Command.asNoop))
+        const theme = { ...$.model.theme, preference: nextThemePreference($.model.theme.preference) }
+        return $.evolve({ theme }).run(
+          ApplyTheme.make({ state: theme, settings: $.model.palette, save: true }).pipe(Command.asNoop)
+        )
       },
       Refresh: () => $.set($.model).run(InvalidateSnapshot.make({}).pipe(Command.asNoop)),
       OpenCapture: () => ($.model.duplicate ? $.model : $.evolve({ capture: true })),
@@ -135,7 +188,7 @@ export const App = Html.component({
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => Message.ChangedRoute({ route })),
     plannerUpdates(Message.Refresh()),
-    systemTheme((systemDark) => Message.ChangedSystemTheme({ systemDark })),
+    systemThemeSubscription('planner-theme')((change) => Message.BrowserThemeChanged({ change })),
     HtmlSubscription.shortcuts([
       { key: 'n', mod: true, shift: false, whileTyping: true, message: Message.OpenCapture() },
     ]),
@@ -154,12 +207,14 @@ export const App = Html.component({
     })
     const onOpenPiece = (projectId: string, pieceId: string) => Message.OpenPiece({ projectId, pieceId })
     const active = sectionName(route)
-    const { glyph, label, next } = themePresentation[theme.preference]
+    const glyph = themeGlyphs[theme.preference]
+    const label = themeLabels[theme.preference]
+    const next = nextThemePreference(theme.preference)
     const themeButton = (mobile: boolean) =>
       h.button
         .class(mobile ? 'theme-toggle-m' : 'theme-toggle')
         .attr('type', 'button')
-        .attr('aria-label', `Theme: ${label}. Switch to ${themePresentation[next].label}`)
+        .attr('aria-label', `Theme: ${label}. Switch to ${themeLabels[next]}`)
         .on('click', Message.CycleTheme())
         .children(mobile ? glyph : `${glyph}  ${theme.preference === 'system' ? 'Auto' : label}`)
     const navLink = ({ route: target, label: title }: (typeof links)[number], mobile = false) =>
@@ -251,7 +306,22 @@ export const App = Html.component({
           .children(...Arr.map(links, (entry) => navLink(entry))),
         h.div.class('spacer'),
         themeButton(false),
-        h.div.class('users').children(user(h, 'Mikayla', 'M', '#76855a', true), user(h, 'Jordan', 'J', '#b87a5a'))
+        !Arr.isReadonlyArrayEmpty(model.members) &&
+          h.div.class('users').children(
+            Arr.map(model.members, ({ id, displayName, colorToken }) =>
+              h.div
+                .key(id)
+                .class('user')
+                .children(
+                  h.span
+                    .class('avatar')
+                    .style({ color: HashMap.get(memberColors, colorToken).pipe(Option.getOrElse(() => 'var(--ink)')) })
+                    .attr('aria-hidden', 'true')
+                    .children(Str.toUpperCase(Str.slice(0, 1)(displayName))),
+                  h.span.class('nm').children(displayName)
+                )
+            )
+          )
       ),
       h.main
         .class('main')

@@ -8,6 +8,7 @@ import {
   DeleteTask,
   DuplicateProject,
   GetSnapshot,
+  GetSuiteSettings,
   SetLeverage,
   ToggleDocTodo,
   ToggleTask,
@@ -19,6 +20,7 @@ import { InvalidateSnapshot } from './live-sync.js'
 
 export const AppServicesLayer = Layer.mergeAll(
   GetSnapshot.layer,
+  GetSuiteSettings.layer,
   CapturePiece.layer,
   DuplicateProject.layer,
   SetLeverage.layer,

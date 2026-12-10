@@ -1,4 +1,5 @@
 import { PlannerRepo, PlannerRpcGroup, computeCalendarPockets, plannerRpcHandlersLayer } from '@garage/planner'
+import { PlannerSuiteSettingsRpcGroup } from '@garage/theme/contracts'
 import * as Arr from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
@@ -23,7 +24,7 @@ const PlannerSubscriptionGroup = RpcGroup.make(
   Rpc.make('planner.subscribe', { success: PlannerChangeEvent, stream: true })
 )
 
-export const PlannerServerRpcGroup = PlannerRpcGroup.merge(PlannerSubscriptionGroup)
+export const PlannerServerRpcGroup = PlannerRpcGroup.merge(PlannerSubscriptionGroup).merge(PlannerSuiteSettingsRpcGroup)
 
 const rpcOriginGuard = HttpRouter.middleware((next) =>
   Effect.gen(function* () {
@@ -77,6 +78,11 @@ export const plannerRpcRoutes = Layer.unwrap(
     const handlers = Layer.mergeAll(
       plannerRpcHandlersLayer(() => bus.publish),
       calendarSnapshotHandler,
+      PlannerSuiteSettingsRpcGroup.toLayer(
+        Effect.map(CalendarEventReader, (reader) => ({
+          'planner.suiteSettings': () => reader.suiteSettings,
+        }))
+      ),
       PlannerSubscriptionGroup.toLayer({
         'planner.subscribe': () => Stream.unwrap(bus.subscribe),
       })

@@ -18,6 +18,7 @@ import {
   UpdatePieceWrite,
   UpdateTaskWrite,
 } from '@garage/planner'
+import { SuiteSettings } from '@garage/theme/contracts'
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -38,6 +39,10 @@ export class PlannerApi extends Context.Service<PlannerApi>()('@garage/planner-w
       snapshot: client('planner.getSnapshot', undefined).pipe(
         Effect.mapError(apiError('load Planner')),
         Effect.withSpan('plannerWeb.snapshot')
+      ),
+      suiteSettings: client('planner.suiteSettings', undefined).pipe(
+        Effect.mapError(apiError('load Garage settings')),
+        Effect.withSpan('plannerWeb.suiteSettings')
       ),
       toggleTask: (write: ToggleTaskWrite) =>
         client('planner.toggleTask', write).pipe(
@@ -117,6 +122,16 @@ export class GetSnapshot extends Query.Service<GetSnapshot>()('planner/GetSnapsh
   tags: [SnapshotTag],
 }) {
   static readonly layer = this.toLayer(Effect.map(PlannerApi, (api) => () => api.snapshot))
+}
+
+export class GetSuiteSettings extends Query.Service<GetSuiteSettings>()('planner/GetSuiteSettings', {
+  args: {},
+  success: Schema.Option(SuiteSettings),
+  error: PlannerApiError,
+  staleTime: Duration.seconds(15),
+  refetchInterval: Duration.minutes(1),
+}) {
+  static readonly layer = this.toLayer(Effect.map(PlannerApi, (api) => () => api.suiteSettings))
 }
 
 export class ToggleTask extends Command.Service<ToggleTask>()('planner/ToggleTask', {

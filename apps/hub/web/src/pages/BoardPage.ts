@@ -2,6 +2,7 @@ import { Command, Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { CalendarEvent } from '@garage/calendar'
 import { Checklist } from '@garage/checklists'
+import { EffectiveTheme, paletteLabels, screenColorSwatches, ThemePreset } from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as HashMap from 'effect/HashMap'
 import * as Match from 'effect/Match'
@@ -39,8 +40,7 @@ import { EventModal } from '../components/EventModal.js'
 import { InkPreview, renderInkNoteCanvas } from '../components/InkPreview.js'
 import { InkScratchpad } from '../components/InkScratchpad.js'
 import { renderMemberAvatars } from '../components/MemberAvatars.js'
-import { defaultHubSettings, ThemePreset } from '../rpc.js'
-import { EffectiveTheme, paletteLabels, screenColorSwatches } from '../theme.js'
+import { defaultHubSettings } from '../rpc.js'
 
 const BoardSection = UiSchema.TaggedEnum({
   Today: {},

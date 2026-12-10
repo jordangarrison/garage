@@ -1,5 +1,6 @@
 import { CalendarMember, CalendarRpcGroup } from '@garage/calendar'
 import { ChecklistRpcGroup } from '@garage/checklists'
+import { defaultSuiteThemeSettings, SuiteThemeSettings } from '@garage/theme'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 import * as Schema from 'effect/Schema'
@@ -15,19 +16,6 @@ export const MemberWrite = Schema.Struct({
   colorToken: MemberColorToken,
 })
 
-export const ThemePreset = Schema.Literals([
-  'system',
-  'paper',
-  'charcoal',
-  'pink',
-  'lavender',
-  'sage',
-  'sky',
-  'butter',
-  'custom',
-])
-export const HexColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/u))
-
 export const HubSettings = Schema.Struct({
   hubTitle: Schema.NonEmptyString,
   clockFormat: Schema.Literals(['12h', '24h']),
@@ -35,9 +23,7 @@ export const HubSettings = Schema.Struct({
   showPinnedNote: Schema.Boolean,
   showRemindersOnBoard: Schema.Boolean,
   timezone: Schema.NonEmptyString,
-  themePreset: ThemePreset,
-  customBgHex: Schema.NullOr(HexColor),
-  customAccentHex: Schema.NullOr(HexColor),
+  ...SuiteThemeSettings.fields,
 })
 export type HubSettings = typeof HubSettings.Type
 
@@ -48,9 +34,7 @@ export const defaultHubSettings: HubSettings = {
   showPinnedNote: true,
   showRemindersOnBoard: true,
   timezone: 'local',
-  themePreset: 'system',
-  customBgHex: null,
-  customAccentHex: null,
+  ...defaultSuiteThemeSettings,
 }
 
 const ExternalFeedItem = Schema.Struct({

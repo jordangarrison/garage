@@ -1,0 +1,103 @@
+:root {
+  color-scheme: light;
+  --garage-canvas: #faf8f5;
+  --garage-paper: #ffffff;
+  --garage-surface: #f3efe8;
+  --garage-ink: #18181b;
+  --garage-secondary: #52525b;
+  --garage-muted: #71717a;
+  --garage-rule: #e7e2d8;
+  --garage-rule-strong: #d3cab9;
+  --garage-action: #18181b;
+  --garage-accent: var(--garage-action);
+  --garage-accent-soft: color-mix(in srgb, var(--garage-paper), var(--garage-accent) 12%);
+  --garage-action-hover: #27272a;
+  --garage-on-action: #faf8f5;
+}
+
+[data-theme="dark"],
+[data-palette="charcoal"] {
+  color-scheme: dark;
+  --garage-canvas: #141416;
+  --garage-paper: #1c1c20;
+  --garage-surface: #232227;
+  --garage-ink: #f4f2ee;
+  --garage-secondary: #c7c4c0;
+  --garage-muted: #a1a1aa;
+  --garage-rule: #2e2e35;
+  --garage-rule-strong: #535059;
+  --garage-action: #f4f2ee;
+  --garage-action-hover: #dedad3;
+  --garage-on-action: #141416;
+}
+
+[data-palette="paper"] {
+  --garage-canvas: #faf8f5;
+  --garage-paper: #ffffff;
+  --garage-rule: #e7e2d8;
+  --garage-ink: #18181b;
+  --garage-action: #18181b;
+}
+
+[data-palette="pink"] {
+  --garage-canvas: #fdf2f8;
+  --garage-paper: #fff7fb;
+  --garage-rule: #f3d1e4;
+  --garage-ink: #2d1624;
+  --garage-action: #be185d;
+}
+
+[data-palette="lavender"] {
+  --garage-canvas: #f4f0ff;
+  --garage-paper: #fcfaff;
+  --garage-rule: #e0d3f5;
+  --garage-ink: #271c40;
+  --garage-action: #633b9c;
+}
+
+[data-palette="sage"] {
+  --garage-canvas: #edf4ec;
+  --garage-paper: #f7fcf6;
+  --garage-rule: #d3e4d1;
+  --garage-ink: #1c2e20;
+  --garage-action: #356344;
+}
+
+[data-palette="sky"] {
+  --garage-canvas: #edf7fd;
+  --garage-paper: #f8fcff;
+  --garage-rule: #cfe3f1;
+  --garage-ink: #162e40;
+  --garage-action: #21608a;
+}
+
+[data-palette="butter"] {
+  --garage-canvas: #fff8dc;
+  --garage-paper: #fffdf3;
+  --garage-rule: #efdfa7;
+  --garage-ink: #3b2b12;
+  --garage-action: #765314;
+}
+
+:is([data-palette="pink"], [data-palette="lavender"], [data-palette="sage"], [data-palette="sky"], [data-palette="butter"]) {
+  --garage-surface: color-mix(in srgb, var(--garage-canvas), var(--garage-rule) 28%);
+  --garage-secondary: color-mix(in srgb, var(--garage-ink) 82%, var(--garage-paper));
+  --garage-muted: var(--garage-secondary);
+  --garage-rule-strong: color-mix(in srgb, var(--garage-rule) 68%, var(--garage-ink));
+  --garage-action-hover: color-mix(in srgb, var(--garage-action), #000000 14%);
+  --garage-on-action: #ffffff;
+}
+
+[data-palette="custom"] {
+  --garage-canvas: var(--garage-custom-bg, #faf8f5);
+  --garage-ink: var(--garage-custom-ink);
+  --garage-secondary: var(--garage-custom-ink);
+  --garage-muted: var(--garage-custom-ink);
+  --garage-paper: color-mix(in srgb, var(--garage-custom-bg), var(--garage-custom-tint) 24%);
+  --garage-surface: color-mix(in srgb, var(--garage-custom-bg), var(--garage-custom-tint) 40%);
+  --garage-rule: color-mix(in srgb, var(--garage-custom-bg), var(--garage-custom-ink) 18%);
+  --garage-rule-strong: color-mix(in srgb, var(--garage-custom-bg), var(--garage-custom-ink) 45%);
+  --garage-action: var(--garage-custom-accent);
+  --garage-action-hover: var(--garage-custom-accent);
+  --garage-on-action: var(--garage-custom-on-accent);
+}

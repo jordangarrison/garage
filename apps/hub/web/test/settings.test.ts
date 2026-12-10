@@ -100,7 +100,7 @@ it.effect('edits members and display settings from /settings and syncs calendar 
                   hubTitle: 'Example Hub',
                   clockFormat: '24h',
                   defaultEink: true,
-                  timezone: 'America/Chicago',
+                  timezone: settings.hubTitle === 'Hub' ? 'local' : 'America/Chicago',
                 })
               }
               settings = write
@@ -180,11 +180,14 @@ it.effect('edits members and display settings from /settings and syncs calendar 
     yield* play.expect(HtmlLocator.role('alert')).toHaveText('Enter a Hub display title.')
     yield* play.type(title, ' Example Hub ')
     yield* play.change(HtmlLocator.role('combobox', { name: 'Clock format' }), '24h')
-    yield* play.change(HtmlLocator.role('combobox', { name: 'Timezone' }), 'America/Chicago')
     yield* play.change(HtmlLocator.role('checkbox', { name: 'Default Wall Board E-Ink mode' }), { checked: true })
     yield* play.submit(title)
     yield* play.expect(Locator.text('Example Hub', { exact: true })).toHaveCount(1)
     yield* play.expect(title).toHaveValue('Example Hub')
+
+    yield* play.change(HtmlLocator.role('combobox', { name: 'Timezone' }), 'America/Chicago')
+    yield* play.click(HtmlLocator.role('button', { name: 'Save Timezone' }))
+    yield* play.expect(Locator.text('Timezone saved.', { exact: true })).toHaveCount(1)
 
     const theme = HtmlLocator.role('combobox', { name: 'Shared Color Theme' })
     yield* play.change(theme, 'custom')

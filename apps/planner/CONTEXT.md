@@ -19,6 +19,12 @@ stored pockets. Set `CALENDAR_URL` to a Calendar backend's base URL, such as
 URL. If the calendar read fails, Planner logs a warning and returns the stored
 snapshot without live pockets.
 
+With `CALENDAR_URL`, Planner also reads `garage.suiteSettings` from the same
+endpoint. The web app reads the palette and household display members through
+`planner.suiteSettings`. An unavailable service or standalone Planner leaves
+any cached palette in place, uses the system theme if there is no cache, and
+shows no household members on startup.
+
 Without `CALENDAR_URL`, set `CALENDAR_DATABASE_PATH` to use a separate SQLite
 file, such as Hub's database. If neither is set, Calendar shares Planner's
 SQLite file. Planner does not sync calendar sources itself.

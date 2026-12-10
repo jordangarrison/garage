@@ -19,6 +19,11 @@ routing. The web app owns navigation and presentation. It uses the same-origin
 both route prefixes in development. A packaged Hub can serve the built web app
 from the server.
 
+The `/settings` page owns the shared Garage palette, timezone, and household
+members as well as Hub display and calendar integration settings. Other Garage
+apps read the shared fields through `garage.suiteSettings`; Hub-specific
+settings and feed items stay in `hub.bootstrap`.
+
 MCP clients use Streamable HTTP at `POST /mcp`. The endpoint accepts the
 stateless `2026-07-28` protocol and the session-based `2025-11-25`,
 `2025-06-18`, and `2025-03-26` protocols. The root `.mcp.json` points a local

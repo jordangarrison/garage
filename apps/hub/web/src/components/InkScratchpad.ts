@@ -2,6 +2,7 @@ import { Command, UiSchema } from '@effect/ui'
 import type { Component } from '@effect/ui'
 import { Canvas, Html } from '@effect/ui/html'
 import { DayNote, DayNoteWrite, InkColor, InkPoint, InkStroke } from '@garage/calendar'
+import { EffectiveTheme } from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -23,7 +24,7 @@ import {
   toDayNoteWrite,
   undoInkStroke,
 } from '../ink.js'
-import { EffectiveTheme, inkPalette } from '../theme.js'
+import { inkPalette } from '../theme.js'
 
 const PointerKind = Schema.Literals(['mouse', 'touch', 'pen', ''])
 const PenColor = Schema.NullOr(InkColor)

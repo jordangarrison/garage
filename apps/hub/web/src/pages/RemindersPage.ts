@@ -1,6 +1,7 @@
 import { Head, UiSchema } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { Checklist } from '@garage/checklists'
+import { ThemePreference } from '@garage/theme'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -12,7 +13,7 @@ import { addDaysIso, formatDayLong, mondayOfWeek } from '../calendar-math.js'
 import { renderAppShell } from '../components/AppShell.js'
 import { ChecklistCard } from '../components/ChecklistCard.js'
 import { ChecklistEditor } from '../components/ChecklistEditor.js'
-import { ThemeEvents, ThemePreference } from '../theme.js'
+import { ThemeEvents } from '../theme.js'
 
 const Message = UiSchema.TaggedEnum({
   AppearanceChanged: { preference: ThemePreference },

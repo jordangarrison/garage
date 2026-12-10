@@ -1,5 +1,15 @@
 import { Command, Head, Router, Subscription, UiSchema } from '@effect/ui'
 import { Html, HtmlHead } from '@effect/ui/html'
+import {
+  ApplyTheme,
+  BrowserThemeChange,
+  SuiteThemeSettings,
+  ThemePreference,
+  ThemeState,
+  resolvePaletteTheme,
+  resolveTheme,
+  systemThemeSubscription,
+} from '@garage/theme'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Match from 'effect/Match'
@@ -18,36 +28,21 @@ import { RemindersPage } from './pages/RemindersPage.js'
 import { SettingsPage } from './pages/SettingsPage.js'
 import { AppRoute } from './routes.js'
 import { defaultHubSettings, HubChangeEvent, HubSettings } from './rpc.js'
-import {
-  ApplyTheme,
-  ThemePreference,
-  ThemeState,
-  resolvePaletteTheme,
-  resolveTheme,
-  systemThemeSubscription,
-} from './theme.js'
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   HubUpdated: { event: HubChangeEvent },
   ThemePreferenceChanged: { preference: ThemePreference },
-  SystemThemeChanged: { systemDark: Schema.Boolean },
+  BrowserThemeChanged: { change: BrowserThemeChange },
   ClockTicked: { nowMs: Schema.Finite },
   SettingsLoaded: { settings: HubSettings },
   AwaitingSettings: {},
 })
 
-const applyTheme = (state: typeof ThemeState.Type, settings: HubSettings, save?: typeof ThemePreference.Type) => {
-  const args = {
-    theme: resolvePaletteTheme({ theme: resolveTheme(state), settings }),
-    palette: settings.themePreset,
-    customBgHex: settings.customBgHex,
-    customAccentHex: settings.customAccentHex,
-  }
-  return ApplyTheme.make(save === undefined ? args : { ...args, save }).pipe(Command.asNoop)
-}
+const applyTheme = (state: ThemeState, settings: SuiteThemeSettings, save = false, cache = false) =>
+  ApplyTheme.make({ state, settings, save, cache }).pipe(Command.asNoop)
 
-const onThemePreferenceChanged = ({ preference }: { readonly preference: typeof ThemePreference.Type }) =>
+const onThemePreferenceChanged = ({ preference }: { readonly preference: ThemePreference }) =>
   AppMessage.ThemePreferenceChanged({ preference })
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI host consumes this component in the framework's native form.
@@ -58,6 +53,7 @@ export const App = Html.component({
     offsetMinutes: Schema.Finite,
     initialNowMs: Schema.Finite,
     initialTheme: Schema.optionalKey(ThemeState),
+    initialPalette: Schema.optionalKey(SuiteThemeSettings),
   }),
   model: Schema.Struct({
     route: AppRoute,
@@ -79,8 +75,9 @@ export const App = Html.component({
 }).make({
   init: ($) => {
     const theme = $.props.initialTheme ?? { preference: 'system', systemDark: false }
-    return $.set({ route: $.props.route, theme, settings: defaultHubSettings, nowMs: $.props.initialNowMs }).run(
-      applyTheme(theme, defaultHubSettings)
+    const settings = { ...defaultHubSettings, ...$.props.initialPalette }
+    return $.set({ route: $.props.route, theme, settings, nowMs: $.props.initialNowMs }).run(
+      applyTheme(theme, settings)
     )
   },
   update: ($, message) =>
@@ -88,17 +85,21 @@ export const App = Html.component({
       ChangedRoute: ({ route }) => $.evolve({ route }),
       ThemePreferenceChanged: ({ preference }) => {
         const theme = { ...$.model.theme, preference }
-        return $.evolve({ theme }).run(applyTheme(theme, $.model.settings, preference))
+        return $.evolve({ theme }).run(applyTheme(theme, $.model.settings, true))
       },
-      SystemThemeChanged: ({ systemDark }) => {
-        const theme = { ...$.model.theme, systemDark }
-        const step = $.evolve({ theme })
-        return theme.preference === 'system' && $.model.settings.themePreset === 'system'
-          ? step.run(applyTheme(theme, $.model.settings))
-          : step
+      BrowserThemeChanged: ({ change }) => {
+        const theme = Match.valueTags(change, {
+          SystemChanged: ({ systemDark }) => ({ ...$.model.theme, systemDark }),
+          PreferenceChanged: ({ preference }) => ({ ...$.model.theme, preference }),
+          PaletteChanged: () => $.model.theme,
+        })
+        const settings = Predicate.isTagged(change, 'PaletteChanged')
+          ? { ...$.model.settings, ...change.settings }
+          : $.model.settings
+        return $.evolve({ theme, settings }).run(applyTheme(theme, settings))
       },
       ClockTicked: ({ nowMs }) => $.evolve({ nowMs }),
-      SettingsLoaded: ({ settings }) => $.evolve({ settings }).run(applyTheme($.model.theme, settings)),
+      SettingsLoaded: ({ settings }) => $.evolve({ settings }).run(applyTheme($.model.theme, settings, false, true)),
       AwaitingSettings: () => $.model,
       HubUpdated: ({ event }) =>
         $.set($.model).run(InvalidateHubQueries.make({ scope: event.scope }).pipe(Command.asNoop)),
@@ -106,7 +107,7 @@ export const App = Html.component({
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
     hubUpdatesSubscription((event) => AppMessage.HubUpdated({ event })),
-    systemThemeSubscription((systemDark) => AppMessage.SystemThemeChanged({ systemDark })),
+    systemThemeSubscription('hub-theme')((change) => AppMessage.BrowserThemeChanged({ change })),
     Subscription.make(
       'household-clock',
       Stream.tick(Duration.seconds(15)).pipe(
@@ -119,9 +120,7 @@ export const App = Html.component({
   head: () => [Head.titleTemplate((title) => `${title} · Hub`), HtmlHead.lang('en')],
   view: (h, model) => {
     const { preference } = model.theme
-    const settings = Predicate.isTagged(h.queries.bootstrap, 'Success')
-      ? h.queries.bootstrap.value.settings
-      : model.settings
+    const settings = model.settings
     const effectiveTheme = resolvePaletteTheme({ theme: resolveTheme(model.theme), settings })
     const { timezone, clockFormat } = settings
     const { offsetMinutes } = h.props
