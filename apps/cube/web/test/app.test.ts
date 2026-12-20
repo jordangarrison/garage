@@ -47,4 +47,29 @@ describe('CubeCoachApp UI', () => {
       scene.expect(HtmlLocator.role('button', { name: 'Match My Cube (M)' })).toHaveAttribute('type', 'button')
     })
   )
+
+  it.effect('solves a scrambled cube completely when clicking Apply Next Move one move at a time', () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(App, { initialSeed: 7 })
+      scene.resolve(ApplyTheme, undefined)
+      scene.resolve(LoadSyncSession, {
+        auth: { syncCode: '', authenticated: false, hasPin: false },
+        progress: null,
+      })
+
+      scene.click(HtmlLocator.role('button', { name: '2. Guided Solve' }))
+      const nextBtn = HtmlLocator.role('button', { name: 'Apply Next Move' })
+
+      // Step one move at a time; must reach Cube Solved! without looping
+      for (let i = 0; i < 80; i++) {
+        const heading = scene.query(HtmlLocator.role('heading', { name: 'Cube Solved!' }))
+        if (heading !== undefined) {
+          break
+        }
+        scene.click(nextBtn)
+      }
+
+      scene.expect(HtmlLocator.role('heading', { name: 'Cube Solved!' })).toHaveText('Cube Solved!')
+    })
+  )
 })

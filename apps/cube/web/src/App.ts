@@ -10,6 +10,7 @@ import {
   autoFillRemainingColor,
   bestSolveMs,
   BLANK_PAINT_CUBE,
+  CoachStep,
   COLOR_NAMES,
   countColors,
   CubeState,
@@ -189,6 +190,8 @@ const Model = Schema.Struct({
   lessonPlaying: Schema.Boolean,
   coachCube: CubeState,
   coachLastMove: Schema.NullOr(Move),
+  coachStep: CoachStep,
+  coachCursor: Schema.Finite,
   paintMode: Schema.Boolean,
   paintCube: Schema.Array(PaintColor),
   paintPos: Schema.Finite,
@@ -282,6 +285,7 @@ export const App = Html.component({
 }).make({
   init: ($) => {
     const initialScramble = generateScrambleFromSeed({ seed: $.props.initialSeed, length: 10 })
+    const initialCoachCube = applyMoves(SOLVED_CUBE, initialScramble)
     const theme = $.props.initialTheme ?? { preference: 'system', systemDark: false }
     const initialModel: Model = {
       tab: 'learn',
@@ -297,8 +301,10 @@ export const App = Html.component({
       lessonId: 'notation',
       lessonCursor: 0,
       lessonPlaying: false,
-      coachCube: applyMoves(SOLVED_CUBE, initialScramble),
+      coachCube: initialCoachCube,
       coachLastMove: null,
+      coachStep: getCoachStep(initialCoachCube),
+      coachCursor: 0,
       paintMode: false,
       paintCube: BLANK_PAINT_CUBE,
       paintPos: 0,
@@ -447,10 +453,13 @@ export const App = Html.component({
     },
 
     ApplyManualMove: ($, { move }) => {
+      const nextCube = applyMove($.model.coachCube, move)
       const seq = $.model.turnSeq + 1
       return $.evolve({
-        coachCube: applyMove($.model.coachCube, move),
+        coachCube: nextCube,
         coachLastMove: move,
+        coachStep: getCoachStep(nextCube),
+        coachCursor: 0,
         turnSeq: seq,
         turnAnim: { move, beforeCube: $.model.coachCube, seq },
       })
@@ -458,37 +467,56 @@ export const App = Html.component({
     ScrambleCoach: ($) => {
       const seed = $.model.scrambleSeed
       const moves = generateScrambleFromSeed({ seed, length: 10 })
+      const nextCube = applyMoves(SOLVED_CUBE, moves)
       return $.evolve({
-        coachCube: applyMoves(SOLVED_CUBE, moves),
+        coachCube: nextCube,
         coachLastMove: null,
+        coachStep: getCoachStep(nextCube),
+        coachCursor: 0,
         turnAnim: null,
         scrambleSeed: seed + 1,
       })
     },
-    ResetCoachCube: ($) => $.evolve({ coachCube: SOLVED_CUBE, coachLastMove: null, turnAnim: null }),
+    ResetCoachCube: ($) =>
+      $.evolve({
+        coachCube: SOLVED_CUBE,
+        coachLastMove: null,
+        coachStep: getCoachStep(SOLVED_CUBE),
+        coachCursor: 0,
+        turnAnim: null,
+      }),
     CoachApplyNextMove: ($) => {
-      const step = getCoachStep($.model.coachCube)
-      const first = Arr.head(step.moves)
-      if (Option.isNone(first)) {
-        return $.model
+      const step = $.model.coachStep
+      const move = step.moves[$.model.coachCursor]
+      if (move === undefined) {
+        return $.evolve({ coachStep: getCoachStep($.model.coachCube), coachCursor: 0 })
       }
+      const nextCube = applyMove($.model.coachCube, move)
+      const nextCursor = $.model.coachCursor + 1
+      const finishedStep = nextCursor >= step.moves.length
       const seq = $.model.turnSeq + 1
       return $.evolve({
-        coachCube: applyMove($.model.coachCube, first.value),
-        coachLastMove: first.value,
+        coachCube: nextCube,
+        coachLastMove: move,
+        coachStep: finishedStep ? getCoachStep(nextCube) : step,
+        coachCursor: finishedStep ? 0 : nextCursor,
         turnSeq: seq,
-        turnAnim: { move: first.value, beforeCube: $.model.coachCube, seq },
+        turnAnim: { move, beforeCube: $.model.coachCube, seq },
       })
     },
     CoachApplyFullStep: ($) => {
-      const step = getCoachStep($.model.coachCube)
-      if (step.moves.length === 0) {
-        return $.model
+      const remaining = Arr.drop($.model.coachStep.moves, $.model.coachCursor)
+      if (remaining.length === 0) {
+        return $.evolve({ coachStep: getCoachStep($.model.coachCube), coachCursor: 0 })
       }
-      const last = Option.getOrNull(Arr.last(step.moves))
+      const nextCube = applyMoves($.model.coachCube, remaining)
+      const last = Option.getOrNull(Arr.last(remaining))
       return $.evolve({
-        coachCube: applyMoves($.model.coachCube, step.moves),
+        coachCube: nextCube,
         coachLastMove: last,
+        coachStep: getCoachStep(nextCube),
+        coachCursor: 0,
+        turnAnim: null,
       })
     },
     OpenPaintMode: ($) => {
@@ -568,6 +596,8 @@ export const App = Html.component({
       return $.evolve({
         coachCube: full.value,
         coachLastMove: null,
+        coachStep: getCoachStep(full.value),
+        coachCursor: 0,
         paintMode: false,
         turnAnim: null,
         rotX: -26,
@@ -889,8 +919,7 @@ export const App = Html.component({
             activeMove: Option.none<Move>(),
           }
         }
-        const step = getCoachStep(model.coachCube)
-        const nextMove = Arr.head(step.moves)
+        const nextMove = Option.fromNullishOr(model.coachStep.moves[model.coachCursor])
         return {
           cube: model.coachCube,
           activeMove: Option.isSome(nextMove) ? nextMove : Option.fromNullishOr(model.coachLastMove),
@@ -907,7 +936,7 @@ export const App = Html.component({
       Match.exhaustive
     )
 
-    const coachStep = getCoachStep(model.coachCube)
+    const { coachStep } = model
     const lessonCompleted = Arr.contains(model.progress.completedLessons, activeLesson.id)
 
     return h.div.class('cube-shell').children(
@@ -1427,13 +1456,17 @@ export const App = Html.component({
               coachStep.moves.length > 0
                 ? h.div.children(
                     h.div.class('muted').style({ marginBottom: '6px' }).children('Recommended next sequence:'),
-                    h.div
-                      .class('seq-row')
-                      .children(
-                        ...Arr.map(coachStep.moves, (move, index) =>
-                          h.span.class(index === 0 ? 'seq-pill seq-pill--current' : 'seq-pill').children(move)
-                        )
-                      )
+                    h.div.class('seq-row').children(
+                      ...Arr.map(coachStep.moves, (move, index) => {
+                        const cls =
+                          index < model.coachCursor
+                            ? 'seq-pill seq-pill--done'
+                            : index === model.coachCursor
+                              ? 'seq-pill seq-pill--current'
+                              : 'seq-pill'
+                        return h.span.class(cls).children(move)
+                      })
+                    )
                   )
                 : undefined,
               !isCubeSolved(model.coachCube)
