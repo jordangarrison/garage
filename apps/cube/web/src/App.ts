@@ -641,128 +641,59 @@ export const App = Html.component({
         { key: 't', mod: false, shift: false, message: Message.CycleTheme() },
         { key: '?', mod: false, shift: true, message: Message.ToggleShortcutsPanel() },
         { key: '/', mod: false, shift: false, message: Message.ToggleShortcutsPanel() },
-      ]),
-    model.tab === 'learn' &&
-      !model.syncPanelOpen &&
-      HtmlSubscription.shortcuts([
-        { key: ' ', mod: false, shift: false, message: Message.LessonTogglePlay() },
-        { key: '.', mod: false, shift: false, message: Message.LessonStepForward() },
-        { key: 'j', mod: false, shift: false, message: Message.LessonStepForward() },
-        { key: ',', mod: false, shift: false, message: Message.LessonStepBack() },
-        { key: 'k', mod: false, shift: false, message: Message.LessonStepBack() },
-        { key: 'Backspace', mod: false, shift: false, message: Message.LessonReset() },
-        { key: '[', mod: false, shift: false, message: Message.StepLessonBy({ delta: -1 }) },
-        { key: ']', mod: false, shift: false, message: Message.StepLessonBy({ delta: 1 }) },
-        { key: 'Enter', mod: false, shift: false, message: Message.MarkLessonDone({ lessonId: model.lessonId }) },
-      ]),
-    model.tab === 'coach' &&
-      !model.syncPanelOpen &&
-      HtmlSubscription.shortcuts([
-        { key: ' ', mod: false, shift: false, message: Message.CoachApplyNextMove() },
-        { key: 'Enter', mod: false, shift: false, message: Message.CoachApplyFullStep() },
-        { key: 's', mod: false, shift: false, message: Message.ScrambleCoach() },
-        { key: 'Backspace', mod: false, shift: false, message: Message.ResetCoachCube() },
-      ]),
-    model.tab === 'drills' &&
-      !model.syncPanelOpen &&
-      HtmlSubscription.shortcuts([
-        { key: '[', mod: false, shift: false, message: Message.StepDrillBy({ delta: -1 }) },
-        { key: ']', mod: false, shift: false, message: Message.StepDrillBy({ delta: 1 }) },
-        { key: 'Backspace', mod: false, shift: false, message: Message.ResetDrill() },
-      ]),
-    (model.tab === 'coach' || model.tab === 'drills') &&
-      !model.syncPanelOpen &&
-      HtmlSubscription.shortcuts([
-        {
-          key: 'r',
-          mod: false,
-          shift: false,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'R' }) : Message.DrillInputMove({ move: 'R' }),
-        },
-        {
-          key: 'r',
-          mod: false,
-          shift: true,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: "R'" }) : Message.DrillInputMove({ move: "R'" }),
-        },
-        {
-          key: 'u',
-          mod: false,
-          shift: false,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'U' }) : Message.DrillInputMove({ move: 'U' }),
-        },
-        {
-          key: 'u',
-          mod: false,
-          shift: true,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: "U'" }) : Message.DrillInputMove({ move: "U'" }),
-        },
-        {
-          key: 'f',
-          mod: false,
-          shift: false,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'F' }) : Message.DrillInputMove({ move: 'F' }),
-        },
-        {
-          key: 'f',
-          mod: false,
-          shift: true,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: "F'" }) : Message.DrillInputMove({ move: "F'" }),
-        },
-        {
-          key: 'l',
-          mod: false,
-          shift: false,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'L' }) : Message.DrillInputMove({ move: 'L' }),
-        },
-        {
-          key: 'l',
-          mod: false,
-          shift: true,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: "L'" }) : Message.DrillInputMove({ move: "L'" }),
-        },
-        {
-          key: 'd',
-          mod: false,
-          shift: false,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'D' }) : Message.DrillInputMove({ move: 'D' }),
-        },
-        {
-          key: 'd',
-          mod: false,
-          shift: true,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: "D'" }) : Message.DrillInputMove({ move: "D'" }),
-        },
-        {
-          key: 'b',
-          mod: false,
-          shift: false,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'B' }) : Message.DrillInputMove({ move: 'B' }),
-        },
-        {
-          key: 'b',
-          mod: false,
-          shift: true,
-          message:
-            model.tab === 'coach' ? Message.ApplyManualMove({ move: "B'" }) : Message.DrillInputMove({ move: "B'" }),
-        },
-      ]),
-    model.tab === 'timer' &&
-      !model.syncPanelOpen &&
-      HtmlSubscription.shortcuts([
-        { key: ' ', mod: false, shift: false, message: Message.TimerToggle() },
-        { key: 's', mod: false, shift: false, message: Message.TimerNewScramble() },
+        ...Match.value(model.tab).pipe(
+          Match.when('learn', () => [
+            { key: ' ', mod: false, shift: false, message: Message.LessonTogglePlay() },
+            { key: '.', mod: false, shift: false, message: Message.LessonStepForward() },
+            { key: 'j', mod: false, shift: false, message: Message.LessonStepForward() },
+            { key: ',', mod: false, shift: false, message: Message.LessonStepBack() },
+            { key: 'k', mod: false, shift: false, message: Message.LessonStepBack() },
+            { key: 'Backspace', mod: false, shift: false, message: Message.LessonReset() },
+            { key: '[', mod: false, shift: false, message: Message.StepLessonBy({ delta: -1 }) },
+            { key: ']', mod: false, shift: false, message: Message.StepLessonBy({ delta: 1 }) },
+            { key: 'Enter', mod: false, shift: false, message: Message.MarkLessonDone({ lessonId: model.lessonId }) },
+          ]),
+          Match.when('coach', () => [
+            { key: ' ', mod: false, shift: false, message: Message.CoachApplyNextMove() },
+            { key: 'Enter', mod: false, shift: false, message: Message.CoachApplyFullStep() },
+            { key: 's', mod: false, shift: false, message: Message.ScrambleCoach() },
+            { key: 'Backspace', mod: false, shift: false, message: Message.ResetCoachCube() },
+            { key: 'r', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'R' }) },
+            { key: 'r', mod: false, shift: true, message: Message.ApplyManualMove({ move: "R'" }) },
+            { key: 'u', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'U' }) },
+            { key: 'u', mod: false, shift: true, message: Message.ApplyManualMove({ move: "U'" }) },
+            { key: 'f', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'F' }) },
+            { key: 'f', mod: false, shift: true, message: Message.ApplyManualMove({ move: "F'" }) },
+            { key: 'l', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'L' }) },
+            { key: 'l', mod: false, shift: true, message: Message.ApplyManualMove({ move: "L'" }) },
+            { key: 'd', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'D' }) },
+            { key: 'd', mod: false, shift: true, message: Message.ApplyManualMove({ move: "D'" }) },
+            { key: 'b', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'B' }) },
+            { key: 'b', mod: false, shift: true, message: Message.ApplyManualMove({ move: "B'" }) },
+          ]),
+          Match.when('drills', () => [
+            { key: '[', mod: false, shift: false, message: Message.StepDrillBy({ delta: -1 }) },
+            { key: ']', mod: false, shift: false, message: Message.StepDrillBy({ delta: 1 }) },
+            { key: 'Backspace', mod: false, shift: false, message: Message.ResetDrill() },
+            { key: 'r', mod: false, shift: false, message: Message.DrillInputMove({ move: 'R' }) },
+            { key: 'r', mod: false, shift: true, message: Message.DrillInputMove({ move: "R'" }) },
+            { key: 'u', mod: false, shift: false, message: Message.DrillInputMove({ move: 'U' }) },
+            { key: 'u', mod: false, shift: true, message: Message.DrillInputMove({ move: "U'" }) },
+            { key: 'f', mod: false, shift: false, message: Message.DrillInputMove({ move: 'F' }) },
+            { key: 'f', mod: false, shift: true, message: Message.DrillInputMove({ move: "F'" }) },
+            { key: 'l', mod: false, shift: false, message: Message.DrillInputMove({ move: 'L' }) },
+            { key: 'l', mod: false, shift: true, message: Message.DrillInputMove({ move: "L'" }) },
+            { key: 'd', mod: false, shift: false, message: Message.DrillInputMove({ move: 'D' }) },
+            { key: 'd', mod: false, shift: true, message: Message.DrillInputMove({ move: "D'" }) },
+            { key: 'b', mod: false, shift: false, message: Message.DrillInputMove({ move: 'B' }) },
+            { key: 'b', mod: false, shift: true, message: Message.DrillInputMove({ move: "B'" }) },
+          ]),
+          Match.when('timer', () => [
+            { key: ' ', mod: false, shift: false, message: Message.TimerToggle() },
+            { key: 's', mod: false, shift: false, message: Message.TimerNewScramble() },
+          ]),
+          Match.exhaustive
+        ),
       ]),
   ],
   view: (h, model) => {
