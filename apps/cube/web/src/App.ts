@@ -1,12 +1,17 @@
 import { Command, Subscription, UiSchema } from '@effect/ui'
 import { Html, HtmlSubscription } from '@effect/ui/html'
 import {
+  ALL_COLORS,
   ao5Ms,
   appendSolve,
   applyMove,
   applyMoves,
   AuthStatus,
+  autoFillRemainingColor,
   bestSolveMs,
+  BLANK_PAINT_CUBE,
+  COLOR_NAMES,
+  countColors,
   CubeState,
   defaultProgress,
   describeMove,
@@ -24,9 +29,13 @@ import {
   markLessonComplete,
   meanSolveMs,
   Move,
+  PaintColor,
   ProfileProgress,
   removeSolve,
   SOLVED_CUBE,
+  StickerColor,
+  toCubeState,
+  validateCubeState,
 } from '@garage/cube'
 import type { AlgorithmDrill, Lesson } from '@garage/cube'
 import {
@@ -63,6 +72,47 @@ const AppTab = Schema.Literals(['learn', 'coach', 'drills', 'timer'])
 
 const QUICK_MOVES: ReadonlyArray<Move> = ['R', "R'", 'R2', 'U', "U'", 'U2', 'F', "F'", 'F2', 'L', "L'", 'D']
 
+// Natural reading order across all 6 faces: Top (U), Front (F), Right (R), Back (B), Left (L), Bottom (D)
+const PAINT_ORDER: ReadonlyArray<number> = [
+  0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7, 20, 21, 22, 23, 16, 17, 18, 19, 12, 13, 14, 15,
+]
+
+interface PaintCamera {
+  readonly rotX: number
+  readonly rotY: number
+  readonly label: string
+}
+
+const paintCameraForSticker = (stickerIdx: number): PaintCamera => {
+  if (stickerIdx < 4) {
+    return { rotX: -66, rotY: 0, label: 'Top (U)' }
+  }
+  if (stickerIdx < 8) {
+    return { rotX: -14, rotY: -90, label: 'Right (R)' }
+  }
+  if (stickerIdx < 12) {
+    return { rotX: -14, rotY: 0, label: 'Front (F)' }
+  }
+  if (stickerIdx < 16) {
+    return { rotX: 66, rotY: 0, label: 'Bottom (D)' }
+  }
+  if (stickerIdx < 20) {
+    return { rotX: -14, rotY: 90, label: 'Left (L)' }
+  }
+  return { rotX: -14, rotY: 180, label: 'Back (B)' }
+}
+
+const nextUnpaintedPos = (stickers: ReadonlyArray<PaintColor>, afterPos: number): number => {
+  for (let offset = 1; offset <= PAINT_ORDER.length; offset++) {
+    const pos = (afterPos + offset) % PAINT_ORDER.length
+    const idx = PAINT_ORDER[pos]
+    if (idx !== undefined && stickers[idx] === '_') {
+      return pos
+    }
+  }
+  return Math.min(PAINT_ORDER.length - 1, afterPos + 1)
+}
+
 const Message = UiSchema.TaggedEnum({
   SelectTab: { tab: AppTab },
   CycleTheme: {},
@@ -86,6 +136,15 @@ const Message = UiSchema.TaggedEnum({
   ResetCoachCube: {},
   CoachApplyNextMove: {},
   CoachApplyFullStep: {},
+  OpenPaintMode: {},
+  ClosePaintMode: {},
+  PaintSelectSticker: { index: Schema.Finite },
+  PaintColorAtCursor: { color: StickerColor },
+  PaintFillCurrentFace: { color: StickerColor },
+  PaintStepBack: {},
+  PaintResetBlank: {},
+  PaintLoadSolved: {},
+  PaintApplyToCoach: {},
   SelectDrill: { drillId: DrillId },
   DrillInputMove: { move: Move },
   ResetDrill: {},
@@ -130,6 +189,9 @@ const Model = Schema.Struct({
   lessonPlaying: Schema.Boolean,
   coachCube: CubeState,
   coachLastMove: Schema.NullOr(Move),
+  paintMode: Schema.Boolean,
+  paintCube: Schema.Array(PaintColor),
+  paintPos: Schema.Finite,
   scrambleSeed: Schema.Finite,
   drillId: DrillId,
   drillCube: CubeState,
@@ -237,6 +299,9 @@ export const App = Html.component({
       lessonPlaying: false,
       coachCube: applyMoves(SOLVED_CUBE, initialScramble),
       coachLastMove: null,
+      paintMode: false,
+      paintCube: BLANK_PAINT_CUBE,
+      paintPos: 0,
       scrambleSeed: $.props.initialSeed + 1,
       drillId: 'right-trigger',
       drillCube: SOLVED_CUBE,
@@ -267,7 +332,8 @@ export const App = Html.component({
     )
   },
   update: {
-    SelectTab: ($, { tab }) => $.evolve({ tab, lessonPlaying: false, timerRunning: false, turnAnim: null }),
+    SelectTab: ($, { tab }) =>
+      $.evolve({ tab, paintMode: false, lessonPlaying: false, timerRunning: false, turnAnim: null }),
     CycleTheme: ($) => {
       const theme = { ...$.model.theme, preference: nextThemePreference($.model.theme.preference) }
       return $.evolve({ theme }).run(
@@ -423,6 +489,89 @@ export const App = Html.component({
       return $.evolve({
         coachCube: applyMoves($.model.coachCube, step.moves),
         coachLastMove: last,
+      })
+    },
+    OpenPaintMode: ($) => {
+      const cam = paintCameraForSticker(PAINT_ORDER[0] ?? 0)
+      return $.evolve({
+        tab: 'coach',
+        paintMode: true,
+        paintCube: BLANK_PAINT_CUBE,
+        paintPos: 0,
+        turnAnim: null,
+        rotX: cam.rotX,
+        rotY: cam.rotY,
+      })
+    },
+    ClosePaintMode: ($) => $.evolve({ paintMode: false, rotX: -26, rotY: -36 }),
+    PaintSelectSticker: ($, { index }) => {
+      const pos = Option.getOrElse(
+        Arr.findFirstIndex(PAINT_ORDER, (i) => i === index),
+        () => $.model.paintPos
+      )
+      const cam = paintCameraForSticker(index)
+      return $.evolve({ paintPos: pos, rotX: cam.rotX, rotY: cam.rotY })
+    },
+    PaintColorAtCursor: ($, { color }) => {
+      const targetIdx = PAINT_ORDER[$.model.paintPos] ?? 0
+      const updated = Arr.map($.model.paintCube, (c, i) => (i === targetIdx ? color : c))
+      const withAutoFill = Option.getOrElse(autoFillRemainingColor(updated), () => updated)
+      const nextPos = nextUnpaintedPos(withAutoFill, $.model.paintPos)
+      const cam = paintCameraForSticker(PAINT_ORDER[nextPos] ?? 0)
+      return $.evolve({
+        paintCube: withAutoFill,
+        paintPos: nextPos,
+        rotX: cam.rotX,
+        rotY: cam.rotY,
+      })
+    },
+    PaintFillCurrentFace: ($, { color }) => {
+      const targetIdx = PAINT_ORDER[$.model.paintPos] ?? 0
+      const faceStart = Math.floor(targetIdx / 4) * 4
+      const updated = Arr.map($.model.paintCube, (c, i) => (i >= faceStart && i < faceStart + 4 ? color : c))
+      const withAutoFill = Option.getOrElse(autoFillRemainingColor(updated), () => updated)
+      const nextPos = nextUnpaintedPos(withAutoFill, Math.floor($.model.paintPos / 4) * 4 + 3)
+      const cam = paintCameraForSticker(PAINT_ORDER[nextPos] ?? 0)
+      return $.evolve({
+        paintCube: withAutoFill,
+        paintPos: nextPos,
+        rotX: cam.rotX,
+        rotY: cam.rotY,
+      })
+    },
+    PaintStepBack: ($) => {
+      const prevPos = Math.max(0, $.model.paintPos - 1)
+      const prevIdx = PAINT_ORDER[prevPos] ?? 0
+      const updated = Arr.map($.model.paintCube, (c, i) => (i === prevIdx ? ('_' as const) : c))
+      const cam = paintCameraForSticker(prevIdx)
+      return $.evolve({
+        paintCube: updated,
+        paintPos: prevPos,
+        rotX: cam.rotX,
+        rotY: cam.rotY,
+      })
+    },
+    PaintResetBlank: ($) => {
+      const cam = paintCameraForSticker(PAINT_ORDER[0] ?? 0)
+      return $.evolve({ paintCube: BLANK_PAINT_CUBE, paintPos: 0, rotX: cam.rotX, rotY: cam.rotY })
+    },
+    PaintLoadSolved: ($) => $.evolve({ paintCube: SOLVED_CUBE, paintPos: 0 }),
+    PaintApplyToCoach: ($) => {
+      const full = toCubeState($.model.paintCube)
+      if (Option.isNone(full)) {
+        return $.model
+      }
+      const check = validateCubeState(full.value)
+      if (!check.valid) {
+        return $.model
+      }
+      return $.evolve({
+        coachCube: full.value,
+        coachLastMove: null,
+        paintMode: false,
+        turnAnim: null,
+        rotX: -26,
+        rotY: -36,
       })
     },
 
@@ -653,24 +802,45 @@ export const App = Html.component({
             { key: ']', mod: false, shift: false, message: Message.StepLessonBy({ delta: 1 }) },
             { key: 'Enter', mod: false, shift: false, message: Message.MarkLessonDone({ lessonId: model.lessonId }) },
           ]),
-          Match.when('coach', () => [
-            { key: ' ', mod: false, shift: false, message: Message.CoachApplyNextMove() },
-            { key: 'Enter', mod: false, shift: false, message: Message.CoachApplyFullStep() },
-            { key: 's', mod: false, shift: false, message: Message.ScrambleCoach() },
-            { key: 'Backspace', mod: false, shift: false, message: Message.ResetCoachCube() },
-            { key: 'r', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'R' }) },
-            { key: 'r', mod: false, shift: true, message: Message.ApplyManualMove({ move: "R'" }) },
-            { key: 'u', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'U' }) },
-            { key: 'u', mod: false, shift: true, message: Message.ApplyManualMove({ move: "U'" }) },
-            { key: 'f', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'F' }) },
-            { key: 'f', mod: false, shift: true, message: Message.ApplyManualMove({ move: "F'" }) },
-            { key: 'l', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'L' }) },
-            { key: 'l', mod: false, shift: true, message: Message.ApplyManualMove({ move: "L'" }) },
-            { key: 'd', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'D' }) },
-            { key: 'd', mod: false, shift: true, message: Message.ApplyManualMove({ move: "D'" }) },
-            { key: 'b', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'B' }) },
-            { key: 'b', mod: false, shift: true, message: Message.ApplyManualMove({ move: "B'" }) },
-          ]),
+          Match.when('coach', () =>
+            model.paintMode
+              ? [
+                  { key: 'w', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'W' }) },
+                  { key: 'y', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'Y' }) },
+                  { key: 'g', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'G' }) },
+                  { key: 'o', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'O' }) },
+                  { key: 'b', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'B' }) },
+                  { key: 'r', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'R' }) },
+                  { key: 'w', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'W' }) },
+                  { key: 'y', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'Y' }) },
+                  { key: 'g', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'G' }) },
+                  { key: 'o', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'O' }) },
+                  { key: 'b', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'B' }) },
+                  { key: 'r', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'R' }) },
+                  { key: 'Backspace', mod: false, shift: false, message: Message.PaintStepBack() },
+                  { key: 'Enter', mod: false, shift: false, message: Message.PaintApplyToCoach() },
+                  { key: 'Escape', mod: false, shift: false, message: Message.ClosePaintMode() },
+                ]
+              : [
+                  { key: ' ', mod: false, shift: false, message: Message.CoachApplyNextMove() },
+                  { key: 'Enter', mod: false, shift: false, message: Message.CoachApplyFullStep() },
+                  { key: 's', mod: false, shift: false, message: Message.ScrambleCoach() },
+                  { key: 'm', mod: false, shift: false, message: Message.OpenPaintMode() },
+                  { key: 'Backspace', mod: false, shift: false, message: Message.ResetCoachCube() },
+                  { key: 'r', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'R' }) },
+                  { key: 'r', mod: false, shift: true, message: Message.ApplyManualMove({ move: "R'" }) },
+                  { key: 'u', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'U' }) },
+                  { key: 'u', mod: false, shift: true, message: Message.ApplyManualMove({ move: "U'" }) },
+                  { key: 'f', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'F' }) },
+                  { key: 'f', mod: false, shift: true, message: Message.ApplyManualMove({ move: "F'" }) },
+                  { key: 'l', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'L' }) },
+                  { key: 'l', mod: false, shift: true, message: Message.ApplyManualMove({ move: "L'" }) },
+                  { key: 'd', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'D' }) },
+                  { key: 'd', mod: false, shift: true, message: Message.ApplyManualMove({ move: "D'" }) },
+                  { key: 'b', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'B' }) },
+                  { key: 'b', mod: false, shift: true, message: Message.ApplyManualMove({ move: "B'" }) },
+                ]
+          ),
           Match.when('drills', () => [
             { key: '[', mod: false, shift: false, message: Message.StepDrillBy({ delta: -1 }) },
             { key: ']', mod: false, shift: false, message: Message.StepDrillBy({ delta: 1 }) },
@@ -713,6 +883,12 @@ export const App = Html.component({
         }
       }),
       Match.when('coach', () => {
+        if (model.paintMode) {
+          return {
+            cube: model.paintCube,
+            activeMove: Option.none<Move>(),
+          }
+        }
         const step = getCoachStep(model.coachCube)
         const nextMove = Arr.head(step.moves)
         return {
@@ -930,8 +1106,14 @@ export const App = Html.component({
             rotY: model.rotY,
             dragging: model.dragging,
             activeMove: visual.activeMove,
-            turnAnim: Option.fromNullishOr(model.turnAnim),
+            turnAnim: model.paintMode ? Option.none() : Option.fromNullishOr(model.turnAnim),
             showNet: model.showNet,
+            selectedSticker:
+              model.tab === 'coach' && model.paintMode ? Option.some(PAINT_ORDER[model.paintPos] ?? 0) : Option.none(),
+            onSelectSticker:
+              model.tab === 'coach' && model.paintMode
+                ? Option.some((index: number) => Message.PaintSelectSticker({ index }))
+                : Option.none(),
             onDragStart: ({ x, y }) => Message.DragStart({ x, y }),
           }),
           h.div.class('camera-bar').children(
@@ -1105,6 +1287,92 @@ export const App = Html.component({
           }),
 
           Match.when('coach', () => {
+            if (model.paintMode) {
+              const targetIdx = PAINT_ORDER[model.paintPos] ?? 0
+              const faceInfo = paintCameraForSticker(targetIdx)
+              const counts = countColors(model.paintCube)
+              const filledCount = Arr.filter(model.paintCube, (c) => c !== '_').length
+              const fullState = toCubeState(model.paintCube)
+              const validation = Option.match(fullState, {
+                onNone: () => ({
+                  valid: false as const,
+                  reason: `${filledCount}/24 stickers entered — Face: ${faceInfo.label}`,
+                }),
+                onSome: validateCubeState,
+              })
+              return h.section.class('card').children(
+                h.div
+                  .class('how-bar')
+                  .children(
+                    'Rapid-fire entry: type W, Y, G, O, B, R (or tap a color below) for the pulsing sticker. The 3D cube rotates face-by-face and auto-fills the last color!'
+                  ),
+                h.div
+                  .class('row')
+                  .style({ justifyContent: 'space-between' })
+                  .children(
+                    h.h2.class('section-title').children(`Match My Real Cube · ${faceInfo.label}`),
+                    h.button
+                      .class('btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.ClosePaintMode())
+                      .children('Cancel')
+                  ),
+                h.div.class('paint-palette').children(
+                  ...Arr.map(ALL_COLORS, (color) => {
+                    const count = counts[color]
+                    const full = count >= 4
+                    return h.button
+                      .class(full ? 'swatch-btn swatch-btn--full' : 'swatch-btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.PaintColorAtCursor({ color }))
+                      .children(
+                        h.span
+                          .class('row')
+                          .children(h.span.class(`swatch-dot sticker--${color}`), h.span.children(COLOR_NAMES[color])),
+                        h.span
+                          .class('swatch-meta')
+                          .children(h.span.class('kbd').children(color), h.span.children(`${count}/4`))
+                      )
+                  })
+                ),
+                h.div
+                  .class('callout')
+                  .style({ borderLeftColor: validation.valid ? 'var(--ok)' : 'var(--accent)' })
+                  .children(
+                    validation.valid
+                      ? '✓ Valid 2×2 cube! Click Solve My Cube (or press Enter) to walk through solving your exact cube.'
+                      : validation.reason
+                  ),
+                h.div.class('row').children(
+                  h.button
+                    .class('btn btn--primary')
+                    .attr('type', 'button')
+                    .prop('disabled', !validation.valid)
+                    .on('click', () => Message.PaintApplyToCoach())
+                    .children('Solve My Cube →'),
+                  h.button
+                    .class('btn')
+                    .attr('type', 'button')
+                    .on('click', () => Message.PaintStepBack())
+                    .children('Undo (⌫)'),
+                  h.button
+                    .class('btn')
+                    .attr('type', 'button')
+                    .on('click', () => Message.PaintResetBlank())
+                    .children('Clear Blank'),
+                  h.button
+                    .class('btn')
+                    .attr('type', 'button')
+                    .on('click', () => Message.PaintLoadSolved())
+                    .children('Start Solved')
+                ),
+                h.p
+                  .class('muted')
+                  .children(
+                    'Tip: Hold Shift + color key to fill all 4 stickers of the current face, or tap any sticker on the 3D cube / 2D net to edit it.'
+                  )
+              )
+            }
             const stageRank = Match.value(coachStep.stage).pipe(
               Match.when('white-layer', () => 0),
               Match.when('yellow-face', () => 1),
@@ -1139,6 +1407,11 @@ export const App = Html.component({
                   h.div.class('row').children(
                     h.button
                       .class('btn btn--primary')
+                      .attr('type', 'button')
+                      .on('click', () => Message.OpenPaintMode())
+                      .children('Match My Cube (M)'),
+                    h.button
+                      .class('btn')
                       .attr('type', 'button')
                       .on('click', () => Message.ScrambleCoach())
                       .children('Scramble'),

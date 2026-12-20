@@ -8,7 +8,7 @@ import { LoadSyncSession } from '../src/api.js'
 import { App } from '../src/App.js'
 
 describe('CubeCoachApp UI', () => {
-  it.effect('renders the 3D cube, steps through lessons, and switches to Coach mode', () =>
+  it.effect('renders the 3D cube, steps through lessons, switches to Guided Solve, and matches a real cube', () =>
     Effect.gen(function* () {
       const scene = yield* HtmlScene.make(App, { initialSeed: 42 })
       scene.resolve(ApplyTheme, undefined)
@@ -36,6 +36,15 @@ describe('CubeCoachApp UI', () => {
       scene
         .expect(HtmlLocator.role('button', { name: 'Theme: Light. Switch to Dark' }))
         .toHaveAttribute('type', 'button')
+
+      // Open Match My Cube painter, load solved state, and apply back to Guided Solve
+      const matchBtn = HtmlLocator.role('button', { name: 'Match My Cube (M)' })
+      scene.click(matchBtn)
+      const startSolvedBtn = HtmlLocator.role('button', { name: 'Start Solved' })
+      scene.click(startSolvedBtn)
+      const solveMyCubeBtn = HtmlLocator.role('button', { name: 'Solve My Cube →' })
+      scene.click(solveMyCubeBtn)
+      scene.expect(HtmlLocator.role('button', { name: 'Match My Cube (M)' })).toHaveAttribute('type', 'button')
     })
   )
 })

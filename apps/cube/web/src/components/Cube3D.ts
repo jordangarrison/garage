@@ -1,6 +1,6 @@
 import type { Html } from '@effect/ui/html'
-import { describeMove, moveDirection, moveFace, stickerAt } from '@garage/cube'
-import type { CubeState, Face, Move } from '@garage/cube'
+import { describeMove, moveDirection, moveFace } from '@garage/cube'
+import type { CubeState, Face, Move, PaintColor } from '@garage/cube'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
@@ -79,6 +79,8 @@ const directionGlyph = (direction: 'cw' | 'ccw' | 'double'): string =>
     Match.exhaustive
   )
 
+const paintAt = (stickers: ReadonlyArray<PaintColor>, index: number): PaintColor => stickers[index] ?? '_'
+
 export interface TurnAnimation {
   readonly move: Move
   readonly beforeCube: CubeState
@@ -88,13 +90,17 @@ export interface TurnAnimation {
 const renderCubie = <Msg>({
   h,
   cubie,
-  cube,
+  stickers,
   highlightFace,
+  selectedSticker,
+  onSelectSticker,
 }: {
   readonly h: Html.H<Msg>
   readonly cubie: CubieSpec
-  readonly cube: CubeState
+  readonly stickers: ReadonlyArray<PaintColor>
   readonly highlightFace: Option.Option<Face>
+  readonly selectedSticker: Option.Option<number>
+  readonly onSelectSticker: Option.Option<(index: number) => Msg>
 }) =>
   h.div
     .class('cubie')
@@ -108,10 +114,26 @@ const renderCubie = <Msg>({
         if (stickerIdx === undefined) {
           return h.div.class(`cubie-face cubie-face--${face} cubie-face--inner`)
         }
-        const color = stickerAt(cube, stickerIdx)
+        const color = paintAt(stickers, stickerIdx)
+        const isTarget = Option.isSome(selectedSticker) && selectedSticker.value === stickerIdx
+        const stickerEl = h.div
+          .class(
+            isTarget
+              ? `sticker sticker--${color} sticker--target`
+              : Option.isSome(onSelectSticker)
+                ? `sticker sticker--${color} sticker--clickable`
+                : `sticker sticker--${color}`
+          )
+          .attr('data-sticker', `${face}${stickerIdx}:${color}`)
+
+        const interactiveSticker = Option.match(onSelectSticker, {
+          onNone: () => stickerEl,
+          onSome: (select) => stickerEl.on('click', () => select(stickerIdx)),
+        })
+
         return h.div
           .class(isHighlighted ? `cubie-face cubie-face--${face} cubie-face--active` : `cubie-face cubie-face--${face}`)
-          .children(h.div.class(`sticker sticker--${color}`).attr('data-sticker', `${face}${stickerIdx}:${color}`))
+          .children(interactiveSticker)
       })
     )
 
@@ -124,19 +146,23 @@ export const renderCube3D = <Msg>({
   activeMove,
   turnAnim,
   showNet,
+  selectedSticker,
+  onSelectSticker,
   onDragStart,
 }: {
   readonly h: Html.H<Msg>
-  readonly cube: CubeState
+  readonly cube: ReadonlyArray<PaintColor>
   readonly rotX: number
   readonly rotY: number
   readonly dragging: boolean
   readonly activeMove: Option.Option<Move>
   readonly turnAnim: Option.Option<TurnAnimation>
   readonly showNet: boolean
+  readonly selectedSticker: Option.Option<number>
+  readonly onSelectSticker: Option.Option<(index: number) => Msg>
   readonly onDragStart: (coords: { readonly x: number; readonly y: number }) => Msg
 }) => {
-  const displayCube = Option.match(turnAnim, {
+  const displayStickers: ReadonlyArray<PaintColor> = Option.match(turnAnim, {
     onNone: () => cube,
     onSome: (anim) => anim.beforeCube,
   })
@@ -165,16 +191,27 @@ export const renderCube3D = <Msg>({
       .children(
         h.div.class('move-banner').children(
           h.span.class('move-chip').children('Yellow Up · White Down'),
-          Option.match(moveInfo, {
-            onNone: () => h.span.class('move-chip').children('Drag to rotate'),
-            onSome: (info) => h.span.class('move-chip move-chip--accent').children(`${info.move} · ${info.label}`),
-          })
+          Option.isSome(selectedSticker)
+            ? h.span.class('move-chip move-chip--accent').children('Painting mode · tap a sticker or type W Y G O B R')
+            : Option.match(moveInfo, {
+                onNone: () => h.span.class('move-chip').children('Drag to rotate'),
+                onSome: (info) => h.span.class('move-chip move-chip--accent').children(`${info.move} · ${info.label}`),
+              })
         ),
         h.div
           .class(dragging ? 'cube-scene cube-scene--dragging' : 'cube-scene')
           .style({ transform: `rotateX(${rotX}deg) rotateY(${rotY}deg)` })
           .children(
-            ...Arr.map(staticCubies, (cubie) => renderCubie({ h, cubie, cube: displayCube, highlightFace })),
+            ...Arr.map(staticCubies, (cubie) =>
+              renderCubie({
+                h,
+                cubie,
+                stickers: displayStickers,
+                highlightFace,
+                selectedSticker,
+                onSelectSticker,
+              })
+            ),
             Option.match(turnAnim, {
               onNone: () => undefined,
               onSome: (anim) =>
@@ -183,21 +220,32 @@ export const renderCube3D = <Msg>({
                   .class('cube-slice-pivot')
                   .style({ '--turn-to': moveTurnTransform(anim.move) })
                   .children(
-                    ...Arr.map(turningCubies, (cubie) => renderCubie({ h, cubie, cube: displayCube, highlightFace }))
+                    ...Arr.map(turningCubies, (cubie) =>
+                      renderCubie({
+                        h,
+                        cubie,
+                        stickers: displayStickers,
+                        highlightFace,
+                        selectedSticker: Option.none(),
+                        onSelectSticker: Option.none(),
+                      })
+                    )
                   ),
             }),
-            Option.match(moveInfo, {
-              onNone: () => undefined,
-              onSome: (info) =>
-                h.div
-                  .class(`cube-overlay-face cube-overlay-face--${info.face}`)
-                  .children(
-                    h.span.class('face-arrow-badge').children(`${info.move} ${directionGlyph(info.direction)}`)
-                  ),
-            })
+            Option.isNone(selectedSticker)
+              ? Option.match(moveInfo, {
+                  onNone: () => undefined,
+                  onSome: (info) =>
+                    h.div
+                      .class(`cube-overlay-face cube-overlay-face--${info.face}`)
+                      .children(
+                        h.span.class('face-arrow-badge').children(`${info.move} ${directionGlyph(info.direction)}`)
+                      ),
+                })
+              : undefined
           )
       ),
-    showNet
+    showNet || Option.isSome(selectedSticker)
       ? h.div
           .class('net-grid')
           .attr('aria-label', '2D Cube Net')
@@ -205,8 +253,16 @@ export const renderCube3D = <Msg>({
             ...Arr.map(FACES, ({ face, offset }) =>
               h.div.class(`net-face net-face--${face}`).children(
                 ...Arr.makeBy(4, (i) => {
-                  const color = stickerAt(cube, offset + i)
-                  return h.div.class(`net-sticker sticker--${color}`)
+                  const idx = offset + i
+                  const color = paintAt(cube, idx)
+                  const isTarget = Option.isSome(selectedSticker) && selectedSticker.value === idx
+                  const el = h.div.class(
+                    isTarget ? `net-sticker sticker--${color} sticker--target` : `net-sticker sticker--${color}`
+                  )
+                  return Option.match(onSelectSticker, {
+                    onNone: () => el,
+                    onSome: (select) => el.style({ cursor: 'pointer' }).on('click', () => select(idx)),
+                  })
                 })
               )
             )

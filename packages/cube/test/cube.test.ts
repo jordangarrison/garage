@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest'
+import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { describe } from 'vitest'
@@ -22,9 +23,11 @@ import {
   markLessonComplete,
   meanSolveMs,
   parseMoves,
+  autoFillRemainingColor,
   SOLVED_CUBE,
   SUNE_MOVES,
   T_PERM_MOVES,
+  validateCubeState,
 } from '../src/index.js'
 
 describe('2x2 cube move algebra', () => {
@@ -127,5 +130,36 @@ describe('Progress and solve statistics', () => {
     assert.deepStrictEqual(ao5Ms(progress.solves), Option.some(10_333))
     assert.strictEqual(formatDurationMs(9540), '9.54s')
     assert.strictEqual(formatDurationMs(65_200), '1:05.20')
+  })
+})
+
+describe('2x2 cube state validation and auto-fill', () => {
+  it('accepts solved and randomly scrambled cubes', () => {
+    assert.deepStrictEqual(validateCubeState(SOLVED_CUBE), { valid: true })
+    const scrambled = applyMoves(SOLVED_CUBE, generateScrambleFromSeed({ seed: 77, length: 11 }))
+    assert.deepStrictEqual(validateCubeState(scrambled), { valid: true })
+  })
+
+  it('rejects wrong color counts and twisted corner parity', () => {
+    const badCount = Arr.map(SOLVED_CUBE, (color, idx) => (idx === 0 ? 'W' : color))
+    assert.strictEqual(validateCubeState(badCount).valid, false)
+
+    // Twist corner UFR (indices 3, 4, 9) by 1 -> invalid twist parity
+    const twisted = [...SOLVED_CUBE]
+    const s3 = twisted[3]
+    const s4 = twisted[4]
+    const s9 = twisted[9]
+    if (s3 !== undefined && s4 !== undefined && s9 !== undefined) {
+      twisted[3] = s4
+      twisted[4] = s9
+      twisted[9] = s3
+    }
+    assert.strictEqual(validateCubeState(twisted).valid, false)
+  })
+
+  it('auto-fills the final remaining color when 5 colors are complete', () => {
+    const partial = Arr.map(SOLVED_CUBE, (color) => (color === 'B' ? ('_' as const) : color))
+    const filled = autoFillRemainingColor(partial)
+    assert.deepStrictEqual(filled, Option.some(SOLVED_CUBE))
   })
 })
