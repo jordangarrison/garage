@@ -94,6 +94,9 @@ const Message = UiSchema.TaggedEnum({
   TimerTick: {},
   DeleteSolve: { solveId: Schema.String },
   ToggleSyncPanel: {},
+  ToggleShortcutsPanel: {},
+  StepLessonBy: { delta: Schema.Finite },
+  StepDrillBy: { delta: Schema.Finite },
   ChangeSyncCode: { value: Schema.String },
   ChangeSyncPin: { value: Schema.String },
   SubmitSyncConnect: {},
@@ -140,6 +143,7 @@ const Model = Schema.Struct({
   progress: ProfileProgress,
   auth: AuthStatus,
   syncPanelOpen: Schema.Boolean,
+  shortcutsOpen: Schema.Boolean,
   syncCodeInput: Schema.String,
   syncPinInput: Schema.String,
   syncBusy: Schema.Boolean,
@@ -246,6 +250,7 @@ export const App = Html.component({
       progress: defaultProgress(0),
       auth: { syncCode: '', authenticated: false, hasPin: false },
       syncPanelOpen: false,
+      shortcutsOpen: false,
       syncCodeInput: '',
       syncPinInput: '',
       syncBusy: false,
@@ -524,6 +529,35 @@ export const App = Html.component({
     },
 
     ToggleSyncPanel: ($) => $.evolve({ syncPanelOpen: !$.model.syncPanelOpen, syncError: '' }),
+    ToggleShortcutsPanel: ($) => $.evolve({ shortcutsOpen: !$.model.shortcutsOpen }),
+    StepLessonBy: ($, { delta }) => {
+      const idx = Option.getOrElse(
+        Arr.findFirstIndex(LESSONS, (l) => l.id === $.model.lessonId),
+        () => 0
+      )
+      const next = LESSONS[(idx + delta + LESSONS.length) % LESSONS.length]
+      return next !== undefined
+        ? $.evolve({ lessonId: next.id, lessonCursor: 0, lessonPlaying: false, turnAnim: null })
+        : $.model
+    },
+    StepDrillBy: ($, { delta }) => {
+      const idx = Option.getOrElse(
+        Arr.findFirstIndex(DRILLS, (d) => d.id === $.model.drillId),
+        () => 0
+      )
+      const next = DRILLS[(idx + delta + DRILLS.length) % DRILLS.length]
+      return next !== undefined
+        ? $.evolve({
+            drillId: next.id,
+            drillCube: SOLVED_CUBE,
+            drillCursor: 0,
+            drillLastMove: null,
+            drillMistake: '',
+            drillJustCompleted: false,
+            turnAnim: null,
+          })
+        : $.model
+    },
     ChangeSyncCode: ($, { value }) => $.evolve({ syncCodeInput: value, syncError: '' }),
     ChangeSyncPin: ($, { value }) => $.evolve({ syncPinInput: value, syncError: '' }),
     SubmitSyncConnect: ($) => {
@@ -592,6 +626,50 @@ export const App = Html.component({
       Subscription.make('lesson-play', Stream.tick(Duration.millis(950)).pipe(Stream.as(Message.LessonPlayTick()))),
     model.timerRunning &&
       Subscription.make('timer-tick', Stream.tick(Duration.millis(50)).pipe(Stream.as(Message.TimerTick()))),
+    !model.syncPanelOpen &&
+      HtmlSubscription.shortcuts([
+        { key: '1', mod: false, shift: false, message: Message.SelectTab({ tab: 'learn' }) },
+        { key: '2', mod: false, shift: false, message: Message.SelectTab({ tab: 'coach' }) },
+        { key: '3', mod: false, shift: false, message: Message.SelectTab({ tab: 'drills' }) },
+        { key: '4', mod: false, shift: false, message: Message.SelectTab({ tab: 'timer' }) },
+        { key: 'ArrowLeft', mod: false, shift: false, message: Message.NudgeCamera({ dx: 0, dy: -25 }) },
+        { key: 'ArrowRight', mod: false, shift: false, message: Message.NudgeCamera({ dx: 0, dy: 25 }) },
+        { key: 'ArrowUp', mod: false, shift: false, message: Message.NudgeCamera({ dx: 20, dy: 0 }) },
+        { key: 'ArrowDown', mod: false, shift: false, message: Message.NudgeCamera({ dx: -20, dy: 0 }) },
+        { key: '0', mod: false, shift: false, message: Message.SetCamera({ rotX: -26, rotY: -36 }) },
+        { key: 'n', mod: false, shift: false, message: Message.ToggleNet() },
+        { key: 't', mod: false, shift: false, message: Message.CycleTheme() },
+        { key: '?', mod: false, shift: true, message: Message.ToggleShortcutsPanel() },
+        { key: '/', mod: false, shift: false, message: Message.ToggleShortcutsPanel() },
+      ]),
+    model.tab === 'learn' &&
+      !model.syncPanelOpen &&
+      HtmlSubscription.shortcuts([
+        { key: ' ', mod: false, shift: false, message: Message.LessonTogglePlay() },
+        { key: '.', mod: false, shift: false, message: Message.LessonStepForward() },
+        { key: 'j', mod: false, shift: false, message: Message.LessonStepForward() },
+        { key: ',', mod: false, shift: false, message: Message.LessonStepBack() },
+        { key: 'k', mod: false, shift: false, message: Message.LessonStepBack() },
+        { key: 'Backspace', mod: false, shift: false, message: Message.LessonReset() },
+        { key: '[', mod: false, shift: false, message: Message.StepLessonBy({ delta: -1 }) },
+        { key: ']', mod: false, shift: false, message: Message.StepLessonBy({ delta: 1 }) },
+        { key: 'Enter', mod: false, shift: false, message: Message.MarkLessonDone({ lessonId: model.lessonId }) },
+      ]),
+    model.tab === 'coach' &&
+      !model.syncPanelOpen &&
+      HtmlSubscription.shortcuts([
+        { key: ' ', mod: false, shift: false, message: Message.CoachApplyNextMove() },
+        { key: 'Enter', mod: false, shift: false, message: Message.CoachApplyFullStep() },
+        { key: 's', mod: false, shift: false, message: Message.ScrambleCoach() },
+        { key: 'Backspace', mod: false, shift: false, message: Message.ResetCoachCube() },
+      ]),
+    model.tab === 'drills' &&
+      !model.syncPanelOpen &&
+      HtmlSubscription.shortcuts([
+        { key: '[', mod: false, shift: false, message: Message.StepDrillBy({ delta: -1 }) },
+        { key: ']', mod: false, shift: false, message: Message.StepDrillBy({ delta: 1 }) },
+        { key: 'Backspace', mod: false, shift: false, message: Message.ResetDrill() },
+      ]),
     (model.tab === 'coach' || model.tab === 'drills') &&
       !model.syncPanelOpen &&
       HtmlSubscription.shortcuts([
@@ -659,20 +737,33 @@ export const App = Html.component({
             model.tab === 'coach' ? Message.ApplyManualMove({ move: 'D' }) : Message.DrillInputMove({ move: 'D' }),
         },
         {
+          key: 'd',
+          mod: false,
+          shift: true,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: "D'" }) : Message.DrillInputMove({ move: "D'" }),
+        },
+        {
           key: 'b',
           mod: false,
           shift: false,
           message:
             model.tab === 'coach' ? Message.ApplyManualMove({ move: 'B' }) : Message.DrillInputMove({ move: 'B' }),
         },
+        {
+          key: 'b',
+          mod: false,
+          shift: true,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: "B'" }) : Message.DrillInputMove({ move: "B'" }),
+        },
       ]),
     model.tab === 'timer' &&
       !model.syncPanelOpen &&
-      HtmlSubscription.onDocument(
-        'keydown',
-        ({ key, defaultPrevented }) => (key === ' ' && !defaultPrevented ? Message.TimerToggle() : undefined),
-        { preventDefault: true }
-      ),
+      HtmlSubscription.shortcuts([
+        { key: ' ', mod: false, shift: false, message: Message.TimerToggle() },
+        { key: 's', mod: false, shift: false, message: Message.TimerNewScramble() },
+      ]),
   ],
   view: (h, model) => {
     const activeLesson = findLesson(model.lessonId)
@@ -752,6 +843,12 @@ export const App = Html.component({
           h.button
             .class('sync-pill')
             .attr('type', 'button')
+            .attr('aria-label', 'Toggle keyboard shortcuts')
+            .on('click', () => Message.ToggleShortcutsPanel())
+            .children('⌨ ?'),
+          h.button
+            .class('sync-pill')
+            .attr('type', 'button')
             .attr(
               'aria-label',
               `Theme: ${themeLabels[model.theme.preference]}. Switch to ${themeLabels[nextThemePreference(model.theme.preference)]}`
@@ -775,6 +872,77 @@ export const App = Html.component({
             )
         )
       ),
+
+      model.shortcutsOpen
+        ? h.section
+            .class('shortcuts-panel')
+            .attr('aria-label', 'Keyboard shortcuts')
+            .children(
+              h.div
+                .class('shortcut-group')
+                .children(
+                  h.div.class('shortcut-group__title').children('Global & Camera'),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Switch tabs'), h.span.class('kbd').children('1–4')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Orbit 3D cube'), h.span.class('kbd').children('← ↑ ↓ →')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Reset camera'), h.span.class('kbd').children('0')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('2D Net / Theme'), h.span.class('kbd').children('N / T'))
+                ),
+              h.div
+                .class('shortcut-group')
+                .children(
+                  h.div.class('shortcut-group__title').children('1. Learn'),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Play / Pause'), h.span.class('kbd').children('Space')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Prev / Next move'), h.span.class('kbd').children(', / .')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Prev / Next lesson'), h.span.class('kbd').children('[ / ]')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Complete / Reset'), h.span.class('kbd').children('Enter / ⌫'))
+                ),
+              h.div
+                .class('shortcut-group')
+                .children(
+                  h.div.class('shortcut-group__title').children('2. Guided Solve & 3. Drills'),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Turn faces'), h.span.class('kbd').children('R U F L D B')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Counter-CW turn'), h.span.class('kbd').children('Shift + key')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Apply next / full step'), h.span.class('kbd').children('Space / Enter')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Scramble / Reset'), h.span.class('kbd').children('S / ⌫'))
+                ),
+              h.div
+                .class('shortcut-group')
+                .children(
+                  h.div.class('shortcut-group__title').children('4. Timer'),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('Start / Stop'), h.span.class('kbd').children('Space')),
+                  h.div
+                    .class('shortcut-row')
+                    .children(h.span.children('New scramble'), h.span.class('kbd').children('S')),
+                  h.div.class('shortcut-row').children(h.span.children('Close help'), h.span.class('kbd').children('?'))
+                )
+            )
+        : undefined,
 
       model.syncPanelOpen
         ? h.section
