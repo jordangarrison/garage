@@ -1,0 +1,64 @@
+name: Cube production
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/cube/**'
+      - 'apps/cube/**'
+      - '.github/workflows/cube-production.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cube-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: cube-production
+      url: https://cube.jordangarrison.dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run validate
+      - run: bun run --filter @garage/cube-web build
+
+      - name: Skip superseded commits and old reruns
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$sha" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy Cube production Worker
+        if: steps.head.outputs.current == 'true'
+        working-directory: apps/cube
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CUBE_SESSION_SECRET: ${{ secrets.CUBE_SESSION_SECRET }}
+        run: |
+          set -eu
+          : "${CLOUDFLARE_ACCOUNT_ID:?}" "${CLOUDFLARE_API_TOKEN:?}" "${CUBE_SESSION_SECRET:?}"
+          bunx alchemy deploy --stage prod --yes --no-input
+
+      - name: Verify production health
+        if: steps.head.outputs.current == 'true'
+        run: |
+          origin=https://cube.jordangarrison.dev
+          curl -fsS --retry 4 "$origin/api/health" | jq -e '.ok == true' > /dev/null

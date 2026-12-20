@@ -1,0 +1,131 @@
+import { assert, it } from '@effect/vitest'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { describe } from 'vitest'
+
+import {
+  ALL_MOVES,
+  ao5Ms,
+  appendSolve,
+  applyMove,
+  applyMoves,
+  bestSolveMs,
+  defaultProgress,
+  formatDurationMs,
+  generateScramble,
+  generateScrambleFromSeed,
+  getCoachStep,
+  incrementDrillRep,
+  invertMove,
+  invertMoves,
+  isCubeSolved,
+  markLessonComplete,
+  meanSolveMs,
+  parseMoves,
+  SOLVED_CUBE,
+  SUNE_MOVES,
+  T_PERM_MOVES,
+} from '../src/index.js'
+
+describe('2x2 cube move algebra', () => {
+  it('satisfies M^4 = identity and M * M^-1 = identity for all 18 moves', () => {
+    for (const move of ALL_MOVES) {
+      const once = applyMove(SOLVED_CUBE, move)
+      assert.strictEqual(isCubeSolved(once), false)
+
+      const fourTimes = applyMoves(SOLVED_CUBE, [move, move, move, move])
+      assert.deepStrictEqual(fourTimes, SOLVED_CUBE)
+
+      const undone = applyMoves(SOLVED_CUBE, [move, invertMove(move)])
+      assert.deepStrictEqual(undone, SOLVED_CUBE)
+    }
+  })
+
+  it('satisfies classic 2x2 algorithm orders (Sexy Move=6, Sune=6, T-Perm=2)', () => {
+    const sexy = ['R', 'U', "R'", "U'"] as const
+    const after6Sexy = applyMoves(SOLVED_CUBE, [...sexy, ...sexy, ...sexy, ...sexy, ...sexy, ...sexy])
+    assert.deepStrictEqual(after6Sexy, SOLVED_CUBE)
+
+    const after6Sune = applyMoves(SOLVED_CUBE, [
+      ...SUNE_MOVES,
+      ...SUNE_MOVES,
+      ...SUNE_MOVES,
+      ...SUNE_MOVES,
+      ...SUNE_MOVES,
+      ...SUNE_MOVES,
+    ])
+    assert.deepStrictEqual(after6Sune, SOLVED_CUBE)
+
+    const after2TPerm = applyMoves(SOLVED_CUBE, [...T_PERM_MOVES, ...T_PERM_MOVES])
+    assert.deepStrictEqual(after2TPerm, SOLVED_CUBE)
+  })
+
+  it.effect('parses move sequences and rejects invalid tokens', () =>
+    Effect.gen(function* () {
+      const parsed = yield* parseMoves("R U R' U2 F'")
+      assert.deepStrictEqual(parsed, ['R', 'U', "R'", 'U2', "F'"])
+
+      const roundTrip = applyMoves(SOLVED_CUBE, [...parsed, ...invertMoves(parsed)])
+      assert.deepStrictEqual(roundTrip, SOLVED_CUBE)
+
+      const invalid = yield* Effect.exit(parseMoves('R X U'))
+      assert.strictEqual(invalid._tag, 'Failure')
+    })
+  )
+
+  it.effect('generates valid scrambles via Effect Random', () =>
+    Effect.gen(function* () {
+      const scramble = yield* generateScramble(10)
+      assert.strictEqual(scramble.length, 10)
+      const scrambled = applyMoves(SOLVED_CUBE, scramble)
+      assert.strictEqual(scrambled.length, 24)
+    })
+  )
+})
+
+describe('Beginner Layer-by-Layer Coach', () => {
+  it('solves 100 deterministic random 2x2 scrambles step by step', () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const scramble = generateScrambleFromSeed({ seed, length: 11 })
+      let state = applyMoves(SOLVED_CUBE, scramble)
+      let steps = 0
+
+      while (!isCubeSolved(state) && steps < 20) {
+        const coach = getCoachStep(state)
+        assert.isTrue(coach.moves.length > 0, `Expected moves for seed ${seed}, stage ${coach.stage}`)
+        state = applyMoves(state, coach.moves)
+        steps += 1
+      }
+
+      assert.strictEqual(isCubeSolved(state), true, `Seed ${seed} did not solve within 20 steps`)
+    }
+  })
+})
+
+describe('Progress and solve statistics', () => {
+  it('computes best, mean, Ao5, and lesson/drill updates', () => {
+    let progress = defaultProgress(100)
+    progress = markLessonComplete(progress, 'notation', 200)
+    progress = markLessonComplete(progress, 'notation', 250)
+    assert.deepStrictEqual(progress.completedLessons, ['notation'])
+
+    progress = incrementDrillRep(progress, 'sune', 300)
+    assert.strictEqual(progress.drillReps.sune, 1)
+
+    const times = [12_000, 9500, 11_000, 8200, 10_500]
+    for (const [idx, durationMs] of times.entries()) {
+      progress = appendSolve(
+        progress,
+        { id: `s-${idx}`, scramble: "R U R'", durationMs, createdAtMs: 400 + idx, dnf: false },
+        400 + idx
+      )
+    }
+
+    assert.deepStrictEqual(bestSolveMs(progress.solves), Option.some(8200))
+    assert.deepStrictEqual(meanSolveMs(progress.solves), Option.some(10_240))
+    // Drop 8200 and 12000 -> mean(9500, 10500, 11000) = 10333
+    assert.deepStrictEqual(ao5Ms(progress.solves), Option.some(10_333))
+    assert.strictEqual(formatDurationMs(9540), '9.54s')
+    assert.strictEqual(formatDurationMs(65_200), '1:05.20')
+  })
+})

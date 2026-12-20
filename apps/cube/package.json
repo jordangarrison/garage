@@ -1,0 +1,22 @@
+{
+  "name": "@garage/cube-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --filter @garage/cube-web dev",
+    "dev:worker": "bun run --filter @garage/cube-web build && wrangler dev --local",
+    "plan": "bun run --filter @garage/cube-web build && alchemy deploy --stage prod --dry-run",
+    "deploy": "bun run --filter @garage/cube-web build && alchemy deploy --stage prod",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "format": "oxfmt --config ../../oxfmt.config.mjs --check package.json tsconfig.json alchemy.run.ts",
+    "format:fix": "oxfmt --config ../../oxfmt.config.mjs package.json tsconfig.json alchemy.run.ts"
+  },
+  "dependencies": {
+    "effect": "4.1.5"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "alchemy": "2.0.0-beta.88",
+    "wrangler": "4.176.0"
+  }
+}

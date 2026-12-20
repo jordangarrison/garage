@@ -1,0 +1,101 @@
+name: Cube preview
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+    paths:
+      - 'packages/cube/**'
+      - 'apps/cube/**'
+      - '.github/workflows/cube-preview.yml'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: cube-preview-${{ github.event.number }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    environment:
+      name: cube-preview
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      PR: ${{ github.event.number }}
+      STAGE: pr-${{ github.event.number }}
+    steps:
+      - name: Read current PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.head.repo.full_name == $repo) |
+              "state=\(.state)\nref=\(.head.sha)"
+            ' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.ref }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+
+      - name: Destroy closed preview
+        if: steps.pr.outputs.state == 'closed'
+        working-directory: apps/cube
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bunx alchemy destroy --stage "$STAGE" --yes
+
+      - name: Build Cube web client
+        if: steps.pr.outputs.state == 'open'
+        run: bun run --filter @garage/cube-web build
+
+      - name: Deploy preview
+        id: deploy
+        if: steps.pr.outputs.state == 'open'
+        working-directory: apps/cube
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CUBE_SESSION_SECRET: ${{ secrets.CUBE_SESSION_SECRET }}
+        run: |
+          bunx alchemy deploy --stage "$STAGE" --yes --no-input
+          url=$(bunx alchemy state read --log-level error "CubeTrainer/$STAGE/output" |
+            jq -er '.url | select(test("^https://[a-z0-9-]+[.][a-z0-9-]+[.]workers[.]dev$"))')
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Update preview comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.deploy.outputs.url }}
+          SHA: ${{ steps.pr.outputs.ref }}
+        run: |
+          marker='<!-- cube-preview -->'
+          comments="repos/$GITHUB_REPOSITORY/issues/$PR/comments"
+          id=$(gh api --paginate "$comments" |
+            jq -sr --arg marker "$marker" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))][0].id // empty')
+          if [[ -n "$URL" ]]; then
+            message="[Open 2x2 Cube Coach preview]($URL) for `${SHA:0:7}`."
+          elif [[ -n "$id" ]]; then
+            message="2x2 Cube Coach preview removed."
+          else
+            exit 0
+          fi
+          body=$(printf '%s\n%s' "$marker" "$message")
+          if [[ -n "$id" ]]; then
+            gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body"
+          else
+            gh api --silent --method POST "$comments" -f body="$body"
+          fi

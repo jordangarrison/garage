@@ -1,0 +1,1183 @@
+import { Command, Subscription, UiSchema } from '@effect/ui'
+import { Html, HtmlSubscription } from '@effect/ui/html'
+import {
+  ao5Ms,
+  appendSolve,
+  applyMove,
+  applyMoves,
+  AuthStatus,
+  bestSolveMs,
+  CubeState,
+  defaultProgress,
+  describeMove,
+  DrillId,
+  DRILLS,
+  formatDurationMs,
+  formatMoves,
+  generateScrambleFromSeed,
+  getCoachStep,
+  incrementDrillRep,
+  isCubeSolved,
+  LessonId,
+  LESSONS,
+  markLessonComplete,
+  meanSolveMs,
+  Move,
+  ProfileProgress,
+  removeSolve,
+  SOLVED_CUBE,
+} from '@garage/cube'
+import type { AlgorithmDrill, Lesson } from '@garage/cube'
+import {
+  ApplyTheme,
+  BrowserThemeChange,
+  defaultSuiteThemeSettings,
+  nextThemePreference,
+  systemThemeSubscription,
+  themeLabels,
+  ThemeState,
+} from '@garage/theme'
+import * as Arr from 'effect/Array'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import * as Str from 'effect/String'
+
+import {
+  ConnectSyncProfile,
+  DisconnectSyncProfile,
+  LoadSyncSession,
+  SyncCompleteLesson,
+  SyncDeleteSolve,
+  SyncRecordDrillRep,
+  SyncRecordSolve,
+} from './api.js'
+import { renderCube3D } from './components/Cube3D.js'
+
+const AppTab = Schema.Literals(['learn', 'coach', 'drills', 'timer'])
+
+const QUICK_MOVES: ReadonlyArray<Move> = ['R', "R'", 'R2', 'U', "U'", 'U2', 'F', "F'", 'F2', 'L', "L'", 'D']
+
+const Message = UiSchema.TaggedEnum({
+  SelectTab: { tab: AppTab },
+  CycleTheme: {},
+  BrowserThemeChanged: { change: BrowserThemeChange },
+  SetCamera: { rotX: Schema.Finite, rotY: Schema.Finite },
+  NudgeCamera: { dx: Schema.Finite, dy: Schema.Finite },
+  DragStart: { x: Schema.Finite, y: Schema.Finite },
+  DragMove: { x: Schema.Finite, y: Schema.Finite },
+  DragEnd: {},
+  ToggleNet: {},
+  SelectLesson: { lessonId: LessonId },
+  LessonStepForward: {},
+  LessonStepBack: {},
+  LessonReset: {},
+  LessonTogglePlay: {},
+  LessonPlayTick: {},
+  MarkLessonDone: { lessonId: LessonId },
+  ApplyManualMove: { move: Move },
+  ScrambleCoach: {},
+  ResetCoachCube: {},
+  CoachApplyNextMove: {},
+  CoachApplyFullStep: {},
+  SelectDrill: { drillId: DrillId },
+  DrillInputMove: { move: Move },
+  ResetDrill: {},
+  TimerNewScramble: {},
+  TimerToggle: {},
+  TimerTick: {},
+  DeleteSolve: { solveId: Schema.String },
+  ToggleSyncPanel: {},
+  ChangeSyncCode: { value: Schema.String },
+  ChangeSyncPin: { value: Schema.String },
+  SubmitSyncConnect: {},
+  SubmitSyncDisconnect: {},
+  SyncSessionLoaded: { auth: AuthStatus, progress: Schema.NullOr(ProfileProgress) },
+  SyncConnected: { auth: AuthStatus, progress: ProfileProgress },
+  SyncDisconnected: { auth: AuthStatus },
+  ProgressSynced: { progress: ProfileProgress },
+  SyncFailed: { error: Schema.String },
+})
+
+const Model = Schema.Struct({
+  tab: AppTab,
+  theme: ThemeState,
+  rotX: Schema.Finite,
+  rotY: Schema.Finite,
+  dragging: Schema.Boolean,
+  dragLastX: Schema.Finite,
+  dragLastY: Schema.Finite,
+  showNet: Schema.Boolean,
+  lessonId: LessonId,
+  lessonCursor: Schema.Finite,
+  lessonPlaying: Schema.Boolean,
+  coachCube: CubeState,
+  coachLastMove: Schema.NullOr(Move),
+  scrambleSeed: Schema.Finite,
+  drillId: DrillId,
+  drillCube: CubeState,
+  drillCursor: Schema.Finite,
+  drillLastMove: Schema.NullOr(Move),
+  drillMistake: Schema.String,
+  drillJustCompleted: Schema.Boolean,
+  timerScramble: Schema.Array(Move),
+  timerRunning: Schema.Boolean,
+  timerElapsedMs: Schema.Finite,
+  progress: ProfileProgress,
+  auth: AuthStatus,
+  syncPanelOpen: Schema.Boolean,
+  syncCodeInput: Schema.String,
+  syncPinInput: Schema.String,
+  syncBusy: Schema.Boolean,
+  syncError: Schema.String,
+})
+type Model = typeof Model.Type
+
+const FALLBACK_LESSON: Lesson = {
+  id: 'notation',
+  stepNumber: 0,
+  title: 'Cube Notation & Triggers',
+  subtitle: 'Read R, U, F and master the 4-move Right Trigger',
+  goal: 'Learn cube notation.',
+  keyRule: "Do R U R' U' 6 times to return to solved.",
+  algorithmName: 'Right Trigger',
+  moves: ['R', 'U', "R'", "U'"],
+  demoStart: SOLVED_CUBE,
+}
+
+const FALLBACK_DRILL: AlgorithmDrill = {
+  id: 'right-trigger',
+  name: 'Right Trigger',
+  category: 'Foundation',
+  description: 'Core 4-move trigger.',
+  moves: ['R', 'U', "R'", "U'"],
+  targetReps: 6,
+}
+
+const findLesson = (id: LessonId): Lesson =>
+  Option.getOrElse(
+    Arr.findFirst(LESSONS, (lesson) => lesson.id === id),
+    () => FALLBACK_LESSON
+  )
+
+const findDrill = (id: DrillId): AlgorithmDrill =>
+  Option.getOrElse(
+    Arr.findFirst(DRILLS, (drill) => drill.id === id),
+    () => FALLBACK_DRILL
+  )
+
+const pointerMoveStream = Stream.callback<typeof Message.Type>((queue) => {
+  const onMove = (event: PointerEvent) => {
+    Queue.offerUnsafe(queue, Message.DragMove({ x: event.clientX, y: event.clientY }))
+  }
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      if (typeof window !== 'undefined') {
+        window.addEventListener('pointermove', onMove, { passive: true })
+      }
+    }),
+    () =>
+      Effect.sync(() => {
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('pointermove', onMove)
+        }
+      })
+  )
+})
+
+const matchProgressWrite = Command.match({
+  onSuccess: (progress: ProfileProgress) => Message.ProgressSynced({ progress }),
+  onFailure: ({ message: error }: { readonly message: string }) => Message.SyncFailed({ error }),
+})
+
+// @effect-diagnostics-next-line missingPipeableSignature:off -- The UI host mounts components in the framework's native form.
+export const App = Html.component({
+  name: 'CubeCoachApp',
+  props: Schema.Struct({
+    initialSeed: Schema.Finite,
+    initialTheme: Schema.optionalKey(ThemeState),
+  }),
+  model: Model,
+  message: Message,
+}).make({
+  init: ($) => {
+    const initialScramble = generateScrambleFromSeed({ seed: $.props.initialSeed, length: 10 })
+    const theme = $.props.initialTheme ?? { preference: 'system', systemDark: false }
+    const initialModel: Model = {
+      tab: 'learn',
+      theme,
+      rotX: -26,
+      rotY: -36,
+      dragging: false,
+      dragLastX: 0,
+      dragLastY: 0,
+      showNet: false,
+      lessonId: 'notation',
+      lessonCursor: 0,
+      lessonPlaying: false,
+      coachCube: applyMoves(SOLVED_CUBE, initialScramble),
+      coachLastMove: null,
+      scrambleSeed: $.props.initialSeed + 1,
+      drillId: 'right-trigger',
+      drillCube: SOLVED_CUBE,
+      drillCursor: 0,
+      drillLastMove: null,
+      drillMistake: '',
+      drillJustCompleted: false,
+      timerScramble: initialScramble,
+      timerRunning: false,
+      timerElapsedMs: 0,
+      progress: defaultProgress(0),
+      auth: { syncCode: '', authenticated: false, hasPin: false },
+      syncPanelOpen: false,
+      syncCodeInput: '',
+      syncPinInput: '',
+      syncBusy: false,
+      syncError: '',
+    }
+    return $.set(initialModel).run(
+      ApplyTheme.make({ state: theme, settings: defaultSuiteThemeSettings, save: false }).pipe(Command.asNoop),
+      LoadSyncSession.make({}).pipe(
+        Command.match({
+          onSuccess: ({ auth, progress }) => Message.SyncSessionLoaded({ auth, progress }),
+          onFailure: () => Message.SyncFailed({ error: '' }),
+        })
+      )
+    )
+  },
+  update: {
+    SelectTab: ($, { tab }) => $.evolve({ tab, lessonPlaying: false, timerRunning: false }),
+    CycleTheme: ($) => {
+      const theme = { ...$.model.theme, preference: nextThemePreference($.model.theme.preference) }
+      return $.evolve({ theme }).run(
+        ApplyTheme.make({ state: theme, settings: defaultSuiteThemeSettings, save: true }).pipe(Command.asNoop)
+      )
+    },
+    BrowserThemeChanged: ($, { change }) => {
+      const theme = Match.valueTags(change, {
+        SystemChanged: ({ systemDark }) => ({ ...$.model.theme, systemDark }),
+        PreferenceChanged: ({ preference }) => ({ ...$.model.theme, preference }),
+        PaletteChanged: () => $.model.theme,
+      })
+      return $.evolve({ theme }).run(
+        ApplyTheme.make({ state: theme, settings: defaultSuiteThemeSettings, save: false }).pipe(Command.asNoop)
+      )
+    },
+    SetCamera: ($, { rotX, rotY }) => $.evolve({ rotX, rotY }),
+    NudgeCamera: ($, { dx, dy }) =>
+      $.evolve({
+        rotX: Math.max(-85, Math.min(85, $.model.rotX + dx)),
+        rotY: $.model.rotY + dy,
+      }),
+    DragStart: ($, { x, y }) =>
+      $.evolve({
+        dragging: true,
+        dragLastX: x,
+        dragLastY: y,
+      }),
+    DragMove: ($, { x, y }) => {
+      if (!$.model.dragging) {
+        return $.model
+      }
+      const dx = x - $.model.dragLastX
+      const dy = y - $.model.dragLastY
+      return $.evolve({
+        rotX: Math.max(-85, Math.min(85, $.model.rotX - dy * 0.55)),
+        rotY: $.model.rotY + dx * 0.65,
+        dragLastX: x,
+        dragLastY: y,
+      })
+    },
+    DragEnd: ($) => ($.model.dragging ? $.evolve({ dragging: false }) : $.model),
+    ToggleNet: ($) => $.evolve({ showNet: !$.model.showNet }),
+
+    SelectLesson: ($, { lessonId }) => $.evolve({ lessonId, lessonCursor: 0, lessonPlaying: false }),
+    LessonStepForward: ($) => {
+      const lesson = findLesson($.model.lessonId)
+      const next = Math.min(lesson.moves.length, $.model.lessonCursor + 1)
+      return $.evolve({ lessonCursor: next, lessonPlaying: next < lesson.moves.length ? $.model.lessonPlaying : false })
+    },
+    LessonStepBack: ($) => $.evolve({ lessonCursor: Math.max(0, $.model.lessonCursor - 1), lessonPlaying: false }),
+    LessonReset: ($) => $.evolve({ lessonCursor: 0, lessonPlaying: false }),
+    LessonTogglePlay: ($) => {
+      const lesson = findLesson($.model.lessonId)
+      const restart = $.model.lessonCursor >= lesson.moves.length
+      return $.evolve({
+        lessonPlaying: !$.model.lessonPlaying,
+        lessonCursor: restart && !$.model.lessonPlaying ? 0 : $.model.lessonCursor,
+      })
+    },
+    LessonPlayTick: ($) => {
+      const lesson = findLesson($.model.lessonId)
+      if ($.model.lessonCursor >= lesson.moves.length) {
+        return $.evolve({ lessonPlaying: false })
+      }
+      const next = $.model.lessonCursor + 1
+      return $.evolve({ lessonCursor: next, lessonPlaying: next < lesson.moves.length })
+    },
+    MarkLessonDone: ($, { lessonId }) => {
+      const nextProgress = markLessonComplete($.model.progress, lessonId, $.model.progress.updatedAtMs + 1)
+      const next = $.evolve({ progress: nextProgress })
+      if (!$.model.auth.authenticated) {
+        return next
+      }
+      return next.run(SyncCompleteLesson.make({ lessonId }).pipe(matchProgressWrite))
+    },
+
+    ApplyManualMove: ($, { move }) =>
+      $.evolve({
+        coachCube: applyMove($.model.coachCube, move),
+        coachLastMove: move,
+      }),
+    ScrambleCoach: ($) => {
+      const seed = $.model.scrambleSeed
+      const moves = generateScrambleFromSeed({ seed, length: 10 })
+      return $.evolve({
+        coachCube: applyMoves(SOLVED_CUBE, moves),
+        coachLastMove: null,
+        scrambleSeed: seed + 1,
+      })
+    },
+    ResetCoachCube: ($) => $.evolve({ coachCube: SOLVED_CUBE, coachLastMove: null }),
+    CoachApplyNextMove: ($) => {
+      const step = getCoachStep($.model.coachCube)
+      const first = Arr.head(step.moves)
+      if (Option.isNone(first)) {
+        return $.model
+      }
+      return $.evolve({
+        coachCube: applyMove($.model.coachCube, first.value),
+        coachLastMove: first.value,
+      })
+    },
+    CoachApplyFullStep: ($) => {
+      const step = getCoachStep($.model.coachCube)
+      if (step.moves.length === 0) {
+        return $.model
+      }
+      const last = Option.getOrNull(Arr.last(step.moves))
+      return $.evolve({
+        coachCube: applyMoves($.model.coachCube, step.moves),
+        coachLastMove: last,
+      })
+    },
+
+    SelectDrill: ($, { drillId }) =>
+      $.evolve({
+        drillId,
+        drillCube: SOLVED_CUBE,
+        drillCursor: 0,
+        drillLastMove: null,
+        drillMistake: '',
+        drillJustCompleted: false,
+      }),
+    ResetDrill: ($) =>
+      $.evolve({
+        drillCube: SOLVED_CUBE,
+        drillCursor: 0,
+        drillLastMove: null,
+        drillMistake: '',
+        drillJustCompleted: false,
+      }),
+    DrillInputMove: ($, { move }) => {
+      const drill = findDrill($.model.drillId)
+      const expected = drill.moves[$.model.drillCursor]
+      if (expected !== move) {
+        return $.evolve({
+          drillMistake: expected !== undefined ? `Expected ${expected}, got ${move}` : '',
+          drillJustCompleted: false,
+        })
+      }
+      const nextCube = applyMove($.model.drillCube, move)
+      const nextCursor = $.model.drillCursor + 1
+      if (nextCursor < drill.moves.length) {
+        return $.evolve({
+          drillCube: nextCube,
+          drillCursor: nextCursor,
+          drillLastMove: move,
+          drillMistake: '',
+          drillJustCompleted: false,
+        })
+      }
+      const nextProgress = incrementDrillRep($.model.progress, drill.id, $.model.progress.updatedAtMs + 1)
+      const next = $.evolve({
+        drillCube: nextCube,
+        drillCursor: 0,
+        drillLastMove: move,
+        drillMistake: '',
+        drillJustCompleted: true,
+        progress: nextProgress,
+      })
+      if (!$.model.auth.authenticated) {
+        return next
+      }
+      return next.run(SyncRecordDrillRep.make({ drillId: drill.id }).pipe(matchProgressWrite))
+    },
+
+    TimerNewScramble: ($) => {
+      const seed = $.model.scrambleSeed
+      return $.evolve({
+        timerScramble: generateScrambleFromSeed({ seed, length: 10 }),
+        scrambleSeed: seed + 1,
+        timerRunning: false,
+        timerElapsedMs: 0,
+      })
+    },
+    TimerToggle: ($) => {
+      if (!$.model.timerRunning) {
+        return $.evolve({ timerRunning: true, timerElapsedMs: 0 })
+      }
+      const durationMs = Math.max(50, $.model.timerElapsedMs)
+      const scramble = formatMoves($.model.timerScramble)
+      const seed = $.model.scrambleSeed
+      const nextScramble = generateScrambleFromSeed({ seed, length: 10 })
+      const solveId = `local-${seed}-${durationMs}`
+      const nextProgress = appendSolve(
+        $.model.progress,
+        { id: solveId, scramble, durationMs, createdAtMs: seed, dnf: false },
+        seed
+      )
+      const next = $.evolve({
+        timerRunning: false,
+        timerScramble: nextScramble,
+        scrambleSeed: seed + 1,
+        progress: nextProgress,
+      })
+      if (!$.model.auth.authenticated) {
+        return next
+      }
+      return next.run(SyncRecordSolve.make({ scramble, durationMs, dnf: false }).pipe(matchProgressWrite))
+    },
+    TimerTick: ($) => ($.model.timerRunning ? $.evolve({ timerElapsedMs: $.model.timerElapsedMs + 50 }) : $.model),
+    DeleteSolve: ($, { solveId }) => {
+      const nextProgress = removeSolve($.model.progress, solveId, $.model.progress.updatedAtMs + 1)
+      const next = $.evolve({ progress: nextProgress })
+      if (!$.model.auth.authenticated) {
+        return next
+      }
+      return next.run(SyncDeleteSolve.make({ solveId }).pipe(matchProgressWrite))
+    },
+
+    ToggleSyncPanel: ($) => $.evolve({ syncPanelOpen: !$.model.syncPanelOpen, syncError: '' }),
+    ChangeSyncCode: ($, { value }) => $.evolve({ syncCodeInput: value, syncError: '' }),
+    ChangeSyncPin: ($, { value }) => $.evolve({ syncPinInput: value, syncError: '' }),
+    SubmitSyncConnect: ($) => {
+      const syncCode = Str.trim($.model.syncCodeInput)
+      if (syncCode.length < 3) {
+        return $.evolve({ syncError: 'Enter a sync code (at least 3 letters/numbers).' })
+      }
+      return $.evolve({ syncBusy: true, syncError: '' }).run(
+        ConnectSyncProfile.make({ syncCode, pin: Str.trim($.model.syncPinInput) }).pipe(
+          Command.match({
+            onSuccess: ({ auth, progress }) => Message.SyncConnected({ auth, progress }),
+            onFailure: ({ message: error }) => Message.SyncFailed({ error }),
+          })
+        )
+      )
+    },
+    SubmitSyncDisconnect: ($) =>
+      $.evolve({ syncBusy: true, syncError: '' }).run(
+        DisconnectSyncProfile.make({}).pipe(
+          Command.match({
+            onSuccess: (auth) => Message.SyncDisconnected({ auth }),
+            onFailure: ({ message: error }) => Message.SyncFailed({ error }),
+          })
+        )
+      ),
+    SyncSessionLoaded: ($, { auth, progress }) =>
+      $.evolve({
+        auth,
+        progress: progress ?? $.model.progress,
+        syncCodeInput: auth.authenticated ? auth.syncCode : $.model.syncCodeInput,
+      }),
+    SyncConnected: ($, { auth, progress }) =>
+      $.evolve({
+        auth,
+        progress,
+        syncBusy: false,
+        syncError: '',
+        syncPanelOpen: false,
+        syncPinInput: '',
+      }),
+    SyncDisconnected: ($, { auth }) =>
+      $.evolve({
+        auth,
+        syncBusy: false,
+        syncError: '',
+        syncPinInput: '',
+      }),
+    ProgressSynced: ($, { progress }) => $.evolve({ progress, syncError: '' }),
+    SyncFailed: ($, { error }) => $.evolve({ syncBusy: false, syncError: error }),
+  },
+  subscriptions: ({ model }) => [
+    systemThemeSubscription('hub-theme')((change) => Message.BrowserThemeChanged({ change })),
+    model.dragging && Subscription.make('cube-drag-move', pointerMoveStream),
+    model.dragging && HtmlSubscription.onDocument('pointerup', () => Message.DragEnd()),
+    model.dragging && HtmlSubscription.onDocument('pointercancel', () => Message.DragEnd()),
+    model.lessonPlaying &&
+      Subscription.make('lesson-play', Stream.tick(Duration.millis(950)).pipe(Stream.as(Message.LessonPlayTick()))),
+    model.timerRunning &&
+      Subscription.make('timer-tick', Stream.tick(Duration.millis(50)).pipe(Stream.as(Message.TimerTick()))),
+    (model.tab === 'coach' || model.tab === 'drills') &&
+      !model.syncPanelOpen &&
+      HtmlSubscription.shortcuts([
+        {
+          key: 'r',
+          mod: false,
+          shift: false,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'R' }) : Message.DrillInputMove({ move: 'R' }),
+        },
+        {
+          key: 'r',
+          mod: false,
+          shift: true,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: "R'" }) : Message.DrillInputMove({ move: "R'" }),
+        },
+        {
+          key: 'u',
+          mod: false,
+          shift: false,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'U' }) : Message.DrillInputMove({ move: 'U' }),
+        },
+        {
+          key: 'u',
+          mod: false,
+          shift: true,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: "U'" }) : Message.DrillInputMove({ move: "U'" }),
+        },
+        {
+          key: 'f',
+          mod: false,
+          shift: false,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'F' }) : Message.DrillInputMove({ move: 'F' }),
+        },
+        {
+          key: 'f',
+          mod: false,
+          shift: true,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: "F'" }) : Message.DrillInputMove({ move: "F'" }),
+        },
+        {
+          key: 'l',
+          mod: false,
+          shift: false,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'L' }) : Message.DrillInputMove({ move: 'L' }),
+        },
+        {
+          key: 'l',
+          mod: false,
+          shift: true,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: "L'" }) : Message.DrillInputMove({ move: "L'" }),
+        },
+        {
+          key: 'd',
+          mod: false,
+          shift: false,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'D' }) : Message.DrillInputMove({ move: 'D' }),
+        },
+        {
+          key: 'b',
+          mod: false,
+          shift: false,
+          message:
+            model.tab === 'coach' ? Message.ApplyManualMove({ move: 'B' }) : Message.DrillInputMove({ move: 'B' }),
+        },
+      ]),
+    model.tab === 'timer' &&
+      !model.syncPanelOpen &&
+      HtmlSubscription.onDocument(
+        'keydown',
+        ({ key, defaultPrevented }) => (key === ' ' && !defaultPrevented ? Message.TimerToggle() : undefined),
+        { preventDefault: true }
+      ),
+  ],
+  view: (h, model) => {
+    const activeLesson = findLesson(model.lessonId)
+    const activeDrill = findDrill(model.drillId)
+
+    const visual = Match.value(model.tab).pipe(
+      Match.when('learn', () => {
+        const applied = Arr.take(activeLesson.moves, model.lessonCursor)
+        const nextOrCurrent =
+          model.lessonCursor > 0
+            ? Option.fromNullishOr(activeLesson.moves[model.lessonCursor - 1])
+            : Arr.head(activeLesson.moves)
+        return {
+          cube: applyMoves(activeLesson.demoStart, applied),
+          activeMove: nextOrCurrent,
+        }
+      }),
+      Match.when('coach', () => {
+        const step = getCoachStep(model.coachCube)
+        const nextMove = Arr.head(step.moves)
+        return {
+          cube: model.coachCube,
+          activeMove: Option.isSome(nextMove) ? nextMove : Option.fromNullishOr(model.coachLastMove),
+        }
+      }),
+      Match.when('drills', () => ({
+        cube: model.drillCube,
+        activeMove: Option.fromNullishOr(activeDrill.moves[model.drillCursor]),
+      })),
+      Match.when('timer', () => ({
+        cube: applyMoves(SOLVED_CUBE, model.timerScramble),
+        activeMove: Option.none<Move>(),
+      })),
+      Match.exhaustive
+    )
+
+    const coachStep = getCoachStep(model.coachCube)
+    const lessonCompleted = Arr.contains(model.progress.completedLessons, activeLesson.id)
+
+    return h.div.class('cube-shell').children(
+      h.header.class('topbar').children(
+        h.div.class('brand').children(
+          h.div
+            .class('brand-mark')
+            .attr('aria-hidden', 'true')
+            .children(
+              h.span.style({ background: 'var(--sticker-Y)' }),
+              h.span.style({ background: 'var(--sticker-G)' }),
+              h.span.style({ background: 'var(--sticker-O)' }),
+              h.span.style({ background: 'var(--sticker-W)' })
+            ),
+          h.div.children(
+            h.h1.class('brand-title').children('2×2 Cube Coach'),
+            h.div.class('brand-sub').children('Visual Beginner Method · Garage')
+          )
+        ),
+        h.nav
+          .class('tabs')
+          .attr('aria-label', 'Cube modes')
+          .children(
+            ...Arr.map(
+              [
+                { id: 'learn', label: '1. Learn' },
+                { id: 'coach', label: '2. Guided Solve' },
+                { id: 'drills', label: '3. Drills' },
+                { id: 'timer', label: '4. Timer' },
+              ] as const,
+              ({ id, label }) =>
+                h.button
+                  .class(model.tab === id ? 'tab-btn tab-btn--active' : 'tab-btn')
+                  .attr('type', 'button')
+                  .on('click', () => Message.SelectTab({ tab: id }))
+                  .children(label)
+            )
+          ),
+        h.div.class('row').children(
+          h.button
+            .class('sync-pill')
+            .attr('type', 'button')
+            .attr(
+              'aria-label',
+              `Theme: ${themeLabels[model.theme.preference]}. Switch to ${themeLabels[nextThemePreference(model.theme.preference)]}`
+            )
+            .on('click', () => Message.CycleTheme())
+            .children(
+              Match.value(model.theme.preference).pipe(
+                Match.when('system', () => '◐ Auto'),
+                Match.when('light', () => '☀ Light'),
+                Match.when('dark', () => '☾ Dark'),
+                Match.exhaustive
+              )
+            ),
+          h.button
+            .class('sync-pill')
+            .attr('type', 'button')
+            .on('click', () => Message.ToggleSyncPanel())
+            .children(
+              h.span.class(model.auth.authenticated ? 'sync-dot sync-dot--on' : 'sync-dot'),
+              model.auth.authenticated ? `Synced: ${model.auth.syncCode}` : 'Sync Profile'
+            )
+        )
+      ),
+
+      model.syncPanelOpen
+        ? h.section
+            .class('sync-panel')
+            .attr('aria-label', 'Cloud Sync')
+            .children(
+              h.div.class('field').children(
+                h.label.attr('for', 'sync-code').children('Sync Code'),
+                h.input
+                  .id('sync-code')
+                  .attr('type', 'text')
+                  .attr('placeholder', 'e.g. jordan')
+                  .prop('value', model.syncCodeInput)
+                  .on('input', ({ value }) => Message.ChangeSyncCode({ value }))
+              ),
+              h.div.class('field').children(
+                h.label.attr('for', 'sync-pin').children('Optional PIN (4+ chars)'),
+                h.input
+                  .id('sync-pin')
+                  .attr('type', 'password')
+                  .attr('placeholder', 'optional')
+                  .prop('value', model.syncPinInput)
+                  .on('input', ({ value }) => Message.ChangeSyncPin({ value }))
+              ),
+              h.button
+                .class('btn btn--primary')
+                .attr('type', 'button')
+                .prop('disabled', model.syncBusy)
+                .on('click', () => Message.SubmitSyncConnect())
+                .children(model.syncBusy ? 'Connecting…' : 'Connect & Sync'),
+              model.auth.authenticated
+                ? h.button
+                    .class('btn')
+                    .attr('type', 'button')
+                    .prop('disabled', model.syncBusy)
+                    .on('click', () => Message.SubmitSyncDisconnect())
+                    .children('Disconnect')
+                : undefined,
+              model.syncError !== '' ? h.p.class('error-text').children(model.syncError) : undefined,
+              h.p
+                .class('muted')
+                .children(
+                  'Use the same sync code on another phone or laptop to pick up lessons, drill reps, and solve times.'
+                )
+            )
+        : undefined,
+
+      h.main.class('workspace').children(
+        h.section.class('card stage-card').children(
+          renderCube3D({
+            h,
+            cube: visual.cube,
+            rotX: model.rotX,
+            rotY: model.rotY,
+            dragging: model.dragging,
+            activeMove: visual.activeMove,
+            showNet: model.showNet,
+            onDragStart: ({ x, y }) => Message.DragStart({ x, y }),
+          }),
+          h.div.class('camera-bar').children(
+            h.button
+              .class('btn')
+              .attr('type', 'button')
+              .on('click', () => Message.SetCamera({ rotX: -26, rotY: -36 }))
+              .children('Front'),
+            h.button
+              .class('btn')
+              .attr('type', 'button')
+              .on('click', () => Message.SetCamera({ rotX: -62, rotY: -25 }))
+              .children('Top (Y)'),
+            h.button
+              .class('btn')
+              .attr('type', 'button')
+              .on('click', () => Message.SetCamera({ rotX: 48, rotY: -35 }))
+              .children('Bottom (W)'),
+            h.button
+              .class('btn')
+              .attr('type', 'button')
+              .on('click', () => Message.SetCamera({ rotX: -24, rotY: 144 }))
+              .children('Back'),
+            h.button
+              .class('btn btn--mono')
+              .attr('type', 'button')
+              .attr('aria-label', 'Rotate camera left')
+              .on('click', () => Message.NudgeCamera({ dx: 0, dy: -30 }))
+              .children('←'),
+            h.button
+              .class('btn btn--mono')
+              .attr('type', 'button')
+              .attr('aria-label', 'Rotate camera right')
+              .on('click', () => Message.NudgeCamera({ dx: 0, dy: 30 }))
+              .children('→'),
+            h.button
+              .class('btn')
+              .attr('type', 'button')
+              .on('click', () => Message.ToggleNet())
+              .children(model.showNet ? 'Hide 2D Net' : '2D Net')
+          ),
+          Option.match(visual.activeMove, {
+            onNone: () => h.p.class('muted').children('Use camera presets to peek at the bottom White layer anytime.'),
+            onSome: (move) => h.p.class('muted').children(describeMove(move).hint),
+          })
+        ),
+
+        Match.value(model.tab).pipe(
+          Match.when('learn', () => {
+            const nextMove = Option.fromNullishOr(activeLesson.moves[model.lessonCursor])
+            const lessonIdx = Arr.findFirstIndex(LESSONS, (l) => l.id === activeLesson.id)
+            const nextLesson = Option.flatMap(lessonIdx, (idx) => Option.fromNullishOr(LESSONS[idx + 1]))
+            return h.section.class('card').children(
+              h.div
+                .class('how-bar')
+                .children(
+                  'Start here: hold your real 2×2 with White on bottom & Yellow on top. Press Play or Next Move to watch each turn on the 3D cube and copy it.'
+                ),
+              h.div.class('lesson-list').children(
+                ...Arr.map(LESSONS, (lesson) => {
+                  const done = Arr.contains(model.progress.completedLessons, lesson.id)
+                  return h.button
+                    .class(lesson.id === activeLesson.id ? 'lesson-item lesson-item--active' : 'lesson-item')
+                    .attr('type', 'button')
+                    .on('click', () => Message.SelectLesson({ lessonId: lesson.id }))
+                    .children(
+                      h.div
+                        .class('lesson-item__meta')
+                        .children(
+                          h.span.children(`Lesson ${lesson.stepNumber}`),
+                          h.span.children(done ? '✓ Done' : '')
+                        ),
+                      h.div.class('lesson-item__title').children(lesson.title)
+                    )
+                })
+              ),
+              h.h2.class('section-title').children(activeLesson.title),
+              h.p.class('muted').children(activeLesson.goal),
+              h.div.class('callout').children(activeLesson.keyRule),
+              activeLesson.id === 'notation'
+                ? h.div
+                    .class('cheat-grid')
+                    .children(
+                      h.div.class('cheat-chip').children(h.strong.children('R'), 'Right face'),
+                      h.div.class('cheat-chip').children(h.strong.children('U'), 'Top face'),
+                      h.div.class('cheat-chip').children(h.strong.children('F'), 'Front face'),
+                      h.div.class('cheat-chip').children(h.strong.children("'"), 'Counter-CW'),
+                      h.div.class('cheat-chip').children(h.strong.children('2'), '180° turn')
+                    )
+                : undefined,
+              h.div.class('step-card').children(
+                Option.match(nextMove, {
+                  onNone: () =>
+                    h.span
+                      .class('step-card__head')
+                      .children('Sequence complete! Press Reset to replay or move to the next lesson.'),
+                  onSome: (move) => {
+                    const info = describeMove(move)
+                    return h.div.children(
+                      h.div
+                        .class('step-card__head')
+                        .children(
+                          `Next move (${model.lessonCursor + 1} of ${activeLesson.moves.length}): ${info.move}`
+                        ),
+                      h.div.class('muted').children(info.hint)
+                    )
+                  },
+                })
+              ),
+              h.div.children(
+                h.div
+                  .class('muted')
+                  .style({ marginBottom: '6px' })
+                  .children(`${activeLesson.algorithmName} — step through on the cube:`),
+                h.div.class('seq-row').children(
+                  ...Arr.map(activeLesson.moves, (move, index) => {
+                    const cls =
+                      index < model.lessonCursor
+                        ? 'seq-pill seq-pill--done'
+                        : index === model.lessonCursor
+                          ? 'seq-pill seq-pill--current'
+                          : 'seq-pill'
+                    return h.span.class(cls).children(move)
+                  })
+                )
+              ),
+              h.div.class('row').children(
+                h.button
+                  .class('btn')
+                  .attr('type', 'button')
+                  .on('click', () => Message.LessonReset())
+                  .children('Reset'),
+                h.button
+                  .class('btn')
+                  .attr('type', 'button')
+                  .prop('disabled', model.lessonCursor === 0)
+                  .on('click', () => Message.LessonStepBack())
+                  .children('Prev'),
+                h.button
+                  .class('btn btn--primary')
+                  .attr('type', 'button')
+                  .on('click', () => Message.LessonTogglePlay())
+                  .children(model.lessonPlaying ? 'Pause' : 'Play'),
+                h.button
+                  .class('btn')
+                  .attr('type', 'button')
+                  .prop('disabled', model.lessonCursor >= activeLesson.moves.length)
+                  .on('click', () => Message.LessonStepForward())
+                  .children('Next Move'),
+                h.button
+                  .class(lessonCompleted ? 'btn btn--ok' : 'btn')
+                  .attr('type', 'button')
+                  .on('click', () => Message.MarkLessonDone({ lessonId: activeLesson.id }))
+                  .children(lessonCompleted ? '✓ Completed' : 'Mark Complete'),
+                Option.match(nextLesson, {
+                  onNone: () =>
+                    h.button
+                      .class('btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.SelectTab({ tab: 'coach' }))
+                      .children('Try Guided Solve →'),
+                  onSome: (next) =>
+                    h.button
+                      .class('btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.SelectLesson({ lessonId: next.id }))
+                      .children('Next Lesson →'),
+                })
+              )
+            )
+          }),
+
+          Match.when('coach', () => {
+            const stageRank = Match.value(coachStep.stage).pipe(
+              Match.when('white-layer', () => 0),
+              Match.when('yellow-face', () => 1),
+              Match.when('final-corners', () => 2),
+              Match.when('solved', () => 3),
+              Match.exhaustive
+            )
+            const stageClass = (idx: number) =>
+              stageRank > idx
+                ? 'stage-pill stage-pill--done'
+                : stageRank === idx
+                  ? 'stage-pill stage-pill--active'
+                  : 'stage-pill'
+            return h.section.class('card').children(
+              h.div
+                .class('how-bar')
+                .children(
+                  'Practice a full solve step-by-step: click Apply Next Move to watch one turn at a time, or tap the move buttons below.'
+                ),
+              h.div
+                .class('stage-strip')
+                .children(
+                  h.div.class(stageClass(0)).children('1. White Layer'),
+                  h.div.class(stageClass(1)).children('2. Yellow Face'),
+                  h.div.class(stageClass(2)).children('3. Final Corners')
+                ),
+              h.div
+                .class('row')
+                .style({ justifyContent: 'space-between' })
+                .children(
+                  h.h2.class('section-title').children(coachStep.title),
+                  h.div.class('row').children(
+                    h.button
+                      .class('btn btn--primary')
+                      .attr('type', 'button')
+                      .on('click', () => Message.ScrambleCoach())
+                      .children('Scramble'),
+                    h.button
+                      .class('btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.ResetCoachCube())
+                      .children('Reset Solved')
+                  )
+                ),
+              h.p.class('muted').children(coachStep.explanation),
+              h.div.class('callout').children(coachStep.tip),
+              coachStep.moves.length > 0
+                ? h.div.children(
+                    h.div.class('muted').style({ marginBottom: '6px' }).children('Recommended next sequence:'),
+                    h.div
+                      .class('seq-row')
+                      .children(
+                        ...Arr.map(coachStep.moves, (move, index) =>
+                          h.span.class(index === 0 ? 'seq-pill seq-pill--current' : 'seq-pill').children(move)
+                        )
+                      )
+                  )
+                : undefined,
+              !isCubeSolved(model.coachCube)
+                ? h.div.class('row').children(
+                    h.button
+                      .class('btn btn--primary')
+                      .attr('type', 'button')
+                      .on('click', () => Message.CoachApplyNextMove())
+                      .children('Apply Next Move'),
+                    h.button
+                      .class('btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.CoachApplyFullStep())
+                      .children('Apply Full Step')
+                  )
+                : undefined,
+              h.div.children(
+                h.div
+                  .class('muted')
+                  .style({ marginBottom: '6px' })
+                  .children('Manual turns (or press R, U, F, L, D, B; hold Shift for prime):'),
+                h.div.class('move-pad').children(
+                  ...Arr.map(QUICK_MOVES, (move) =>
+                    h.button
+                      .class('btn btn--mono')
+                      .attr('type', 'button')
+                      .on('click', () => Message.ApplyManualMove({ move }))
+                      .children(move)
+                  )
+                )
+              )
+            )
+          }),
+
+          Match.when('drills', () =>
+            h.section.class('card').children(
+              h.div
+                .class('how-bar')
+                .children(
+                  'Build muscle memory: tap the highlighted orange move below (or press its keyboard letter) in order to complete a rep.'
+                ),
+              h.div.class('lesson-list').children(
+                ...Arr.map(DRILLS, (drill) => {
+                  const reps = model.progress.drillReps[drill.id]
+                  return h.button
+                    .class(drill.id === activeDrill.id ? 'lesson-item lesson-item--active' : 'lesson-item')
+                    .attr('type', 'button')
+                    .on('click', () => Message.SelectDrill({ drillId: drill.id }))
+                    .children(
+                      h.div
+                        .class('lesson-item__meta')
+                        .children(h.span.children(drill.category), h.span.children(`${reps}/${drill.targetReps} reps`)),
+                      h.div.class('lesson-item__title').children(drill.name)
+                    )
+                })
+              ),
+              h.div
+                .class('row')
+                .style({ justifyContent: 'space-between' })
+                .children(
+                  h.h2.class('section-title').children(activeDrill.name),
+                  h.button
+                    .class('btn')
+                    .attr('type', 'button')
+                    .on('click', () => Message.ResetDrill())
+                    .children('Reset Cube')
+                ),
+              h.p.class('muted').children(activeDrill.description),
+              h.div.class('seq-row').children(
+                ...Arr.map(activeDrill.moves, (move, index) => {
+                  const cls =
+                    index < model.drillCursor
+                      ? 'seq-pill seq-pill--done'
+                      : index === model.drillCursor
+                        ? 'seq-pill seq-pill--current'
+                        : 'seq-pill'
+                  return h.span.class(cls).children(move)
+                })
+              ),
+              model.drillMistake !== '' ? h.p.class('error-text').children(model.drillMistake) : undefined,
+              model.drillJustCompleted
+                ? h.div
+                    .class('callout')
+                    .style({ borderLeftColor: 'var(--ok)' })
+                    .children('Clean rep! Keep going to build muscle memory.')
+                : undefined,
+              h.div.class('move-pad').children(
+                ...Arr.map(QUICK_MOVES, (move) =>
+                  h.button
+                    .class('btn btn--mono')
+                    .attr('type', 'button')
+                    .on('click', () => Message.DrillInputMove({ move }))
+                    .children(move)
+                )
+              )
+            )
+          ),
+
+          Match.when('timer', () => {
+            const best = bestSolveMs(model.progress.solves)
+            const mean = meanSolveMs(model.progress.solves)
+            const ao5 = ao5Ms(model.progress.solves)
+            return h.section.class('card').children(
+              h.div
+                .class('how-bar')
+                .children(
+                  '1. Scramble your real 2×2 using the moves below. 2. Check that it matches the 3D cube. 3. Press Space or Start Timer.'
+                ),
+              h.div
+                .class('row')
+                .style({ justifyContent: 'space-between' })
+                .children(
+                  h.h2.class('section-title').children('2×2 Practice Timer'),
+                  h.button
+                    .class('btn')
+                    .attr('type', 'button')
+                    .on('click', () => Message.TimerNewScramble())
+                    .children('New Scramble')
+                ),
+              h.div
+                .class('callout')
+                .children(
+                  h.div
+                    .class('muted')
+                    .style({ marginBottom: '4px' })
+                    .children('Scramble your real 2×2 to match the 3D preview:'),
+                  h.div
+                    .style({ fontFamily: 'var(--mono)', fontSize: '1.05rem', fontWeight: '700' })
+                    .children(formatMoves(model.timerScramble))
+                ),
+              h.div
+                .class(model.timerRunning ? 'timer-display timer-display--running' : 'timer-display')
+                .children(formatDurationMs(model.timerElapsedMs)),
+              h.button
+                .class(model.timerRunning ? 'btn btn--ok' : 'btn btn--primary')
+                .attr('type', 'button')
+                .style({ width: '100%', padding: '12px' })
+                .on('click', () => Message.TimerToggle())
+                .children(model.timerRunning ? 'Stop Timer (Space)' : 'Start Timer (Space)'),
+              h.div
+                .class('stats-grid')
+                .children(
+                  h.div
+                    .class('stat-box')
+                    .children(
+                      h.div.class('stat-box__label').children('Best'),
+                      h.div
+                        .class('stat-box__val')
+                        .children(Option.match(best, { onNone: () => '—', onSome: formatDurationMs }))
+                    ),
+                  h.div
+                    .class('stat-box')
+                    .children(
+                      h.div.class('stat-box__label').children('Ao5'),
+                      h.div
+                        .class('stat-box__val')
+                        .children(Option.match(ao5, { onNone: () => '—', onSome: formatDurationMs }))
+                    ),
+                  h.div
+                    .class('stat-box')
+                    .children(
+                      h.div.class('stat-box__label').children('Mean'),
+                      h.div
+                        .class('stat-box__val')
+                        .children(Option.match(mean, { onNone: () => '—', onSome: formatDurationMs }))
+                    )
+                ),
+              model.progress.solves.length > 0
+                ? h.div.class('solve-list').children(
+                    ...Arr.map(model.progress.solves, (solve) =>
+                      h.div.class('solve-row').children(
+                        h.span.class('solve-row__time').children(formatDurationMs(solve.durationMs)),
+                        h.span.class('solve-row__scramble').children(solve.scramble),
+                        h.button
+                          .class('btn')
+                          .attr('type', 'button')
+                          .on('click', () => Message.DeleteSolve({ solveId: solve.id }))
+                          .children('×')
+                      )
+                    )
+                  )
+                : h.p.class('muted').children('No solves recorded yet. Press Space or Start Timer when ready.')
+            )
+          }),
+          Match.exhaustive
+        )
+      )
+    )
+  },
+})

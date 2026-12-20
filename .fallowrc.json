@@ -1,6 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
   "entry": [
+    "apps/cube/alchemy.run.ts",
+    "apps/cube/server/src/worker.ts",
+    "apps/cube/web/index.html",
     "apps/hub/server/src/main.ts",
     "apps/hub/web/index.html",
     "apps/planner/server/src/main.ts",

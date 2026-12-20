@@ -1,0 +1,41 @@
+import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
+import { it } from '@effect/vitest'
+import { ApplyTheme } from '@garage/theme'
+import * as Effect from 'effect/Effect'
+import { describe } from 'vitest'
+
+import { LoadSyncSession } from '../src/api.js'
+import { App } from '../src/App.js'
+
+describe('CubeCoachApp UI', () => {
+  it.effect('renders the 3D cube, steps through lessons, and switches to Coach mode', () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(App, { initialSeed: 42 })
+      scene.resolve(ApplyTheme, undefined)
+      scene.resolve(LoadSyncSession, {
+        auth: { syncCode: '', authenticated: false, hasPin: false },
+        progress: null,
+      })
+
+      const nextMoveBtn = HtmlLocator.role('button', { name: 'Next Move' })
+      scene.click(nextMoveBtn)
+
+      const coachTab = HtmlLocator.role('button', { name: '2. Guided Solve' })
+      scene.click(coachTab)
+
+      const applyNextBtn = HtmlLocator.role('button', { name: 'Apply Next Move' })
+      scene.click(applyNextBtn)
+
+      const netBtn = HtmlLocator.role('button', { name: '2D Net' })
+      scene.click(netBtn)
+      scene.expect(HtmlLocator.role('button', { name: 'Hide 2D Net' })).toHaveAttribute('type', 'button')
+
+      const themeBtn = HtmlLocator.role('button', { name: 'Theme: System. Switch to Light' })
+      scene.click(themeBtn)
+      scene.resolve(ApplyTheme, undefined)
+      scene
+        .expect(HtmlLocator.role('button', { name: 'Theme: Light. Switch to Dark' }))
+        .toHaveAttribute('type', 'button')
+    })
+  )
+})
