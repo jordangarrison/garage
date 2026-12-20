@@ -17,6 +17,7 @@ import {
   generateScrambleFromSeed,
   getCoachStep,
   incrementDrillRep,
+  invertMove,
   isCubeSolved,
   LessonId,
   LESSONS,
@@ -71,6 +72,7 @@ const Message = UiSchema.TaggedEnum({
   DragStart: { x: Schema.Finite, y: Schema.Finite },
   DragMove: { x: Schema.Finite, y: Schema.Finite },
   DragEnd: {},
+  FinishTurnAnimation: { seq: Schema.Finite },
   ToggleNet: {},
   SelectLesson: { lessonId: LessonId },
   LessonStepForward: {},
@@ -103,6 +105,12 @@ const Message = UiSchema.TaggedEnum({
   SyncFailed: { error: Schema.String },
 })
 
+const TurnAnimSchema = Schema.Struct({
+  move: Move,
+  beforeCube: CubeState,
+  seq: Schema.Finite,
+})
+
 const Model = Schema.Struct({
   tab: AppTab,
   theme: ThemeState,
@@ -111,6 +119,8 @@ const Model = Schema.Struct({
   dragging: Schema.Boolean,
   dragLastX: Schema.Finite,
   dragLastY: Schema.Finite,
+  turnSeq: Schema.Finite,
+  turnAnim: Schema.NullOr(TurnAnimSchema),
   showNet: Schema.Boolean,
   lessonId: LessonId,
   lessonCursor: Schema.Finite,
@@ -215,6 +225,8 @@ export const App = Html.component({
       dragging: false,
       dragLastX: 0,
       dragLastY: 0,
+      turnSeq: 0,
+      turnAnim: null,
       showNet: false,
       lessonId: 'notation',
       lessonCursor: 0,
@@ -250,7 +262,7 @@ export const App = Html.component({
     )
   },
   update: {
-    SelectTab: ($, { tab }) => $.evolve({ tab, lessonPlaying: false, timerRunning: false }),
+    SelectTab: ($, { tab }) => $.evolve({ tab, lessonPlaying: false, timerRunning: false, turnAnim: null }),
     CycleTheme: ($) => {
       const theme = { ...$.model.theme, preference: nextThemePreference($.model.theme.preference) }
       return $.evolve({ theme }).run(
@@ -293,16 +305,43 @@ export const App = Html.component({
       })
     },
     DragEnd: ($) => ($.model.dragging ? $.evolve({ dragging: false }) : $.model),
+    FinishTurnAnimation: ($, { seq }) =>
+      $.model.turnAnim !== null && $.model.turnAnim.seq === seq ? $.evolve({ turnAnim: null }) : $.model,
     ToggleNet: ($) => $.evolve({ showNet: !$.model.showNet }),
 
-    SelectLesson: ($, { lessonId }) => $.evolve({ lessonId, lessonCursor: 0, lessonPlaying: false }),
+    SelectLesson: ($, { lessonId }) => $.evolve({ lessonId, lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
     LessonStepForward: ($) => {
       const lesson = findLesson($.model.lessonId)
-      const next = Math.min(lesson.moves.length, $.model.lessonCursor + 1)
-      return $.evolve({ lessonCursor: next, lessonPlaying: next < lesson.moves.length ? $.model.lessonPlaying : false })
+      const move = lesson.moves[$.model.lessonCursor]
+      if (move === undefined) {
+        return $.evolve({ lessonPlaying: false })
+      }
+      const beforeCube = applyMoves(lesson.demoStart, Arr.take(lesson.moves, $.model.lessonCursor))
+      const next = $.model.lessonCursor + 1
+      const seq = $.model.turnSeq + 1
+      return $.evolve({
+        lessonCursor: next,
+        lessonPlaying: next < lesson.moves.length ? $.model.lessonPlaying : false,
+        turnSeq: seq,
+        turnAnim: { move, beforeCube, seq },
+      })
     },
-    LessonStepBack: ($) => $.evolve({ lessonCursor: Math.max(0, $.model.lessonCursor - 1), lessonPlaying: false }),
-    LessonReset: ($) => $.evolve({ lessonCursor: 0, lessonPlaying: false }),
+    LessonStepBack: ($) => {
+      if ($.model.lessonCursor <= 0) {
+        return $.model
+      }
+      const lesson = findLesson($.model.lessonId)
+      const undone = lesson.moves[$.model.lessonCursor - 1]
+      const beforeCube = applyMoves(lesson.demoStart, Arr.take(lesson.moves, $.model.lessonCursor))
+      const seq = $.model.turnSeq + 1
+      return $.evolve({
+        lessonCursor: $.model.lessonCursor - 1,
+        lessonPlaying: false,
+        turnSeq: seq,
+        turnAnim: undone !== undefined ? { move: invertMove(undone), beforeCube, seq } : null,
+      })
+    },
+    LessonReset: ($) => $.evolve({ lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
     LessonTogglePlay: ($) => {
       const lesson = findLesson($.model.lessonId)
       const restart = $.model.lessonCursor >= lesson.moves.length
@@ -313,11 +352,19 @@ export const App = Html.component({
     },
     LessonPlayTick: ($) => {
       const lesson = findLesson($.model.lessonId)
-      if ($.model.lessonCursor >= lesson.moves.length) {
+      const move = lesson.moves[$.model.lessonCursor]
+      if (move === undefined) {
         return $.evolve({ lessonPlaying: false })
       }
+      const beforeCube = applyMoves(lesson.demoStart, Arr.take(lesson.moves, $.model.lessonCursor))
       const next = $.model.lessonCursor + 1
-      return $.evolve({ lessonCursor: next, lessonPlaying: next < lesson.moves.length })
+      const seq = $.model.turnSeq + 1
+      return $.evolve({
+        lessonCursor: next,
+        lessonPlaying: next < lesson.moves.length,
+        turnSeq: seq,
+        turnAnim: { move, beforeCube, seq },
+      })
     },
     MarkLessonDone: ($, { lessonId }) => {
       const nextProgress = markLessonComplete($.model.progress, lessonId, $.model.progress.updatedAtMs + 1)
@@ -328,30 +375,38 @@ export const App = Html.component({
       return next.run(SyncCompleteLesson.make({ lessonId }).pipe(matchProgressWrite))
     },
 
-    ApplyManualMove: ($, { move }) =>
-      $.evolve({
+    ApplyManualMove: ($, { move }) => {
+      const seq = $.model.turnSeq + 1
+      return $.evolve({
         coachCube: applyMove($.model.coachCube, move),
         coachLastMove: move,
-      }),
+        turnSeq: seq,
+        turnAnim: { move, beforeCube: $.model.coachCube, seq },
+      })
+    },
     ScrambleCoach: ($) => {
       const seed = $.model.scrambleSeed
       const moves = generateScrambleFromSeed({ seed, length: 10 })
       return $.evolve({
         coachCube: applyMoves(SOLVED_CUBE, moves),
         coachLastMove: null,
+        turnAnim: null,
         scrambleSeed: seed + 1,
       })
     },
-    ResetCoachCube: ($) => $.evolve({ coachCube: SOLVED_CUBE, coachLastMove: null }),
+    ResetCoachCube: ($) => $.evolve({ coachCube: SOLVED_CUBE, coachLastMove: null, turnAnim: null }),
     CoachApplyNextMove: ($) => {
       const step = getCoachStep($.model.coachCube)
       const first = Arr.head(step.moves)
       if (Option.isNone(first)) {
         return $.model
       }
+      const seq = $.model.turnSeq + 1
       return $.evolve({
         coachCube: applyMove($.model.coachCube, first.value),
         coachLastMove: first.value,
+        turnSeq: seq,
+        turnAnim: { move: first.value, beforeCube: $.model.coachCube, seq },
       })
     },
     CoachApplyFullStep: ($) => {
@@ -394,6 +449,8 @@ export const App = Html.component({
       }
       const nextCube = applyMove($.model.drillCube, move)
       const nextCursor = $.model.drillCursor + 1
+      const seq = $.model.turnSeq + 1
+      const turnAnim = { move, beforeCube: $.model.drillCube, seq }
       if (nextCursor < drill.moves.length) {
         return $.evolve({
           drillCube: nextCube,
@@ -401,6 +458,8 @@ export const App = Html.component({
           drillLastMove: move,
           drillMistake: '',
           drillJustCompleted: false,
+          turnSeq: seq,
+          turnAnim,
         })
       }
       const nextProgress = incrementDrillRep($.model.progress, drill.id, $.model.progress.updatedAtMs + 1)
@@ -410,6 +469,8 @@ export const App = Html.component({
         drillLastMove: move,
         drillMistake: '',
         drillJustCompleted: true,
+        turnSeq: seq,
+        turnAnim,
         progress: nextProgress,
       })
       if (!$.model.auth.authenticated) {
@@ -518,6 +579,15 @@ export const App = Html.component({
     model.dragging && Subscription.make('cube-drag-move', pointerMoveStream),
     model.dragging && HtmlSubscription.onDocument('pointerup', () => Message.DragEnd()),
     model.dragging && HtmlSubscription.onDocument('pointercancel', () => Message.DragEnd()),
+    model.turnAnim !== null &&
+      Subscription.make(
+        `cube-turn-${model.turnAnim.seq}`,
+        Duration.millis(260).pipe(
+          Effect.sleep,
+          Effect.as(Message.FinishTurnAnimation({ seq: model.turnAnim.seq })),
+          Stream.fromEffect
+        )
+      ),
     model.lessonPlaying &&
       Subscription.make('lesson-play', Stream.tick(Duration.millis(950)).pipe(Stream.as(Message.LessonPlayTick()))),
     model.timerRunning &&
@@ -761,6 +831,7 @@ export const App = Html.component({
             rotY: model.rotY,
             dragging: model.dragging,
             activeMove: visual.activeMove,
+            turnAnim: Option.fromNullishOr(model.turnAnim),
             showNet: model.showNet,
             onDragStart: ({ x, y }) => Message.DragStart({ x, y }),
           }),

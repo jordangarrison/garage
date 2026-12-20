@@ -1,5 +1,5 @@
 import type { Html } from '@effect/ui/html'
-import { describeMove, stickerAt } from '@garage/cube'
+import { describeMove, moveDirection, moveFace, stickerAt } from '@garage/cube'
 import type { CubeState, Face, Move } from '@garage/cube'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
@@ -19,6 +19,58 @@ const FACES: ReadonlyArray<FaceSpec> = [
   { face: 'B', offset: 20 },
 ]
 
+interface CubieSpec {
+  readonly id: string
+  readonly x: -1 | 1
+  readonly y: -1 | 1
+  readonly z: -1 | 1
+  readonly stickers: Partial<Readonly<Record<Face, number>>>
+}
+
+const CUBIES: ReadonlyArray<CubieSpec> = [
+  { id: 'UBL', x: -1, y: -1, z: -1, stickers: { U: 0, L: 16, B: 21 } },
+  { id: 'UBR', x: 1, y: -1, z: -1, stickers: { U: 1, R: 5, B: 20 } },
+  { id: 'UFL', x: -1, y: -1, z: 1, stickers: { U: 2, F: 8, L: 17 } },
+  { id: 'UFR', x: 1, y: -1, z: 1, stickers: { U: 3, R: 4, F: 9 } },
+  { id: 'DFL', x: -1, y: 1, z: 1, stickers: { D: 12, F: 10, L: 19 } },
+  { id: 'DFR', x: 1, y: 1, z: 1, stickers: { D: 13, R: 6, F: 11 } },
+  { id: 'DBL', x: -1, y: 1, z: -1, stickers: { D: 14, L: 18, B: 23 } },
+  { id: 'DBR', x: 1, y: 1, z: -1, stickers: { D: 15, R: 7, B: 22 } },
+]
+
+const ALL_SIX_FACES: ReadonlyArray<Face> = ['U', 'D', 'F', 'B', 'R', 'L']
+
+const isCubieOnFace = (cubie: CubieSpec, face: Face): boolean =>
+  Match.value(face).pipe(
+    Match.when('U', () => cubie.y === -1),
+    Match.when('D', () => cubie.y === 1),
+    Match.when('R', () => cubie.x === 1),
+    Match.when('L', () => cubie.x === -1),
+    Match.when('F', () => cubie.z === 1),
+    Match.when('B', () => cubie.z === -1),
+    Match.exhaustive
+  )
+
+const moveTurnTransform = (move: Move): string => {
+  const face = moveFace(move)
+  const dir = moveDirection(move)
+  const mult = Match.value(dir).pipe(
+    Match.when('cw', () => 1),
+    Match.when('ccw', () => -1),
+    Match.when('double', () => 2),
+    Match.exhaustive
+  )
+  return Match.value(face).pipe(
+    Match.when('R', () => `rotateX(${90 * mult}deg)`),
+    Match.when('L', () => `rotateX(${-90 * mult}deg)`),
+    Match.when('U', () => `rotateY(${-90 * mult}deg)`),
+    Match.when('D', () => `rotateY(${90 * mult}deg)`),
+    Match.when('F', () => `rotateZ(${90 * mult}deg)`),
+    Match.when('B', () => `rotateZ(${-90 * mult}deg)`),
+    Match.exhaustive
+  )
+}
+
 const directionGlyph = (direction: 'cw' | 'ccw' | 'double'): string =>
   Match.value(direction).pipe(
     Match.when('cw', () => '↻'),
@@ -27,6 +79,42 @@ const directionGlyph = (direction: 'cw' | 'ccw' | 'double'): string =>
     Match.exhaustive
   )
 
+export interface TurnAnimation {
+  readonly move: Move
+  readonly beforeCube: CubeState
+  readonly seq: number
+}
+
+const renderCubie = <Msg>({
+  h,
+  cubie,
+  cube,
+  highlightFace,
+}: {
+  readonly h: Html.H<Msg>
+  readonly cubie: CubieSpec
+  readonly cube: CubeState
+  readonly highlightFace: Option.Option<Face>
+}) =>
+  h.div
+    .class('cubie')
+    .style({
+      transform: `translate3d(calc(${cubie.x} * var(--cubie-offset)), calc(${cubie.y} * var(--cubie-offset)), calc(${cubie.z} * var(--cubie-offset)))`,
+    })
+    .children(
+      ...Arr.map(ALL_SIX_FACES, (face) => {
+        const stickerIdx = cubie.stickers[face]
+        const isHighlighted = Option.isSome(highlightFace) && highlightFace.value === face
+        if (stickerIdx === undefined) {
+          return h.div.class(`cubie-face cubie-face--${face} cubie-face--inner`)
+        }
+        const color = stickerAt(cube, stickerIdx)
+        return h.div
+          .class(isHighlighted ? `cubie-face cubie-face--${face} cubie-face--active` : `cubie-face cubie-face--${face}`)
+          .children(h.div.class(`sticker sticker--${color}`).attr('data-sticker', `${face}${stickerIdx}:${color}`))
+      })
+    )
+
 export const renderCube3D = <Msg>({
   h,
   cube,
@@ -34,6 +122,7 @@ export const renderCube3D = <Msg>({
   rotY,
   dragging,
   activeMove,
+  turnAnim,
   showNet,
   onDragStart,
 }: {
@@ -43,10 +132,30 @@ export const renderCube3D = <Msg>({
   readonly rotY: number
   readonly dragging: boolean
   readonly activeMove: Option.Option<Move>
+  readonly turnAnim: Option.Option<TurnAnimation>
   readonly showNet: boolean
   readonly onDragStart: (coords: { readonly x: number; readonly y: number }) => Msg
 }) => {
-  const moveInfo = Option.map(activeMove, describeMove)
+  const displayCube = Option.match(turnAnim, {
+    onNone: () => cube,
+    onSome: (anim) => anim.beforeCube,
+  })
+  const bannerMove = Option.match(turnAnim, {
+    onNone: () => activeMove,
+    onSome: (anim) => Option.some(anim.move),
+  })
+  const moveInfo = Option.map(bannerMove, describeMove)
+  const highlightFace = Option.map(moveInfo, (info) => info.face)
+
+  const turningFace = Option.map(turnAnim, (anim) => moveFace(anim.move))
+  const staticCubies = Option.match(turningFace, {
+    onNone: () => CUBIES,
+    onSome: (face) => Arr.filter(CUBIES, (cubie) => !isCubieOnFace(cubie, face)),
+  })
+  const turningCubies = Option.match(turningFace, {
+    onNone: () => Arr.empty<CubieSpec>(),
+    onSome: (face) => Arr.filter(CUBIES, (cubie) => isCubieOnFace(cubie, face)),
+  })
 
   return h.div.class('cube-visual-wrap').children(
     h.div
@@ -65,25 +174,26 @@ export const renderCube3D = <Msg>({
           .class(dragging ? 'cube-scene cube-scene--dragging' : 'cube-scene')
           .style({ transform: `rotateX(${rotX}deg) rotateY(${rotY}deg)` })
           .children(
-            ...Arr.map(FACES, ({ face, offset }) => {
-              const isTurning = Option.isSome(moveInfo) && moveInfo.value.face === face
-              return h.div
-                .class(isTurning ? `cube-face cube-face--${face} cube-face--active` : `cube-face cube-face--${face}`)
-                .children(
-                  ...Arr.makeBy(4, (i) => {
-                    const color = stickerAt(cube, offset + i)
-                    return h.div.class(`sticker sticker--${color}`).attr('data-sticker', `${face}${i}:${color}`)
-                  }),
-                  isTurning && Option.isSome(moveInfo)
-                    ? h.div
-                        .class('face-arrow')
-                        .children(
-                          h.span
-                            .class('face-arrow-badge')
-                            .children(`${moveInfo.value.move} ${directionGlyph(moveInfo.value.direction)}`)
-                        )
-                    : undefined
-                )
+            ...Arr.map(staticCubies, (cubie) => renderCubie({ h, cubie, cube: displayCube, highlightFace })),
+            Option.match(turnAnim, {
+              onNone: () => undefined,
+              onSome: (anim) =>
+                h.div
+                  .key(`turn-${anim.seq}`)
+                  .class('cube-slice-pivot')
+                  .style({ '--turn-to': moveTurnTransform(anim.move) })
+                  .children(
+                    ...Arr.map(turningCubies, (cubie) => renderCubie({ h, cubie, cube: displayCube, highlightFace }))
+                  ),
+            }),
+            Option.match(moveInfo, {
+              onNone: () => undefined,
+              onSome: (info) =>
+                h.div
+                  .class(`cube-overlay-face cube-overlay-face--${info.face}`)
+                  .children(
+                    h.span.class('face-arrow-badge').children(`${info.move} ${directionGlyph(info.direction)}`)
+                  ),
             })
           )
       ),
