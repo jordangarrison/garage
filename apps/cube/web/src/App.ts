@@ -71,7 +71,27 @@ import { renderCube3D } from './components/Cube3D.js'
 
 const AppTab = Schema.Literals(['learn', 'coach', 'drills', 'timer'])
 
-const QUICK_MOVES: ReadonlyArray<Move> = ['R', "R'", 'R2', 'U', "U'", 'U2', 'F', "F'", 'F2', 'L', "L'", 'D']
+// All 18 WCA moves arranged in 3 rows of 6: Row 1 CW, Row 2 CCW (Shift), Row 3 180°
+const FACE_GRID_MOVES: ReadonlyArray<Move> = [
+  'R',
+  'U',
+  'F',
+  'L',
+  'D',
+  'B',
+  "R'",
+  "U'",
+  "F'",
+  "L'",
+  "D'",
+  "B'",
+  'R2',
+  'U2',
+  'F2',
+  'L2',
+  'D2',
+  'B2',
+]
 
 // Natural reading order across all 6 faces: Top (U), Front (F), Right (R), Back (B), Left (L), Bottom (D)
 const PAINT_ORDER: ReadonlyArray<number> = [
@@ -136,6 +156,7 @@ const Message = UiSchema.TaggedEnum({
   ScrambleCoach: {},
   ResetCoachCube: {},
   CoachApplyNextMove: {},
+  CoachUndoMove: {},
   CoachApplyFullStep: {},
   OpenPaintMode: {},
   ClosePaintMode: {},
@@ -190,6 +211,7 @@ const Model = Schema.Struct({
   lessonPlaying: Schema.Boolean,
   coachCube: CubeState,
   coachLastMove: Schema.NullOr(Move),
+  coachHistory: Schema.Array(Move),
   coachStep: CoachStep,
   coachCursor: Schema.Finite,
   paintMode: Schema.Boolean,
@@ -311,6 +333,7 @@ export const App = Html.component({
       lessonPlaying: false,
       coachCube: initialCoachCube,
       coachLastMove: null,
+      coachHistory: [],
       coachStep: getCoachStep(initialCoachCube),
       coachCursor: 0,
       paintMode: false,
@@ -466,6 +489,7 @@ export const App = Html.component({
       return $.evolve({
         coachCube: nextCube,
         coachLastMove: move,
+        coachHistory: [...$.model.coachHistory, move],
         coachStep: getCoachStep(nextCube),
         coachCursor: 0,
         turnSeq: seq,
@@ -479,6 +503,7 @@ export const App = Html.component({
       return $.evolve({
         coachCube: nextCube,
         coachLastMove: null,
+        coachHistory: [],
         coachStep: getCoachStep(nextCube),
         coachCursor: 0,
         turnAnim: null,
@@ -489,6 +514,7 @@ export const App = Html.component({
       $.evolve({
         coachCube: SOLVED_CUBE,
         coachLastMove: null,
+        coachHistory: [],
         coachStep: getCoachStep(SOLVED_CUBE),
         coachCursor: 0,
         turnAnim: null,
@@ -506,10 +532,40 @@ export const App = Html.component({
       return $.evolve({
         coachCube: nextCube,
         coachLastMove: move,
+        coachHistory: [...$.model.coachHistory, move],
         coachStep: finishedStep ? getCoachStep(nextCube) : step,
         coachCursor: finishedStep ? 0 : nextCursor,
         turnSeq: seq,
         turnAnim: { move, beforeCube: $.model.coachCube, seq },
+      })
+    },
+    CoachUndoMove: ($) => {
+      const last = Arr.last($.model.coachHistory)
+      if (Option.isNone(last)) {
+        return $.model
+      }
+      const inv = invertMove(last.value)
+      const nextCube = applyMove($.model.coachCube, inv)
+      const nextHistory = Arr.dropRight($.model.coachHistory, 1)
+      const seq = $.model.turnSeq + 1
+      if ($.model.coachCursor > 0) {
+        return $.evolve({
+          coachCube: nextCube,
+          coachLastMove: inv,
+          coachHistory: nextHistory,
+          coachCursor: $.model.coachCursor - 1,
+          turnSeq: seq,
+          turnAnim: { move: inv, beforeCube: $.model.coachCube, seq },
+        })
+      }
+      return $.evolve({
+        coachCube: nextCube,
+        coachLastMove: inv,
+        coachHistory: nextHistory,
+        coachStep: getCoachStep(nextCube),
+        coachCursor: 0,
+        turnSeq: seq,
+        turnAnim: { move: inv, beforeCube: $.model.coachCube, seq },
       })
     },
     CoachApplyFullStep: ($) => {
@@ -522,6 +578,7 @@ export const App = Html.component({
       return $.evolve({
         coachCube: nextCube,
         coachLastMove: last,
+        coachHistory: [...$.model.coachHistory, ...remaining],
         coachStep: getCoachStep(nextCube),
         coachCursor: 0,
         turnAnim: null,
@@ -604,6 +661,7 @@ export const App = Html.component({
       return $.evolve({
         coachCube: full.value,
         coachLastMove: null,
+        coachHistory: [],
         coachStep: getCoachStep(full.value),
         coachCursor: 0,
         paintMode: false,
@@ -849,34 +907,38 @@ export const App = Html.component({
                   { key: 'o', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'O' }) },
                   { key: 'b', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'B' }) },
                   { key: 'r', mod: false, shift: false, message: Message.PaintColorAtCursor({ color: 'R' }) },
-                  { key: 'w', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'W' }) },
-                  { key: 'y', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'Y' }) },
-                  { key: 'g', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'G' }) },
-                  { key: 'o', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'O' }) },
-                  { key: 'b', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'B' }) },
-                  { key: 'r', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'R' }) },
+                  { key: 'W', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'W' }) },
+                  { key: 'Y', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'Y' }) },
+                  { key: 'G', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'G' }) },
+                  { key: 'O', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'O' }) },
+                  { key: 'B', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'B' }) },
+                  { key: 'R', mod: false, shift: true, message: Message.PaintFillCurrentFace({ color: 'R' }) },
                   { key: 'Backspace', mod: false, shift: false, message: Message.PaintStepBack() },
                   { key: 'Enter', mod: false, shift: false, message: Message.PaintApplyToCoach() },
                   { key: 'Escape', mod: false, shift: false, message: Message.ClosePaintMode() },
                 ]
               : [
                   { key: ' ', mod: false, shift: false, message: Message.CoachApplyNextMove() },
+                  { key: '.', mod: false, shift: false, message: Message.CoachApplyNextMove() },
+                  { key: 'j', mod: false, shift: false, message: Message.CoachApplyNextMove() },
+                  { key: ',', mod: false, shift: false, message: Message.CoachUndoMove() },
+                  { key: 'k', mod: false, shift: false, message: Message.CoachUndoMove() },
                   { key: 'Enter', mod: false, shift: false, message: Message.CoachApplyFullStep() },
                   { key: 's', mod: false, shift: false, message: Message.ScrambleCoach() },
                   { key: 'm', mod: false, shift: false, message: Message.OpenPaintMode() },
                   { key: 'Backspace', mod: false, shift: false, message: Message.ResetCoachCube() },
                   { key: 'r', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'R' }) },
-                  { key: 'r', mod: false, shift: true, message: Message.ApplyManualMove({ move: "R'" }) },
+                  { key: 'R', mod: false, shift: true, message: Message.ApplyManualMove({ move: "R'" }) },
                   { key: 'u', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'U' }) },
-                  { key: 'u', mod: false, shift: true, message: Message.ApplyManualMove({ move: "U'" }) },
+                  { key: 'U', mod: false, shift: true, message: Message.ApplyManualMove({ move: "U'" }) },
                   { key: 'f', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'F' }) },
-                  { key: 'f', mod: false, shift: true, message: Message.ApplyManualMove({ move: "F'" }) },
+                  { key: 'F', mod: false, shift: true, message: Message.ApplyManualMove({ move: "F'" }) },
                   { key: 'l', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'L' }) },
-                  { key: 'l', mod: false, shift: true, message: Message.ApplyManualMove({ move: "L'" }) },
+                  { key: 'L', mod: false, shift: true, message: Message.ApplyManualMove({ move: "L'" }) },
                   { key: 'd', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'D' }) },
-                  { key: 'd', mod: false, shift: true, message: Message.ApplyManualMove({ move: "D'" }) },
+                  { key: 'D', mod: false, shift: true, message: Message.ApplyManualMove({ move: "D'" }) },
                   { key: 'b', mod: false, shift: false, message: Message.ApplyManualMove({ move: 'B' }) },
-                  { key: 'b', mod: false, shift: true, message: Message.ApplyManualMove({ move: "B'" }) },
+                  { key: 'B', mod: false, shift: true, message: Message.ApplyManualMove({ move: "B'" }) },
                 ]
           ),
           Match.when('drills', () => [
@@ -884,17 +946,17 @@ export const App = Html.component({
             { key: ']', mod: false, shift: false, message: Message.StepDrillBy({ delta: 1 }) },
             { key: 'Backspace', mod: false, shift: false, message: Message.ResetDrill() },
             { key: 'r', mod: false, shift: false, message: Message.DrillInputMove({ move: 'R' }) },
-            { key: 'r', mod: false, shift: true, message: Message.DrillInputMove({ move: "R'" }) },
+            { key: 'R', mod: false, shift: true, message: Message.DrillInputMove({ move: "R'" }) },
             { key: 'u', mod: false, shift: false, message: Message.DrillInputMove({ move: 'U' }) },
-            { key: 'u', mod: false, shift: true, message: Message.DrillInputMove({ move: "U'" }) },
+            { key: 'U', mod: false, shift: true, message: Message.DrillInputMove({ move: "U'" }) },
             { key: 'f', mod: false, shift: false, message: Message.DrillInputMove({ move: 'F' }) },
-            { key: 'f', mod: false, shift: true, message: Message.DrillInputMove({ move: "F'" }) },
+            { key: 'F', mod: false, shift: true, message: Message.DrillInputMove({ move: "F'" }) },
             { key: 'l', mod: false, shift: false, message: Message.DrillInputMove({ move: 'L' }) },
-            { key: 'l', mod: false, shift: true, message: Message.DrillInputMove({ move: "L'" }) },
+            { key: 'L', mod: false, shift: true, message: Message.DrillInputMove({ move: "L'" }) },
             { key: 'd', mod: false, shift: false, message: Message.DrillInputMove({ move: 'D' }) },
-            { key: 'd', mod: false, shift: true, message: Message.DrillInputMove({ move: "D'" }) },
+            { key: 'D', mod: false, shift: true, message: Message.DrillInputMove({ move: "D'" }) },
             { key: 'b', mod: false, shift: false, message: Message.DrillInputMove({ move: 'B' }) },
-            { key: 'b', mod: false, shift: true, message: Message.DrillInputMove({ move: "B'" }) },
+            { key: 'B', mod: false, shift: true, message: Message.DrillInputMove({ move: "B'" }) },
           ]),
           Match.when('timer', () => [
             { key: ' ', mod: false, shift: false, message: Message.TimerToggle() },
@@ -1478,31 +1540,39 @@ export const App = Html.component({
                     )
                   )
                 : undefined,
-              !isCubeSolved(model.coachCube)
-                ? h.div.class('row').children(
-                    h.button
+              h.div.class('row').children(
+                h.button
+                  .class('btn')
+                  .attr('type', 'button')
+                  .prop('disabled', model.coachHistory.length === 0)
+                  .on('click', () => Message.CoachUndoMove())
+                  .children('Undo (,)'),
+                !isCubeSolved(model.coachCube)
+                  ? h.button
                       .class('btn btn--primary')
                       .attr('type', 'button')
                       .on('click', () => Message.CoachApplyNextMove())
-                      .children('Apply Next Move'),
-                    h.button
+                      .children('Apply Next Move (.)')
+                  : undefined,
+                !isCubeSolved(model.coachCube)
+                  ? h.button
                       .class('btn')
                       .attr('type', 'button')
                       .on('click', () => Message.CoachApplyFullStep())
                       .children('Apply Full Step')
-                  )
-                : undefined,
+                  : undefined
+              ),
               h.div.children(
                 h.div
                   .class('muted')
                   .style({ marginBottom: '6px' })
-                  .children('Manual turns (or press R, U, F, L, D, B; hold Shift for prime):'),
+                  .children('Turn any face (or press R U F L D B; Shift + key or Shift + click to invert):'),
                 h.div.class('move-pad').children(
-                  ...Arr.map(QUICK_MOVES, (move) =>
+                  ...Arr.map(FACE_GRID_MOVES, (move) =>
                     h.button
                       .class('btn btn--mono')
                       .attr('type', 'button')
-                      .on('click', () => Message.ApplyManualMove({ move }))
+                      .on('click', ({ shift }) => Message.ApplyManualMove({ move: shift ? invertMove(move) : move }))
                       .children(move)
                   )
                 )
@@ -1563,11 +1633,11 @@ export const App = Html.component({
                     .children('Clean rep! Keep going to build muscle memory.')
                 : undefined,
               h.div.class('move-pad').children(
-                ...Arr.map(QUICK_MOVES, (move) =>
+                ...Arr.map(FACE_GRID_MOVES, (move) =>
                   h.button
                     .class('btn btn--mono')
                     .attr('type', 'button')
-                    .on('click', () => Message.DrillInputMove({ move }))
+                    .on('click', ({ shift }) => Message.DrillInputMove({ move: shift ? invertMove(move) : move }))
                     .children(move)
                 )
               )

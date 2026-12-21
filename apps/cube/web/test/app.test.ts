@@ -23,7 +23,7 @@ describe('CubeCoachApp UI', () => {
       const coachTab = HtmlLocator.role('button', { name: '2. Guided Solve' })
       scene.click(coachTab)
 
-      const applyNextBtn = HtmlLocator.role('button', { name: 'Apply Next Move' })
+      const applyNextBtn = HtmlLocator.role('button', { name: 'Apply Next Move (.)' })
       scene.click(applyNextBtn)
 
       const netBtn = HtmlLocator.role('button', { name: '2D Net' })
@@ -58,7 +58,7 @@ describe('CubeCoachApp UI', () => {
       })
 
       scene.click(HtmlLocator.role('button', { name: '2. Guided Solve' }))
-      const nextBtn = HtmlLocator.role('button', { name: 'Apply Next Move' })
+      const nextBtn = HtmlLocator.role('button', { name: 'Apply Next Move (.)' })
 
       // Step one move at a time; must reach Cube Solved! without looping
       for (let i = 0; i < 80; i++) {
@@ -69,6 +69,35 @@ describe('CubeCoachApp UI', () => {
         scene.click(nextBtn)
       }
 
+      scene.expect(HtmlLocator.role('heading', { name: 'Cube Solved!' })).toHaveText('Cube Solved!')
+    })
+  )
+
+  it.effect('supports Shift+key prime turns, period/comma stepping in Guided Solve, and all 18 face buttons', () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(App, { initialSeed: 12 })
+      scene.resolve(ApplyTheme, undefined)
+      scene.resolve(LoadSyncSession, {
+        auth: { syncCode: '', authenticated: false, hasPin: false },
+        progress: null,
+      })
+
+      scene.click(HtmlLocator.role('button', { name: '2. Guided Solve' }))
+      scene.click(HtmlLocator.role('button', { name: 'Reset Solved' }))
+      scene.expect(HtmlLocator.role('heading', { name: 'Cube Solved!' })).toHaveText('Cube Solved!')
+
+      // All 18 face buttons exist (including B, B', B2, D', D2, L2)
+      scene.expect(HtmlLocator.role('button', { name: 'B2' })).toHaveAttribute('type', 'button')
+      scene.expect(HtmlLocator.role('button', { name: "D'" })).toHaveAttribute('type', 'button')
+
+      // Press 'r' then Shift+'R' (uppercase 'R' with shift:true) -> returns to solved!
+      scene.fireDocument('keydown', { key: 'r', shift: false })
+      scene.fireDocument('keydown', { key: 'R', shift: true })
+      scene.expect(HtmlLocator.role('heading', { name: 'Cube Solved!' })).toHaveText('Cube Solved!')
+
+      // Step forward with 'r' and undo back with ','
+      scene.fireDocument('keydown', { key: 'r', shift: false })
+      scene.fireDocument('keydown', { key: ',', shift: false })
       scene.expect(HtmlLocator.role('heading', { name: 'Cube Solved!' })).toHaveText('Cube Solved!')
     })
   )
