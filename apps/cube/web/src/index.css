@@ -428,6 +428,102 @@ body,
   animation: target-pulse 1s ease-in-out infinite;
 }
 
+@keyframes cue-pulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 3px #06b6d4, 0 0 0 2px rgba(6, 182, 212, 0.55);
+  }
+  50% {
+    box-shadow: inset 0 0 0 4px #22d3ee, 0 0 12px rgba(34, 211, 238, 0.85);
+  }
+}
+
+.sticker--cue {
+  animation: cue-pulse 1.5s ease-in-out infinite;
+}
+
+.coach-teach-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.coach-insight,
+.coach-strategy {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+.coach-strategy {
+  border-left: 3px solid var(--accent);
+}
+
+.coach-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.coach-kicker {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.pattern-badge {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--accent);
+}
+
+.cue-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: #06b6d4;
+  font-weight: 600;
+}
+
+.cue-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #06b6d4;
+}
+
+.protect-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ok-text);
+}
+
+.seq-divider {
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
 .paint-palette {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

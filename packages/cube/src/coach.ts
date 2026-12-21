@@ -19,8 +19,36 @@ import type { CubeState, StickerColor } from './cube.js'
 export const CoachStage = Schema.Literals(['white-layer', 'yellow-face', 'final-corners', 'solved'])
 export type CoachStage = typeof CoachStage.Type
 
+export const CoachPatternId = Schema.Literals([
+  'white-anchor',
+  'white-facing-side-r',
+  'white-facing-side-f',
+  'white-facing-up',
+  'white-trapped-bottom',
+  'oll-sune',
+  'oll-antisune',
+  'oll-h',
+  'oll-pi',
+  'oll-u',
+  'oll-t',
+  'oll-l',
+  'pll-auf',
+  'pll-adjacent',
+  'pll-diagonal',
+  'solved',
+])
+export type CoachPatternId = typeof CoachPatternId.Type
+
 export const CoachStep = Schema.Struct({
   stage: CoachStage,
+  patternId: CoachPatternId,
+  patternName: Schema.String,
+  whatISee: Schema.String,
+  algorithmName: Schema.String,
+  whyThisWorks: Schema.String,
+  protects: Schema.String,
+  setupMoveCount: Schema.Finite,
+  highlightIndices: Schema.Array(Schema.Finite),
   title: Schema.String,
   explanation: Schema.String,
   tip: Schema.String,
@@ -48,17 +76,29 @@ export const T_PERM_MOVES: ReadonlyArray<Move> = [
 
 const U_AUF_OPTIONS: ReadonlyArray<ReadonlyArray<Move>> = [[], ['U'], ["U'"], ['U2']]
 
+const TOP_LAYER_INDICES: ReadonlyArray<number> = [0, 1, 2, 3, 4, 5, 8, 9, 16, 17, 20, 21]
+
+const CORNER_INDICES: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 16, 21], // UBL
+  [1, 20, 5], // UBR
+  [2, 8, 17], // UFL
+  [3, 4, 9], // UFR
+  [12, 19, 10], // DFL
+  [13, 11, 6], // DFR
+  [14, 23, 18], // DBL
+  [15, 7, 22], // DBR
+]
+
+const HEADLIGHT_PAIRS: ReadonlyArray<readonly [number, number]> = [
+  [8, 9], // F
+  [4, 5], // R
+  [20, 21], // B
+  [16, 17], // L
+]
+
 const yellowTopCount = (state: CubeState): number =>
   (state[0] === 'Y' ? 1 : 0) + (state[1] === 'Y' ? 1 : 0) + (state[2] === 'Y' ? 1 : 0) + (state[3] === 'Y' ? 1 : 0)
 
-/**
- * Checks if a specific bottom corner matches the anchor bottom corner's expected side colors.
- * Bottom corners in clockwise order around D (looking from top):
- * - DBL: D[2]=14, B[3]=23, L[2]=18
- * - DFL: D[0]=12, L[3]=19, F[2]=10
- * - DFR: D[1]=13, F[3]=11, R[2]=6
- * - DBR: D[3]=15, R[3]=7,  B[2]=22
- */
 const NEXT_SIDE_CW: Record<StickerColor, StickerColor> = {
   G: 'R',
   R: 'B',
@@ -129,20 +169,16 @@ const WHITE_SEARCH_MOVES: ReadonlyArray<Move> = [
 ]
 
 const CLASSIC_INSERTS: ReadonlyArray<ReadonlyArray<Move>> = [
-  // DFR slot (right-hand triggers)
   ['R', 'U', "R'"],
   ['U', 'R', "U'", "R'"],
   ['R', 'U2', "R'", "U'", 'R', 'U', "R'"],
   ['R', 'U', "R'", "U'", 'R', 'U', "R'"],
-  // DFL slot (left-hand triggers)
   ["L'", "U'", 'L'],
   ["U'", "L'", 'U', 'L'],
   ["L'", 'U2', 'L', 'U', "L'", "U'", 'L'],
-  // DBR slot
   ["R'", "U'", 'R'],
   ["U'", "R'", 'U', 'R'],
   ["R'", 'U2', 'R', 'U', "R'", "U'", 'R'],
-  // DBL slot
   ['L', 'U', "L'"],
   ['U', 'L', "U'", "L'"],
   ['L', 'U2', "L'", "U'", 'L', 'U', "L'"],
@@ -152,7 +188,6 @@ const findWhiteImprovement = (state: CubeState): ReadonlyArray<Move> => {
   const { targets, solved } = bestWhiteTargets(state)
   const goalCount = solved + 1
 
-  // 1. Try classic beginner corner insertions for any open bottom slot.
   for (const auf of U_AUF_OPTIONS) {
     const pre = applyMoves(state, auf)
     for (const insert of CLASSIC_INSERTS) {
@@ -163,7 +198,6 @@ const findWhiteImprovement = (state: CubeState): ReadonlyArray<Move> => {
     }
   }
 
-  // 2. Fast pruned BFS (max depth 4, skipping consecutive same-face turns).
   interface Node {
     readonly state: CubeState
     readonly path: ReadonlyArray<Move>
@@ -201,7 +235,6 @@ const findWhiteImprovement = (state: CubeState): ReadonlyArray<Move> => {
     }
   }
 
-  // 3. If the remaining white corner is trapped twisted in a bottom slot, pop it to U first.
   const popMoves: ReadonlyArray<ReadonlyArray<Move>> = [
     ['R', 'U', "R'"],
     ["L'", "U'", 'L'],
@@ -217,19 +250,153 @@ const findWhiteImprovement = (state: CubeState): ReadonlyArray<Move> => {
   return ['R', 'U', "R'"]
 }
 
+const findMovingWhiteCorner = (
+  state: CubeState,
+  after: CubeState
+): Option.Option<readonly [number, number, number]> => {
+  // Prefer a white corner on the top layer whose position changes after applying moves.
+  const topCorner = Arr.findFirst(CORNER_INDICES, ([a, b, c]) => {
+    const hasWhite = state[a] === 'W' || state[b] === 'W' || state[c] === 'W'
+    const isTop = a < 4
+    const changed = state[a] !== after[a] || state[b] !== after[b] || state[c] !== after[c]
+    return hasWhite && isTop && changed
+  })
+  if (Option.isSome(topCorner)) {
+    return topCorner
+  }
+  return Arr.findFirst(CORNER_INDICES, ([a, b, c]) => {
+    const hasWhite = state[a] === 'W' || state[b] === 'W' || state[c] === 'W'
+    const changed = state[a] !== after[a] || state[b] !== after[b] || state[c] !== after[c]
+    return hasWhite && changed
+  })
+}
+
+const whiteLayerStep = (state: CubeState): CoachStep => {
+  const { solved } = bestWhiteTargets(state)
+  const moves = findWhiteImprovement(state)
+  const after = applyMoves(state, moves)
+  const movingCorner = findMovingWhiteCorner(state, after)
+  const highlightIndices = Option.match(movingCorner, {
+    onNone: () => Arr.empty<number>(),
+    onSome: ([a, b, c]) => [a, b, c],
+  })
+  const firstMove = Arr.head(moves)
+  const setupMoveCount = Option.isSome(firstMove) && moveFace(firstMove.value) === 'U' && moves.length > 1 ? 1 : 0
+
+  if (solved === 0) {
+    return {
+      stage: 'white-layer',
+      patternId: 'white-anchor',
+      patternName: 'First White Corner',
+      whatISee:
+        'No white corner is locked on the bottom yet. We place one white corner first to anchor the color ring.',
+      algorithmName: 'Anchor White Corner',
+      whyThisWorks: 'Sets your first bottom white corner so the other 3 white corners can match its side colors.',
+      protects: 'Nothing to protect yet — free to place.',
+      setupMoveCount,
+      highlightIndices,
+      title: 'Step 1: White Layer (0/4 corners placed)',
+      explanation: 'Place your first white corner on the bottom face to start the bottom layer.',
+      tip: 'Keep White on the bottom (D). Every remaining white corner will match the side colors of this first corner.',
+      moves,
+    }
+  }
+
+  const cornerInfo = Option.match(movingCorner, {
+    onNone: () => ({
+      patternId: 'white-trapped-bottom' as const,
+      patternName: 'Place White Corner',
+      whatISee: 'Your next white corner needs to move into its matching bottom slot.',
+      algorithmName: 'Corner Insert',
+      whyThisWorks: 'Moves the white corner into its bottom slot with matching side colors.',
+      protects: 'Already-placed white corners stay locked.',
+    }),
+    onSome: ([a, b, c]) => {
+      if (a >= 12) {
+        return {
+          patternId: 'white-trapped-bottom' as const,
+          patternName: 'Trapped in Bottom',
+          whatISee: 'Your next white corner is stuck in the bottom layer (wrong slot or twisted).',
+          algorithmName: 'Pop to Top',
+          whyThisWorks: 'Lifts the trapped white corner up to the top layer so we can aim and insert it cleanly.',
+          protects: 'Other solved white corners stay untouched.',
+        }
+      }
+      if (state[a] === 'W') {
+        return {
+          patternId: 'white-facing-up' as const,
+          patternName: 'White Facing Up',
+          whatISee: 'A white corner sits on the top layer with White pointing straight up.',
+          algorithmName: 'Flip & Insert',
+          whyThisWorks: 'Turns the corner sideways first, then drops White onto the bottom with matching side colors.',
+          protects: 'Already-placed white corners stay locked.',
+        }
+      }
+      const whiteIdx = state[b] === 'W' ? b : c
+      const onLeftOrRight = (whiteIdx >= 4 && whiteIdx <= 7) || (whiteIdx >= 16 && whiteIdx <= 19)
+      if (onLeftOrRight) {
+        return {
+          patternId: 'white-facing-side-r' as const,
+          patternName: 'White Facing Side',
+          whatISee: 'A white corner sits on the top layer with White facing the left or right side.',
+          algorithmName: 'Corner Insert',
+          whyThisWorks: 'Drops this white corner straight into its bottom slot with matching side colors.',
+          protects: 'Already-placed white corners stay locked.',
+        }
+      }
+      return {
+        patternId: 'white-facing-side-f' as const,
+        patternName: 'White Facing Front/Back',
+        whatISee: 'A white corner sits on the top layer with White facing front or back.',
+        algorithmName: 'Corner Insert',
+        whyThisWorks: 'Swings the white corner into its bottom slot while lining up its side colors.',
+        protects: 'Already-placed white corners stay locked.',
+      }
+    },
+  })
+
+  return {
+    stage: 'white-layer',
+    ...cornerInfo,
+    setupMoveCount,
+    highlightIndices,
+    title: `Step 1: White Layer (${solved}/4 corners placed)`,
+    explanation: cornerInfo.whatISee,
+    tip: cornerInfo.whyThisWorks,
+    moves,
+  }
+}
+
+const topYellowIndices = (state: CubeState): ReadonlyArray<number> =>
+  Arr.filter(TOP_LAYER_INDICES, (index) => state[index] === 'Y')
+
 const yellowFaceStep = (state: CubeState): CoachStep => {
   const count = yellowTopCount(state)
+  const highlightIndices = topYellowIndices(state)
 
   if (count === 1) {
     for (const auf of U_AUF_OPTIONS) {
       const aligned = applyMoves(state, auf)
       if (aligned[2] === 'Y') {
+        const isSune = aligned[9] === 'Y'
         const moves = [...auf, ...SUNE_MOVES]
         return {
           stage: 'yellow-face',
-          title: 'Yellow Face: Sune (1 yellow on top)',
+          patternId: isSune ? 'oll-sune' : 'oll-antisune',
+          patternName: isSune ? 'Sune (1 Yellow)' : 'Anti-Sune (1 Yellow)',
+          whatISee: isSune
+            ? '1 yellow on top, and the front-right yellow faces you. Hold the top yellow in front-left so Sune finishes Yellow in one shot.'
+            : '1 yellow on top, and the front-right yellow faces right (mirror of Sune). Hold the top yellow in front-left — 1 Sune turns this into Sune.',
+          algorithmName: 'Sune',
+          whyThisWorks: isSune
+            ? 'Twists the 3 non-yellow top corners at once to finish the Yellow face.'
+            : 'Twists those 3 corners into the Sune pattern so one more Sune finishes Yellow.',
+          protects: 'Keeps your entire White bottom layer intact.',
+          setupMoveCount: auf.length,
+          highlightIndices,
+          title: isSune ? 'Yellow Face: Sune (1 yellow on top)' : 'Yellow Face: Anti-Sune (1 yellow on top)',
           explanation: 'Put the single yellow sticker in the front-left corner of the top face, then run Sune.',
-          tip: "Sune is R U R' U R U2 R'. If top is not all yellow yet, one more Sune finishes it.",
+          tip: "Sune is R U R' U R U2 R'. You only need this one algorithm for all 7 Yellow Face cases.",
           moves,
         }
       }
@@ -240,12 +407,23 @@ const yellowFaceStep = (state: CubeState): CoachStep => {
     for (const auf of U_AUF_OPTIONS) {
       const aligned = applyMoves(state, auf)
       if (aligned[17] === 'Y') {
+        const isH = aligned[16] === 'Y' && aligned[4] === 'Y' && aligned[5] === 'Y'
         const moves = [...auf, ...SUNE_MOVES]
         return {
           stage: 'yellow-face',
-          title: 'Yellow Face: Setup Sune (0 yellow on top)',
+          patternId: isH ? 'oll-h' : 'oll-pi',
+          patternName: isH ? 'H · Double Headlights (0 Yellow)' : 'Pi · Headlights + Split (0 Yellow)',
+          whatISee: isH
+            ? '0 yellow on top, with 2 pairs of yellow headlights on opposite sides. Put yellow on the front-left side (L) so Sune brings yellows onto top.'
+            : '0 yellow on top: 1 pair of yellow headlights and 2 yellows pointing outward. Aim a yellow onto the front-left side (L), then run Sune.',
+          algorithmName: 'Sune',
+          whyThisWorks: 'Cycles the top yellow stickers closer to Sune without needing a second algorithm.',
+          protects: 'Keeps your entire White bottom layer intact.',
+          setupMoveCount: auf.length,
+          highlightIndices,
+          title: isH ? 'Yellow Face: H Pattern (0 yellow on top)' : 'Yellow Face: Pi Pattern (0 yellow on top)',
           explanation: 'Turn U until a yellow sticker points left on the front-left corner, then run Sune.',
-          tip: 'Running Sune from 0 yellow stickers turns it into a 1-yellow or 2-yellow case.',
+          tip: 'Running Sune from 0 yellow stickers converts it into a 1-yellow or 2-yellow case.',
           moves,
         }
       }
@@ -255,10 +433,31 @@ const yellowFaceStep = (state: CubeState): CoachStep => {
   for (const auf of U_AUF_OPTIONS) {
     const aligned = applyMoves(state, auf)
     if (aligned[8] === 'Y') {
+      const isBowtie = (aligned[0] === 'Y' && aligned[3] === 'Y') || (aligned[1] === 'Y' && aligned[2] === 'Y')
+      const isU = !isBowtie && aligned[9] === 'Y'
+      const patternId = isBowtie ? 'oll-l' : isU ? 'oll-u' : 'oll-t'
+      const patternName = isBowtie
+        ? 'L · Bowtie (2 Yellow)'
+        : isU
+          ? 'U · Headlights (2 Yellow)'
+          : 'T · Chameleon (2 Yellow)'
+      const whatISee = isBowtie
+        ? '2 diagonal yellow stickers on top (bowtie shape). Aim the front-left yellow at you so Sune turns this into a 1-yellow case.'
+        : isU
+          ? '2 yellow stickers side-by-side on top, with yellow headlights facing you. Aim the front-left yellow at you, then run Sune.'
+          : '2 yellow stickers side-by-side on top, with the other 2 pointing away from each other. Aim the front-left yellow at you, then run Sune.'
       const moves = [...auf, ...SUNE_MOVES]
       return {
         stage: 'yellow-face',
-        title: 'Yellow Face: Setup Sune (2 yellow on top)',
+        patternId,
+        patternName,
+        whatISee,
+        algorithmName: 'Sune',
+        whyThisWorks: 'Cycles the top yellows into a 1-yellow Sune case without learning extra algorithms.',
+        protects: 'Keeps your entire White bottom layer intact.',
+        setupMoveCount: auf.length,
+        highlightIndices,
+        title: `Yellow Face: ${patternName}`,
         explanation: 'Turn U until a yellow sticker faces you on the front-left corner, then run Sune.',
         tip: 'Keep White on the bottom the whole time. You only need Sune to finish the yellow face.',
         moves,
@@ -268,6 +467,14 @@ const yellowFaceStep = (state: CubeState): CoachStep => {
 
   return {
     stage: 'yellow-face',
+    patternId: 'oll-sune',
+    patternName: 'Yellow OLL',
+    whatISee: 'Yellow stickers need one more Sune cycle to face up.',
+    algorithmName: 'Sune',
+    whyThisWorks: 'Twists the top corners toward all-Yellow.',
+    protects: 'Keeps your entire White bottom layer intact.',
+    setupMoveCount: 0,
+    highlightIndices,
     title: 'Yellow Face: Apply Sune',
     explanation: "Run Sune (R U R' U R U2 R') to cycle the top yellow stickers.",
     tip: 'Watch how the front-left corner stays anchored while the other three twist.',
@@ -277,12 +484,27 @@ const yellowFaceStep = (state: CubeState): CoachStep => {
 
 const hasLeftHeadlights = (state: CubeState): boolean => stickerAt(state, 16) === stickerAt(state, 17)
 
+const findHeadlightIndices = (state: CubeState): ReadonlyArray<number> => {
+  const pair = Arr.findFirst(HEADLIGHT_PAIRS, ([a, b]) => stickerAt(state, a) === stickerAt(state, b))
+  return Option.match(pair, {
+    onNone: () => Arr.empty<number>(),
+    onSome: ([a, b]) => [a, b],
+  })
+}
+
 const finalCornersStep = (state: CubeState): CoachStep => {
-  // Check if a simple U turn finishes the cube.
   for (const auf of U_AUF_OPTIONS) {
     if (auf.length > 0 && isCubeSolved(applyMoves(state, auf))) {
       return {
         stage: 'final-corners',
+        patternId: 'pll-auf',
+        patternName: 'Final Alignment (AUF)',
+        whatISee: 'All 4 top corners are already in the right order. Turn the top face to match the bottom colors.',
+        algorithmName: 'Top Turn (AUF)',
+        whyThisWorks: 'Lines up the solved top ring with the matching bottom colors.',
+        protects: 'Every corner stays in its solved order.',
+        setupMoveCount: 0,
+        highlightIndices: [],
         title: 'Final Alignment (AUF)',
         explanation: 'All top corners are in the right order — just turn the top face to match the bottom layer.',
         tip: 'You solved it! Turn U to line up the matching side colors.',
@@ -291,7 +513,6 @@ const finalCornersStep = (state: CubeState): CoachStep => {
     }
   }
 
-  // Look for headlights (two matching adjacent top-layer stickers on one side) and place them on Left (L).
   for (const auf of U_AUF_OPTIONS) {
     const aligned = applyMoves(state, auf)
     if (hasLeftHeadlights(aligned)) {
@@ -300,6 +521,15 @@ const finalCornersStep = (state: CubeState): CoachStep => {
       const extra = Option.getOrElse(finishAuf, () => [])
       return {
         stage: 'final-corners',
+        patternId: 'pll-adjacent',
+        patternName: 'Headlights (Adjacent Swap)',
+        whatISee:
+          'Found headlights: 2 matching side stickers on one top edge. Put headlights on the Left so T-Perm swaps only the 2 right corners.',
+        algorithmName: 'T-Perm',
+        whyThisWorks: 'Swaps the front-right and back-right top corners into their home spots.',
+        protects: 'Keeps the Left headlights, Yellow top, and White bottom solved.',
+        setupMoveCount: auf.length,
+        highlightIndices: findHeadlightIndices(state),
         title: 'Final Corners: Adjacent Swap (Headlights on Left)',
         explanation:
           'Put the matching pair of top side stickers (headlights) on the Left face, then swap the two right corners with T-Perm.',
@@ -309,9 +539,17 @@ const finalCornersStep = (state: CubeState): CoachStep => {
     }
   }
 
-  // Diagonal swap: no headlights yet. One T-Perm creates headlights!
   return {
     stage: 'final-corners',
+    patternId: 'pll-diagonal',
+    patternName: 'No Headlights (Diagonal Swap)',
+    whatISee:
+      'No matching side pair on top — 2 opposite corners need a diagonal swap. Run T-Perm once from any angle to create headlights.',
+    algorithmName: 'T-Perm',
+    whyThisWorks: 'Swaps 2 adjacent corners, which guarantees a pair of headlights appears next.',
+    protects: 'Keeps both Yellow top and White bottom faces solved.',
+    setupMoveCount: 0,
+    highlightIndices: [],
     title: 'Final Corners: Diagonal Swap (Create Headlights)',
     explanation: 'No two adjacent top corners match yet. Run T-Perm once from any angle to create a matching pair.',
     tip: 'After this T-Perm, look for two matching stickers on the same side — those are your headlights.',
@@ -323,6 +561,14 @@ export const getCoachStep = (state: CubeState): CoachStep => {
   if (isCubeSolved(state)) {
     return {
       stage: 'solved',
+      patternId: 'solved',
+      patternName: 'Solved',
+      whatISee: 'Every face is a single solid color.',
+      algorithmName: 'Complete',
+      whyThisWorks: 'All 8 corners are in their home positions and oriented.',
+      protects: 'All 6 faces solved.',
+      setupMoveCount: 0,
+      highlightIndices: [],
       title: 'Cube Solved!',
       explanation: 'Every face is a single solid color. Great work!',
       tip: 'Scramble again or try the Timer tab to build speed.',
@@ -331,16 +577,7 @@ export const getCoachStep = (state: CubeState): CoachStep => {
   }
 
   if (!isWhiteLayerSolved(state)) {
-    const { solved } = bestWhiteTargets(state)
-    const moves = findWhiteImprovement(state)
-    return {
-      stage: 'white-layer',
-      title: `Step 1: White Layer (${solved}/4 corners placed)`,
-      explanation:
-        'Place each white corner on the bottom face so its two side colors match the neighboring bottom corners.',
-      tip: 'Keep White on the bottom (D). Place a white corner above its slot in UFR and use right-hand triggers.',
-      moves,
-    }
+    return whiteLayerStep(state)
   }
 
   if (!isYellowFaceSolved(state)) {

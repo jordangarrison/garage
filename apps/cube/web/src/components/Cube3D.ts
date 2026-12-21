@@ -92,6 +92,7 @@ const renderCubie = <Msg>({
   cubie,
   stickers,
   highlightFace,
+  highlightStickers,
   selectedSticker,
   onSelectSticker,
 }: {
@@ -99,6 +100,7 @@ const renderCubie = <Msg>({
   readonly cubie: CubieSpec
   readonly stickers: ReadonlyArray<PaintColor>
   readonly highlightFace: Option.Option<Face>
+  readonly highlightStickers: ReadonlyArray<number>
   readonly selectedSticker: Option.Option<number>
   readonly onSelectSticker: Option.Option<(index: number) => Msg>
 }) =>
@@ -116,13 +118,16 @@ const renderCubie = <Msg>({
         }
         const color = paintAt(stickers, stickerIdx)
         const isTarget = Option.isSome(selectedSticker) && selectedSticker.value === stickerIdx
+        const isCue = !isTarget && Arr.contains(highlightStickers, stickerIdx)
         const stickerEl = h.div
           .class(
             isTarget
               ? `sticker sticker--${color} sticker--target`
-              : Option.isSome(onSelectSticker)
-                ? `sticker sticker--${color} sticker--clickable`
-                : `sticker sticker--${color}`
+              : isCue
+                ? `sticker sticker--${color} sticker--cue`
+                : Option.isSome(onSelectSticker)
+                  ? `sticker sticker--${color} sticker--clickable`
+                  : `sticker sticker--${color}`
           )
           .attr('data-sticker', `${face}${stickerIdx}:${color}`)
 
@@ -146,6 +151,7 @@ export const renderCube3D = <Msg>({
   activeMove,
   turnAnim,
   showNet,
+  highlightStickers,
   selectedSticker,
   onSelectSticker,
   onDragStart,
@@ -159,6 +165,7 @@ export const renderCube3D = <Msg>({
   readonly activeMove: Option.Option<Move>
   readonly turnAnim: Option.Option<TurnAnimation>
   readonly showNet: boolean
+  readonly highlightStickers: ReadonlyArray<number>
   readonly selectedSticker: Option.Option<number>
   readonly onSelectSticker: Option.Option<(index: number) => Msg>
   readonly onDragStart: (coords: { readonly x: number; readonly y: number }) => Msg
@@ -211,6 +218,7 @@ export const renderCube3D = <Msg>({
                 cubie,
                 stickers: displayStickers,
                 highlightFace,
+                highlightStickers,
                 selectedSticker,
                 onSelectSticker,
               })
@@ -229,6 +237,7 @@ export const renderCube3D = <Msg>({
                         cubie,
                         stickers: displayStickers,
                         highlightFace,
+                        highlightStickers: [],
                         selectedSticker: Option.none(),
                         onSelectSticker: Option.none(),
                       })
@@ -259,8 +268,13 @@ export const renderCube3D = <Msg>({
                   const idx = offset + i
                   const color = paintAt(cube, idx)
                   const isTarget = Option.isSome(selectedSticker) && selectedSticker.value === idx
+                  const isCue = !isTarget && Arr.contains(highlightStickers, idx)
                   const el = h.div.class(
-                    isTarget ? `net-sticker sticker--${color} sticker--target` : `net-sticker sticker--${color}`
+                    isTarget
+                      ? `net-sticker sticker--${color} sticker--target`
+                      : isCue
+                        ? `net-sticker sticker--${color} sticker--cue`
+                        : `net-sticker sticker--${color}`
                   )
                   return Option.match(onSelectSticker, {
                     onNone: () => el,

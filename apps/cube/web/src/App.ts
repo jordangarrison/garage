@@ -1331,6 +1331,8 @@ export const App = Html.component({
             activeMove: visual.activeMove,
             turnAnim: model.paintMode ? Option.none() : Option.fromNullishOr(model.turnAnim),
             showNet: model.showNet,
+            highlightStickers:
+              model.tab === 'coach' && !model.paintMode && model.coachCursor === 0 ? coachStep.highlightIndices : [],
             selectedSticker:
               model.tab === 'coach' && model.paintMode ? Option.some(PAINT_ORDER[model.paintPos] ?? 0) : Option.none(),
             onSelectSticker:
@@ -1646,20 +1648,61 @@ export const App = Html.component({
                       .children('Reset Solved')
                   )
                 ),
-              h.p.class('muted').children(coachStep.explanation),
-              h.div.class('callout').children(coachStep.tip),
+              h.div
+                .class('coach-teach-grid')
+                .children(
+                  h.div
+                    .class('coach-insight')
+                    .children(
+                      h.div
+                        .class('coach-card-head')
+                        .children(
+                          h.span.class('coach-kicker').children('What I see on your cube'),
+                          h.span
+                            .class('row')
+                            .children(
+                              coachStep.highlightIndices.length > 0 && model.coachCursor === 0
+                                ? h.span.class('cue-legend').children(h.span.class('cue-dot'), 'Highlighted on 3D cube')
+                                : undefined,
+                              h.span.class('pattern-badge').children(coachStep.patternName)
+                            )
+                        ),
+                      h.div.children(coachStep.whatISee)
+                    ),
+                  h.div
+                    .class('coach-strategy')
+                    .children(
+                      h.div
+                        .class('coach-card-head')
+                        .children(
+                          h.span.class('coach-kicker').children(`Why this works · ${coachStep.algorithmName}`),
+                          h.span.class('protect-pill').children(`✓ ${coachStep.protects}`)
+                        ),
+                      h.div.children(coachStep.whyThisWorks)
+                    )
+                ),
               coachStep.moves.length > 0
                 ? h.div.children(
-                    h.div.class('muted').style({ marginBottom: '6px' }).children('Recommended next sequence:'),
+                    h.div
+                      .class('muted')
+                      .style({ marginBottom: '6px' })
+                      .children(
+                        coachStep.setupMoveCount > 0
+                          ? `Aim (${coachStep.setupMoveCount}) → ${coachStep.algorithmName}:`
+                          : `${coachStep.algorithmName} sequence:`
+                      ),
                     h.div.class('seq-row').children(
-                      ...Arr.map(coachStep.moves, (move, index) => {
+                      ...Arr.flatMap(coachStep.moves, (move, index) => {
                         const cls =
                           index < model.coachCursor
                             ? 'seq-pill seq-pill--done'
                             : index === model.coachCursor
                               ? 'seq-pill seq-pill--current'
                               : 'seq-pill'
-                        return h.span.class(cls).children(move)
+                        const pill = h.span.class(cls).children(move)
+                        return coachStep.setupMoveCount > 0 && index === coachStep.setupMoveCount
+                          ? [h.span.class('seq-divider').children('→'), pill]
+                          : [pill]
                       })
                     )
                   )
