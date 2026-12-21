@@ -92,21 +92,19 @@ describe('2x2 cube move algebra', () => {
 })
 
 describe('Beginner Layer-by-Layer Coach', () => {
-  it('solves 100 deterministic random 2x2 scrambles step by step', () => {
-    for (let seed = 1; seed <= 100; seed++) {
-      const scramble = generateScrambleFromSeed({ seed, length: 11 })
-      let state = applyMoves(SOLVED_CUBE, scramble)
-      let steps = 0
+  it.each(Arr.range(1, 100))('solves 2x2 scramble seed %i step by step', (seed) => {
+    const scramble = generateScrambleFromSeed({ seed, length: 11 })
+    let state = applyMoves(SOLVED_CUBE, scramble)
+    let steps = 0
 
-      while (!isCubeSolved(state) && steps < 20) {
-        const coach = getCoachStep(state)
-        assert.isTrue(coach.moves.length > 0, `Expected moves for seed ${seed}, stage ${coach.stage}`)
-        state = applyMoves(state, coach.moves)
-        steps += 1
-      }
-
-      assert.strictEqual(isCubeSolved(state), true, `Seed ${seed} did not solve within 20 steps`)
+    while (!isCubeSolved(state) && steps < 20) {
+      const coach = getCoachStep(state)
+      assert.isTrue(coach.moves.length > 0, `Expected moves for seed ${seed}, stage ${coach.stage}`)
+      state = applyMoves(state, coach.moves)
+      steps += 1
     }
+
+    assert.strictEqual(isCubeSolved(state), true, `Seed ${seed} did not solve within 20 steps`)
   })
 
   it('classifies OLL Sune, Anti-Sune, PLL Headlights, and populates teaching fields and highlightIndices', () => {
