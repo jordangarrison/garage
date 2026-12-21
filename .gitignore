@@ -22,6 +22,8 @@ tmp/
 # Alchemy local state + app secrets
 .alchemy/
 **/.alchemy/
+.wrangler/
+**/.wrangler/
 .env
 **/.env
 .env.*

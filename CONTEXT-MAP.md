@@ -13,6 +13,8 @@ row before editing.
 | Hub | `apps/hub/**` | `apps/hub/AGENTS.md` | `apps/hub/CONTEXT.md` | — | `CONTRIBUTING.md` | Own hub runtime configuration, storage, provider selection, HTTP routing, and the web app. |
 | Planner | `packages/planner/**` | `packages/planner/AGENTS.md` | `packages/planner/CONTEXT.md` | — | `CONTRIBUTING.md` | Own life-project planning: projects, pieces, checklists, documents, time pockets, and cash-flow/leverage snapshots, including the SQLite repository and RPC contracts. |
 | Planner App | `apps/planner/**` | `apps/planner/AGENTS.md` | `apps/planner/CONTEXT.md` | — | `CONTRIBUTING.md` | Own planner runtime configuration, storage, HTTP/RPC routing, live sync, and the web app. |
+| Cube | `packages/cube/**` | `packages/cube/AGENTS.md` | `packages/cube/CONTEXT.md` | — | `CONTRIBUTING.md` | Own 2x2 Rubik's Cube math, beginner layer-by-layer coach, curriculum, drills, progress stats, and RPC contracts. |
+| Cube App | `apps/cube/**` | `apps/cube/AGENTS.md` | `apps/cube/CONTEXT.md` | — | `CONTRIBUTING.md` | Own the 2x2 Cube Cloudflare Worker, Durable Object profile sync, interactive 3D web app, and Alchemy stack. |
 
 `README.md` and `VISION.md` describe Garage's repository-wide purpose; they do
 not create an additional bounded context. Generated output, dependency
