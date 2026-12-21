@@ -12,6 +12,9 @@ export const walkSteps = 10
 const powerDuration = 8000 / stepMs
 export const burstSteps = 6
 const graceSteps = 11
+const rescueGraceSeconds = 20
+const rescueReward = 500
+const penaltyPerSecond = 25
 export const width = 19
 export const height = 13
 export const heartAt = 9
@@ -72,6 +75,8 @@ export class Mine {
   levelIndex = 0
   level: Level = levels[0]
   private startingScore = 0
+  private waitingTicks = 0
+  private disconnected = M.empty<string, { hearts: number; safe: boolean }>()
   powerTicks = 0
   heartAvailable = true
   powerAvailable = true
@@ -138,6 +143,8 @@ export class Mine {
     }
   }
   private resetLevel() {
+    M.clear(this.disconnected)
+    this.waitingTicks = 0
     this.tunnels = S.fromIterable(this.level.tunnels)
     this.gems = S.fromIterable(this.level.gems)
     this.slimes = Arr.map(this.level.enemies, ({ at, delta, kind }) => new Slime(at, delta, kind))
@@ -152,6 +159,16 @@ export class Mine {
     for (const [id, p] of this.players) {
       Object.assign(p, miner(id, p.active))
     }
+  }
+  get rescueSeconds() {
+    return Math.floor((this.waitingTicks * stepMs) / 1000)
+  }
+  get rescueBonus() {
+    const overdue = Math.max(0, this.rescueSeconds - rescueGraceSeconds)
+    return Math.max(0, rescueReward - penaltyPerSecond * overdue)
+  }
+  get bonusCountdown() {
+    return Math.max(0, rescueGraceSeconds - this.rescueSeconds)
   }
   get heartVisible() {
     return (
@@ -213,6 +230,18 @@ export class Mine {
     if (!M.has(this.players, id)) {
       M.set(this.players, id, miner(id, active))
     }
+  }
+  leaveController(id: number, controller: string) {
+    const player = Option.getOrUndefined(M.get(this.players, id))
+    if (player !== undefined) {
+      M.set(this.disconnected, controller, { hearts: player.hearts, safe: player.safe })
+      M.remove(this.players, id)
+    }
+  }
+  joinController(id: number, controller: string) {
+    const saved = Option.getOrUndefined(M.get(this.disconnected, controller))
+    M.remove(this.disconnected, controller)
+    M.set(this.players, id, { ...miner(id), ...saved })
   }
   input(id: number, keys: string) {
     this.join(id)
@@ -442,6 +471,9 @@ export class Mine {
     if (this.stage !== 'rescue') {
       return
     }
+    if (this.safeCount > 0 && this.crewSize > 1) {
+      this.waitingTicks++
+    }
     for (const p of M.values(this.players)) {
       if (
         p.active &&
@@ -453,8 +485,9 @@ export class Mine {
         p.safe = true
       }
     }
-    if (this.safeCount > 0 && this.safeCount === this.crewSize) {
-      this.score += 500
+    const waiting = this.crewSize - this.safeCount
+    if (this.safeCount > 0 && (waiting === 0 || (waiting === 1 && this.rescueBonus === 0))) {
+      this.score += this.rescueBonus
       this.rescued++
       this.stage = 'won'
     }

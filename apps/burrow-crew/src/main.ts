@@ -7,10 +7,11 @@ import * as M from 'effect/MutableHashMap'
 import * as Option from 'effect/Option'
 import * as Schedule from 'effect/Schedule'
 
+import { randomId } from './identifier'
 import page from './index.html'
 import { phoneAddresses } from './networks'
 import { phoneSeat } from './seats'
-type Peer = { session: string; code: string; id: number; tv: boolean }
+type Peer = { controller: string; session: string; code: string; id: number; tv: boolean }
 type Socket = ServerWebSocket<Peer>
 const rooms = M.empty<string, M.MutableHashMap<number, Socket>>()
 let addresses = phoneAddresses(networkInterfaces())
@@ -76,10 +77,20 @@ Bun.serve({
     if (id === undefined || (join !== null && room === undefined) || (join === null && room !== undefined)) {
       return new Response(null, { status: 409 })
     }
+    const headers = new Headers()
+    let controller = ''
+    if (join !== null) {
+      const name = 'burrow-' + code
+      const saved = new Bun.CookieMap(req.headers.get('cookie') ?? '').get(name) ?? ''
+      controller = /^[a-f0-9]{32}$/.test(saved) ? saved : randomId()
+      headers.set('Set-Cookie', name + '=' + controller + '; Path=/room; HttpOnly; SameSite=Strict')
+    }
     if (
       server.upgrade(req, {
+        headers,
         data: {
           code,
+          controller,
           id,
           session: host?.data.session ?? (/^[a-f0-9]{32}$/.test(session) ? session : ''),
           tv: join === null && url.searchParams.has('tv'),
@@ -91,7 +102,7 @@ Bun.serve({
     return new Response(null, { status: 400 })
   },
   websocket: {
-    data: { session: '', code: '', id: -1, tv: false },
+    data: { controller: '', session: '', code: '', id: -1, tv: false },
     idleTimeout: 0,
     maxPayloadLength: 32,
     open(ws) {
@@ -104,12 +115,16 @@ Bun.serve({
         ws.close()
         return
       }
+      if (id !== -1 && Arr.some([...M.values(room)], (peer) => peer.data.controller === ws.data.controller)) {
+        ws.close()
+        return
+      }
       M.set(room, id, ws)
       if (id === -1) {
         ws.send('room ' + code + ' ' + addresses)
       } else {
         ws.send('pad ' + id + ' ' + ws.data.session)
-        Option.getOrUndefined(M.get(room, -1))?.send('join ' + id)
+        Option.getOrUndefined(M.get(room, -1))?.send('join ' + id + ' ' + ws.data.controller)
       }
     },
     message(ws, msg) {
@@ -151,7 +166,7 @@ Bun.serve({
           pad.close()
         }
       } else {
-        Option.getOrUndefined(M.get(room, -1))?.send('leave ' + id)
+        Option.getOrUndefined(M.get(room, -1))?.send('leave ' + id + ' ' + ws.data.controller)
       }
     },
   },

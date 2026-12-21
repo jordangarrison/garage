@@ -421,3 +421,88 @@ it('protects the crew and extends pump reach while powered', () => {
   expect(target.pressure).toBe(30)
   expect(playerAt(m, 1).hearts).toBe(3)
 })
+
+it('keeps lost hearts with the controller even if another phone takes its number', () => {
+  const m = new Mine()
+  m.joinController(2, 'first')
+  playerAt(m, 2).hearts = 1
+  m.leaveController(2, 'first')
+  m.joinController(2, 'second')
+  m.joinController(3, 'first')
+  expect(playerAt(m, 2).hearts).toBe(3)
+  expect(playerAt(m, 3).hearts).toBe(1)
+  playerAt(m, 3).hearts = 0
+  m.leaveController(3, 'first')
+  m.joinController(3, 'first')
+  m.input(3, 'l')
+  m.tick()
+  expect(playerAt(m, 3).hearts).toBe(0)
+  expect(m.crewSize).toBe(2)
+})
+it('clears absent controllers’ saved hearts at each new attempt', () => {
+  const m = new Mine()
+  m.joinController(2, 'phone')
+  playerAt(m, 2).hearts = 0
+  m.leaveController(2, 'phone')
+  m.stage = 'lost'
+  m.retryLevel()
+  m.joinController(2, 'phone')
+  expect(playerAt(m, 2).hearts).toBe(3)
+  playerAt(m, 2).hearts = 1
+  m.leaveController(2, 'phone')
+  m.stage = 'won'
+  m.nextLevel()
+  m.joinController(2, 'phone')
+  expect(playerAt(m, 2).hearts).toBe(3)
+})
+
+it('starts the rescue clock at the first arrival and awards the remaining bonus', () => {
+  const m = new Mine()
+  m.join(1)
+  m.stage = 'rescue'
+  m.slimes = []
+  m.score = 750
+  runFor(m, 45_000)
+  expect(m.rescueSeconds).toBe(0)
+  playerAt(m, 0).at = m.level.rescueAt
+  m.tick()
+  runFor(m, 20_000)
+  expect(m.rescueBonus).toBe(500)
+  runFor(m, 2000)
+  expect(m.rescueBonus).toBe(450)
+  playerAt(m, 1).at = m.level.rescueAt
+  m.tick()
+  expect(m.score).toBe(1200)
+  expect(m.stage).toBe('won')
+  m.nextLevel()
+  expect(m.rescueBonus).toBe(500)
+  expect(m.rescueSeconds).toBe(0)
+})
+it('finishes one miner short when the bonus runs out without losing earned points', () => {
+  const m = new Mine()
+  m.join(1)
+  m.join(2)
+  m.stage = 'rescue'
+  m.slimes = []
+  m.score = 750
+  playerAt(m, 0).at = m.level.rescueAt
+  m.tick()
+  runFor(m, 41_000)
+  expect(m.rescueBonus).toBe(0)
+  expect(m.stage).toBe('rescue')
+  playerAt(m, 1).at = m.level.rescueAt
+  m.tick()
+  expect(m.stage).toBe('won')
+  expect(m.score).toBe(750)
+  expect(m.rescued).toBe(1)
+})
+it('never times out a solo explorer', () => {
+  const m = new Mine()
+  m.stage = 'rescue'
+  m.slimes = []
+  runFor(m, 60_000)
+  expect(m.stage).toBe('rescue')
+  playerAt(m, 0).at = m.level.rescueAt
+  m.tick()
+  expect(m.score).toBe(500)
+})

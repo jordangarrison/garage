@@ -2,6 +2,7 @@ import * as Option from 'effect/Option'
 import * as Str from 'effect/String'
 
 import { Mine } from './game'
+import { randomId } from './identifier'
 
 export function restore(saved: string) {
   const [session = '', mode, level, points, count, stage] = Str.split(saved, ':')
@@ -9,12 +10,7 @@ export function restore(saved: string) {
   if (/^[a-f0-9]{32}$/.test(session) && mine.restore(Number(level), Number(points), Number(count), stage === 'won')) {
     return { session, tv: mode === 'tv', mine }
   }
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  let id = ''
-  for (const byte of bytes) {
-    id += Str.padStart(2, '0')(byte.toString(16))
-  }
-  return { session: id, tv: false, mine }
+  return { session: randomId(), tv: false, mine }
 }
 
 const key = 'burrow-session-v1'

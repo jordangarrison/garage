@@ -96,6 +96,14 @@ function host() {
   function lastMine() {
     return m.levelIndex === levels.length - 1
   }
+  function rescueGoal() {
+    const progress = m.safeCount + '/' + m.crewSize + ' safe'
+    if (m.safeCount === 0) {
+      return 'Everyone to the ' + m.level.animal + '! · ' + progress
+    }
+    const countdown = m.bonusCountdown > 0 ? ' · ' + m.bonusCountdown + 's' : ''
+    return 'To the ' + m.level.animal + '! · ' + progress + ' · +' + m.rescueBonus + countdown
+  }
   function paint() {
     saveSession({ session, tv, mine: m })
     render()
@@ -130,10 +138,7 @@ function host() {
                   : m.powerAvailable
                     ? ' · Grab ⚡ for shields!'
                     : ''),
-          rescue:
-            m.crewSize > 1
-              ? 'Everyone to the ' + animal + '! · ' + m.safeCount + '/' + m.crewSize + ' safe'
-              : power + 'Dig to the ' + animal + '!',
+          rescue: m.crewSize > 1 ? rescueGoal() : power + 'Dig to the ' + animal + '!',
           won: lastMine()
             ? 'Campaign complete! ' + m.rescued + ' animals rescued!'
             : 'You saved the ' + animal + '! Up next · ' + levels[m.levelIndex + 1]?.name,
@@ -358,11 +363,11 @@ function host() {
     }
     if (type === 'join') {
       S.add(phones, id)
-      m.join(id)
+      m.joinController(id, extra)
     }
     if (type === 'leave') {
       S.remove(phones, id)
-      M.remove(m.players, id)
+      m.leaveController(id, extra)
       M.remove(pending, id)
     }
     if (type === 'key') {
@@ -417,6 +422,7 @@ function host() {
     elapsed += delta
     const power = boostSeconds()
     const score = m.score
+    const seconds = m.rescueSeconds
     const safe = m.safeCount
     const help = m.needsPartner
     const hearts = m.remainingHearts
@@ -426,6 +432,7 @@ function host() {
       advance()
     }
     if (
+      seconds !== m.rescueSeconds ||
       safe !== m.safeCount ||
       help !== m.needsPartner ||
       power !== boostSeconds() ||

@@ -61,11 +61,20 @@ With two or more players, one miner can inflate a purple slime and
 hold it still. A teammate must pump it at the same time to finish the pop,
 even during a double-pump boost. This rule ends when the animal appears.
 
-Every player still in the game must reach the animal. Follow a teammate’s tunnel at your own
+Bring the whole crew to the animal. Follow a teammate’s tunnel at your own
 pace. A check mark replaces your player number when you arrive safely.
 Guards cannot hurt you there. Connected phones count immediately. Keyboard
 players count after their first input in the mine. Disconnecting a phone
-removes it from the required crew.
+removes it from the required crew. The host remembers the hearts and
+rescue status of a returning controller for this attempt. A room cookie
+identifies the browser at the same server address, even after a seat change.
+Another browser or a different address has a separate cookie.
+
+The first safe arrival starts a 20-second grace period in multiplayer.
+Each full second after that cuts 25 points from the 500-point rescue bonus.
+When the bonus reaches zero, the crew can finish one miner short. At least
+one miner must reach the animal. Pausing stops the clock. Solo rescues have
+no time limit.
 
 Clear the slimes in each of ten mines, then reach the animal while avoiding
 two guards. Each player starts with three hearts. If you lose all three,
