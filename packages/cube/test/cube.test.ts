@@ -10,6 +10,11 @@ import {
   appendSolve,
   applyMove,
   applyMoves,
+  applyParsedMove,
+  cubeSize,
+  parseMoveToken,
+  PUZZLE_2X2,
+  solvedCube,
   bestSolveMs,
   defaultProgress,
   formatDurationMs,
@@ -87,21 +92,19 @@ describe('2x2 cube move algebra', () => {
 })
 
 describe('Beginner Layer-by-Layer Coach', () => {
-  it('solves 100 deterministic random 2x2 scrambles step by step', () => {
-    for (let seed = 1; seed <= 100; seed++) {
-      const scramble = generateScrambleFromSeed({ seed, length: 11 })
-      let state = applyMoves(SOLVED_CUBE, scramble)
-      let steps = 0
+  it.each(Arr.range(1, 100))('solves 2x2 scramble seed %i step by step', (seed) => {
+    const scramble = generateScrambleFromSeed({ seed, length: 11 })
+    let state = applyMoves(SOLVED_CUBE, scramble)
+    let steps = 0
 
-      while (!isCubeSolved(state) && steps < 20) {
-        const coach = getCoachStep(state)
-        assert.isTrue(coach.moves.length > 0, `Expected moves for seed ${seed}, stage ${coach.stage}`)
-        state = applyMoves(state, coach.moves)
-        steps += 1
-      }
-
-      assert.strictEqual(isCubeSolved(state), true, `Seed ${seed} did not solve within 20 steps`)
+    while (!isCubeSolved(state) && steps < 20) {
+      const coach = getCoachStep(state)
+      assert.isTrue(coach.moves.length > 0, `Expected moves for seed ${seed}, stage ${coach.stage}`)
+      state = applyMoves(state, coach.moves)
+      steps += 1
     }
+
+    assert.strictEqual(isCubeSolved(state), true, `Seed ${seed} did not solve within 20 steps`)
   })
 
   it('classifies OLL Sune, Anti-Sune, PLL Headlights, and populates teaching fields and highlightIndices', () => {
@@ -185,5 +188,33 @@ describe('2x2 cube state validation and auto-fill', () => {
     const partial = Arr.map(SOLVED_CUBE, (color) => (color === 'B' ? ('_' as const) : color))
     const filled = autoFillRemainingColor(partial)
     assert.deepStrictEqual(filled, Option.some(SOLVED_CUBE))
+  })
+})
+
+describe('Generic NxN cube algebra (3x3 ready)', () => {
+  it('supports 3x3 outer turns, wide turns (Rw), and middle slices (M/E/S) with exact group orders', () => {
+    const cube3 = solvedCube(3)
+    assert.strictEqual(cube3.length, 54)
+    assert.strictEqual(cubeSize(cube3), 3)
+    assert.strictEqual(isCubeSolved(cube3), true)
+    assert.strictEqual(PUZZLE_2X2.size, 2)
+
+    // Sexy Move (R U R' U') has order 6 on 3x3 too
+    const sexy: ReadonlyArray<'R' | 'U' | "R'" | "U'"> = ['R', 'U', "R'", "U'"]
+    const after6 = applyMoves(cube3, [...sexy, ...sexy, ...sexy, ...sexy, ...sexy, ...sexy])
+    assert.deepStrictEqual(after6, cube3)
+
+    // Wide turn Rw and middle slices M/E/S all have order 4 on 3x3
+    for (const token of ['Rw', 'M', 'E', 'S']) {
+      const parsed = parseMoveToken(token)
+      assert.strictEqual(Option.isSome(parsed), true)
+      if (Option.isSome(parsed)) {
+        let cur = cube3
+        for (let i = 0; i < 4; i++) {
+          cur = applyParsedMove(cur, parsed.value)
+        }
+        assert.deepStrictEqual(cur, cube3)
+      }
+    }
   })
 })

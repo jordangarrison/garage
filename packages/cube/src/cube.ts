@@ -37,6 +37,16 @@ export const Move = Schema.Literals([
 ])
 export type Move = typeof Move.Type
 
+export type MoveDirection = 'cw' | 'ccw' | 'double'
+
+export interface ParsedMove {
+  readonly token: string
+  readonly face: Face
+  readonly layerStart: number
+  readonly layerEnd: number
+  readonly direction: MoveDirection
+}
+
 export const ALL_MOVES: ReadonlyArray<Move> = [
   'R',
   "R'",
@@ -66,84 +76,49 @@ export type CubeState = ReadonlyArray<StickerColor>
 export interface MoveInfo {
   readonly move: Move
   readonly face: Face
-  readonly direction: 'cw' | 'ccw' | 'double'
+  readonly direction: MoveDirection
   readonly label: string
   readonly hint: string
 }
 
-/**
- * Solved 2x2 cube with Yellow on Up (U), White on Down (D), Green on Front (F).
- * Indices:
- * - U: 0..3   (0:UBL, 1:UBR, 2:UFL, 3:UFR)
- * - R: 4..7   (4:UFR, 5:UBR, 6:DFR, 7:DBR)
- * - F: 8..11  (8:UFL, 9:UFR, 10:DFL, 11:DFR)
- * - D: 12..15 (12:DFL, 13:DFR, 14:DBL, 15:DBR)
- * - L: 16..19 (16:UBL, 17:UFL, 18:DBL, 19:DFL)
- * - B: 20..23 (20:UBR, 21:UBL, 22:DBR, 23:DBL)
- */
-export const SOLVED_CUBE: CubeState = [
-  'Y',
-  'Y',
-  'Y',
-  'Y',
-  'O',
-  'O',
-  'O',
-  'O',
-  'G',
-  'G',
-  'G',
-  'G',
-  'W',
-  'W',
-  'W',
-  'W',
-  'R',
-  'R',
-  'R',
-  'R',
-  'B',
-  'B',
-  'B',
-  'B',
-]
-
-type Cycle4 = readonly [number, number, number, number]
-
-const FACE_CYCLES: Record<Face, ReadonlyArray<Cycle4>> = {
-  U: [
-    [0, 1, 3, 2],
-    [8, 16, 20, 4],
-    [9, 17, 21, 5],
-  ],
-  D: [
-    [12, 13, 15, 14],
-    [10, 6, 22, 18],
-    [11, 7, 23, 19],
-  ],
-  R: [
-    [4, 5, 7, 6],
-    [9, 1, 22, 13],
-    [11, 3, 20, 15],
-  ],
-  L: [
-    [16, 17, 19, 18],
-    [0, 8, 12, 23],
-    [2, 10, 14, 21],
-  ],
-  F: [
-    [8, 9, 11, 10],
-    [2, 4, 13, 19],
-    [3, 6, 12, 17],
-  ],
-  B: [
-    [20, 21, 23, 22],
-    [1, 16, 14, 7],
-    [0, 18, 15, 5],
-  ],
+const FACE_ORDER: ReadonlyArray<Face> = ['U', 'R', 'F', 'D', 'L', 'B']
+const SOLVED_FACE_COLORS: Readonly<Record<Face, StickerColor>> = {
+  U: 'Y',
+  R: 'O',
+  F: 'G',
+  D: 'W',
+  L: 'R',
+  B: 'B',
 }
 
-const FACE_NAMES: Record<Face, string> = {
+const FACE_INDEX: Readonly<Record<Face, number>> = {
+  U: 0,
+  R: 1,
+  F: 2,
+  D: 3,
+  L: 4,
+  B: 5,
+}
+
+const OPPOSITE_FACE: Readonly<Record<Face, Face>> = {
+  U: 'D',
+  D: 'U',
+  R: 'L',
+  L: 'R',
+  F: 'B',
+  B: 'F',
+}
+
+const FACE_AXIS: Readonly<Record<Face, 'x' | 'y' | 'z'>> = {
+  R: 'x',
+  L: 'x',
+  U: 'y',
+  D: 'y',
+  F: 'z',
+  B: 'z',
+}
+
+const FACE_NAMES: Readonly<Record<Face, string>> = {
   U: 'Top (U)',
   D: 'Bottom (D)',
   R: 'Right (R)',
@@ -152,20 +127,130 @@ const FACE_NAMES: Record<Face, string> = {
   B: 'Back (B)',
 }
 
-const applyCycleCw = (state: ReadonlyArray<StickerColor>, cycles: ReadonlyArray<Cycle4>): CubeState => {
+export const cubeSize = (state: ReadonlyArray<unknown>): number => Math.round(Math.sqrt(state.length / 6))
+
+export const solvedCube = (size: number): CubeState =>
+  Arr.flatMap(FACE_ORDER, (face) => Arr.makeBy(size * size, () => SOLVED_FACE_COLORS[face]))
+
+export const stickerIndex = ({
+  size,
+  face,
+  row,
+  col,
+}: {
+  readonly size: number
+  readonly face: Face
+  readonly row: number
+  readonly col: number
+}): number => FACE_INDEX[face] * size * size + row * size + col
+
+/**
+ * Solved 2x2 cube with Yellow on Up (U), White on Down (D), Green on Front (F).
+ */
+export const SOLVED_CUBE: CubeState = solvedCube(2)
+
+type StripPoint = (n: number, d: number, k: number) => readonly [number, number]
+interface StripSpec {
+  readonly face: Face
+  readonly at: StripPoint
+}
+
+/**
+ * For each face, the 4 adjacent neighbor strips in clockwise order when looking
+ * directly at that face, parameterized by layer depth `d` (0 = outer layer)
+ * and index `k` (0..n-1) along the strip.
+ */
+const ADJACENT_STRIPS: Readonly<Record<Face, readonly [StripSpec, StripSpec, StripSpec, StripSpec]>> = {
+  U: [
+    { face: 'F', at: (_n, d, k) => [d, k] },
+    { face: 'L', at: (_n, d, k) => [d, k] },
+    { face: 'B', at: (_n, d, k) => [d, k] },
+    { face: 'R', at: (_n, d, k) => [d, k] },
+  ],
+  D: [
+    { face: 'F', at: (n, d, k) => [n - 1 - d, k] },
+    { face: 'R', at: (n, d, k) => [n - 1 - d, k] },
+    { face: 'B', at: (n, d, k) => [n - 1 - d, k] },
+    { face: 'L', at: (n, d, k) => [n - 1 - d, k] },
+  ],
+  R: [
+    { face: 'F', at: (n, d, k) => [k, n - 1 - d] },
+    { face: 'U', at: (n, d, k) => [k, n - 1 - d] },
+    { face: 'B', at: (n, d, k) => [n - 1 - k, d] },
+    { face: 'D', at: (n, d, k) => [k, n - 1 - d] },
+  ],
+  L: [
+    { face: 'U', at: (_n, d, k) => [k, d] },
+    { face: 'F', at: (_n, d, k) => [k, d] },
+    { face: 'D', at: (_n, d, k) => [k, d] },
+    { face: 'B', at: (n, d, k) => [n - 1 - k, n - 1 - d] },
+  ],
+  F: [
+    { face: 'U', at: (n, d, k) => [n - 1 - d, k] },
+    { face: 'R', at: (_n, d, k) => [k, d] },
+    { face: 'D', at: (n, d, k) => [d, n - 1 - k] },
+    { face: 'L', at: (n, d, k) => [n - 1 - k, n - 1 - d] },
+  ],
+  B: [
+    { face: 'U', at: (n, d, k) => [d, n - 1 - k] },
+    { face: 'L', at: (_n, d, k) => [k, d] },
+    { face: 'D', at: (n, d, k) => [n - 1 - d, k] },
+    { face: 'R', at: (n, d, k) => [n - 1 - k, n - 1 - d] },
+  ],
+}
+
+const applyLayerCw = (state: CubeState, size: number, face: Face, depth: number): CubeState => {
   const next = [...state]
-  for (const [a, b, c, d] of cycles) {
-    const va = state[a]
-    const vb = state[b]
-    const vc = state[c]
-    const vd = state[d]
-    if (va !== undefined && vb !== undefined && vc !== undefined && vd !== undefined) {
-      next[b] = va
-      next[c] = vb
-      next[d] = vc
-      next[a] = vd
+  const n = size
+
+  // Rotate outer face CW if depth === 0; rotate opposite face CCW if depth === n - 1
+  if (depth === 0) {
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const src = stickerIndex({ size: n, face, row: r, col: c })
+        const dst = stickerIndex({ size: n, face, row: c, col: n - 1 - r })
+        const val = state[src]
+        if (val !== undefined) {
+          next[dst] = val
+        }
+      }
+    }
+  } else if (depth === n - 1) {
+    const opp = OPPOSITE_FACE[face]
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const src = stickerIndex({ size: n, face: opp, row: r, col: c })
+        const dst = stickerIndex({ size: n, face: opp, row: n - 1 - c, col: r })
+        const val = state[src]
+        if (val !== undefined) {
+          next[dst] = val
+        }
+      }
     }
   }
+
+  const [s0, s1, s2, s3] = ADJACENT_STRIPS[face]
+  for (let k = 0; k < n; k++) {
+    const [r0, c0] = s0.at(n, depth, k)
+    const [r1, c1] = s1.at(n, depth, k)
+    const [r2, c2] = s2.at(n, depth, k)
+    const [r3, c3] = s3.at(n, depth, k)
+    const i0 = stickerIndex({ size: n, face: s0.face, row: r0, col: c0 })
+    const i1 = stickerIndex({ size: n, face: s1.face, row: r1, col: c1 })
+    const i2 = stickerIndex({ size: n, face: s2.face, row: r2, col: c2 })
+    const i3 = stickerIndex({ size: n, face: s3.face, row: r3, col: c3 })
+    const v0 = state[i0]
+    const v1 = state[i1]
+    const v2 = state[i2]
+    const v3 = state[i3]
+    if (v0 !== undefined && v1 !== undefined && v2 !== undefined && v3 !== undefined) {
+      next[i1] = v0
+      next[i2] = v1
+      next[i3] = v2
+      next[i0] = v3
+    }
+  }
+
   return next
 }
 
@@ -187,7 +272,7 @@ export const moveFace = (move: Move): Face => {
   }
 }
 
-export const moveDirection = (move: Move): 'cw' | 'ccw' | 'double' => {
+export const moveDirection = (move: string): MoveDirection => {
   if (Str.endsWith("'")(move)) {
     return 'ccw'
   }
@@ -196,6 +281,58 @@ export const moveDirection = (move: Move): 'cw' | 'ccw' | 'double' => {
   }
   return 'cw'
 }
+
+export const parseMoveToken = (token: string): Option.Option<ParsedMove> => {
+  const trimmed = Str.trim(token)
+  if (trimmed === '') {
+    return Option.none()
+  }
+  const direction = moveDirection(trimmed)
+  const core = direction === 'cw' ? trimmed : Str.slice(0, -1)(trimmed)
+
+  if (core === 'M') {
+    return Option.some({ token: trimmed, face: 'L', layerStart: 1, layerEnd: 1, direction })
+  }
+  if (core === 'E') {
+    return Option.some({ token: trimmed, face: 'D', layerStart: 1, layerEnd: 1, direction })
+  }
+  if (core === 'S') {
+    return Option.some({ token: trimmed, face: 'F', layerStart: 1, layerEnd: 1, direction })
+  }
+
+  const wide = Str.endsWith('w')(core)
+  const faceStr = wide ? Str.slice(0, -1)(core) : core
+  if (!Schema.is(Face)(faceStr)) {
+    return Option.none()
+  }
+  return Option.some({
+    token: trimmed,
+    face: faceStr,
+    layerStart: 0,
+    layerEnd: wide ? 1 : 0,
+    direction,
+  })
+}
+
+export const applyParsedMove: {
+  (parsed: ParsedMove): (state: CubeState) => CubeState
+  (state: CubeState, parsed: ParsedMove): CubeState
+} = Fn.dual(2, (state: CubeState, parsed: ParsedMove): CubeState => {
+  const size = cubeSize(state)
+  const turns = Match.value(parsed.direction).pipe(
+    Match.when('cw', () => 1),
+    Match.when('double', () => 2),
+    Match.when('ccw', () => 3),
+    Match.exhaustive
+  )
+  let current = state
+  for (let t = 0; t < turns; t++) {
+    for (let d = parsed.layerStart; d <= parsed.layerEnd && d < size; d++) {
+      current = applyLayerCw(current, size, parsed.face, d)
+    }
+  }
+  return current
+})
 
 export const describeMove = (move: Move): MoveInfo => {
   const face = moveFace(move)
@@ -218,17 +355,15 @@ export const describeMove = (move: Move): MoveInfo => {
 export const applyMove: {
   (move: Move): (state: CubeState) => CubeState
   (state: CubeState, move: Move): CubeState
-} = Fn.dual(2, (state: CubeState, move: Move): CubeState => {
-  const cycles = FACE_CYCLES[moveFace(move)]
-  const dir = moveDirection(move)
-  if (dir === 'cw') {
-    return applyCycleCw(state, cycles)
-  }
-  if (dir === 'double') {
-    return applyCycleCw(applyCycleCw(state, cycles), cycles)
-  }
-  return applyCycleCw(applyCycleCw(applyCycleCw(state, cycles), cycles), cycles)
-})
+} = Fn.dual(2, (state: CubeState, move: Move): CubeState =>
+  applyParsedMove(state, {
+    token: move,
+    face: moveFace(move),
+    layerStart: 0,
+    layerEnd: 0,
+    direction: moveDirection(move),
+  })
+)
 
 export const applyMoves: {
   (moves: ReadonlyArray<Move>): (state: CubeState) => CubeState
@@ -282,17 +417,30 @@ export const isFaceSolved: {
   (offset: number): (state: CubeState) => boolean
   (state: CubeState, offset: number): boolean
 } = Fn.dual(2, (state: CubeState, offset: number): boolean => {
+  const faceLen = Math.max(1, Math.floor(state.length / 6))
   const c0 = state[offset]
-  return c0 !== undefined && state[offset + 1] === c0 && state[offset + 2] === c0 && state[offset + 3] === c0
+  if (c0 === undefined) {
+    return false
+  }
+  for (let i = 1; i < faceLen; i++) {
+    if (state[offset + i] !== c0) {
+      return false
+    }
+  }
+  return true
 })
 
-export const isCubeSolved = (state: CubeState): boolean =>
-  isFaceSolved(state, 0) &&
-  isFaceSolved(state, 4) &&
-  isFaceSolved(state, 8) &&
-  isFaceSolved(state, 12) &&
-  isFaceSolved(state, 16) &&
-  isFaceSolved(state, 20)
+export const isCubeSolved = (state: CubeState): boolean => {
+  const faceLen = Math.max(1, Math.floor(state.length / 6))
+  return (
+    isFaceSolved(state, 0) &&
+    isFaceSolved(state, faceLen) &&
+    isFaceSolved(state, faceLen * 2) &&
+    isFaceSolved(state, faceLen * 3) &&
+    isFaceSolved(state, faceLen * 4) &&
+    isFaceSolved(state, faceLen * 5)
+  )
+}
 
 export const isWhiteLayerSolved = (state: CubeState): boolean =>
   state[12] === 'W' &&
@@ -313,22 +461,37 @@ export const generateScramble = (length = 10): Effect.Effect<ReadonlyArray<Move>
 export const generateScrambleFromSeed = ({
   seed,
   length = 10,
+  pool = SCRAMBLE_MOVES,
 }: {
   readonly seed: number
   readonly length?: number
+  readonly pool?: ReadonlyArray<Move>
 }): ReadonlyArray<Move> => {
   const moves: Array<Move> = []
   let state = seed >>> 0 || 1
-  let prevFace: Option.Option<Face> = Option.none()
+  let currentAxis: Option.Option<'x' | 'y' | 'z'> = Option.none()
+  let usedOnAxis: Array<Face> = []
+
   for (let i = 0; i < length; i++) {
     state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
-    const candidates = Arr.filter(
-      SCRAMBLE_MOVES,
-      (move) => Option.isNone(prevFace) || moveFace(move) !== prevFace.value
-    )
+    const candidates = Arr.filter(pool, (move) => {
+      const f = moveFace(move)
+      const axis = FACE_AXIS[f]
+      if (Option.isSome(currentAxis) && currentAxis.value === axis) {
+        return !Arr.contains(usedOnAxis, f)
+      }
+      return true
+    })
     const chosen = candidates[state % candidates.length] ?? 'R'
+    const chosenFace = moveFace(chosen)
+    const chosenAxis = FACE_AXIS[chosenFace]
+    if (Option.isSome(currentAxis) && currentAxis.value === chosenAxis) {
+      usedOnAxis.push(chosenFace)
+    } else {
+      currentAxis = Option.some(chosenAxis)
+      usedOnAxis = [chosenFace]
+    }
     moves.push(chosen)
-    prevFace = Option.some(moveFace(chosen))
   }
   return moves
 }

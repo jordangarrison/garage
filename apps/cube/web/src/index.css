@@ -28,11 +28,12 @@
   --sticker-O: #f97316;
   --sticker-R: #dc2626;
   --cube-plastic: #0b0c0e;
+  --cube-n: 2;
   --cube-size: 228px;
-  --cube-half: 114px;
-  --cubie-size: 110px;
-  --cubie-half: 55px;
-  --cubie-offset: 57px;
+  --cube-half: calc(var(--cube-size) / 2);
+  --cubie-step: calc(var(--cube-size) / var(--cube-n));
+  --cubie-size: calc(var(--cubie-step) - 4px);
+  --cubie-half: calc(var(--cubie-size) / 2);
 }
 
 :root[data-theme="light"] {
@@ -233,10 +234,6 @@ body,
 @media (max-width: 960px) {
   :root {
     --cube-size: 176px;
-    --cube-half: 88px;
-    --cubie-size: 84px;
-    --cubie-half: 42px;
-    --cubie-offset: 44px;
   }
   .cube-shell {
     padding: 16px 16px 28px;
@@ -690,10 +687,6 @@ body,
 @media (max-width: 680px) {
   :root {
     --cube-size: 152px;
-    --cube-half: 76px;
-    --cubie-size: 72px;
-    --cubie-half: 36px;
-    --cubie-offset: 38px;
   }
   .cube-shell {
     padding: 12px 12px 24px;
@@ -770,8 +763,8 @@ body,
 
 .net-face {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  grid-template-columns: repeat(var(--cube-n, 2), 1fr);
+  grid-template-rows: repeat(var(--cube-n, 2), 1fr);
   gap: 2px;
   padding: 3px;
   background: var(--cube-plastic);

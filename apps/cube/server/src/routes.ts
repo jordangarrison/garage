@@ -147,43 +147,50 @@ export const CubeRoutes = HttpRouter.use((router) =>
           authorized ? effect : Effect.fail(CubeAuthError.make({ reason: 'Connect a sync profile first.' }))
 
         const handlers = CubeRpcGroup.toLayer({
-          'cube.getProgress': () => requireAuth(store.getProgress),
-          'cube.completeLesson': ({ lessonId }) =>
+          'cube.getProgress': ({ puzzleId }) => requireAuth(store.getProgress(puzzleId ?? '2x2')),
+          'cube.completeLesson': ({ puzzleId, lessonId }) =>
             requireAuth(
               Effect.gen(function* () {
                 const nowMs = yield* Clock.currentTimeMillis
-                return yield* store.updateProgress((current) => markLessonComplete(current, lessonId, nowMs))
+                return yield* store.updateProgress(
+                  (current) => markLessonComplete(current, lessonId, nowMs),
+                  puzzleId ?? '2x2'
+                )
               })
             ),
-          'cube.recordDrillRep': ({ drillId }) =>
+          'cube.recordDrillRep': ({ puzzleId, drillId }) =>
             requireAuth(
               Effect.gen(function* () {
                 const nowMs = yield* Clock.currentTimeMillis
-                return yield* store.updateProgress((current) => incrementDrillRep(current, drillId, nowMs))
+                return yield* store.updateProgress(
+                  (current) => incrementDrillRep(current, drillId, nowMs),
+                  puzzleId ?? '2x2'
+                )
               })
             ),
-          'cube.recordSolve': ({ scramble, durationMs, dnf }) =>
+          'cube.recordSolve': ({ puzzleId, scramble, durationMs, dnf }) =>
             requireAuth(
               Effect.gen(function* () {
                 const nowMs = yield* Clock.currentTimeMillis
                 const id = `solve-${nowMs}-${Math.round(durationMs)}`
-                return yield* store.updateProgress((current) =>
-                  appendSolve(current, { id, scramble, durationMs, createdAtMs: nowMs, dnf }, nowMs)
+                return yield* store.updateProgress(
+                  (current) => appendSolve(current, { id, scramble, durationMs, createdAtMs: nowMs, dnf }, nowMs),
+                  puzzleId ?? '2x2'
                 )
               })
             ),
-          'cube.deleteSolve': ({ solveId }) =>
+          'cube.deleteSolve': ({ puzzleId, solveId }) =>
             requireAuth(
               Effect.gen(function* () {
                 const nowMs = yield* Clock.currentTimeMillis
-                return yield* store.updateProgress((current) => removeSolve(current, solveId, nowMs))
+                return yield* store.updateProgress((current) => removeSolve(current, solveId, nowMs), puzzleId ?? '2x2')
               })
             ),
-          'cube.resetProgress': () =>
+          'cube.resetProgress': ({ puzzleId }) =>
             requireAuth(
               Effect.gen(function* () {
                 const nowMs = yield* Clock.currentTimeMillis
-                return yield* store.updateProgress(() => defaultProgress(nowMs))
+                return yield* store.updateProgress(() => defaultProgress(nowMs), puzzleId ?? '2x2')
               })
             ),
         })
