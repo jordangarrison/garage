@@ -1,4 +1,5 @@
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
+import { Locator } from '@effect/ui/testing'
 import { it } from '@effect/vitest'
 import { ApplyTheme } from '@garage/theme'
 import * as Effect from 'effect/Effect'
@@ -99,6 +100,21 @@ describe('CubeCoachApp UI', () => {
       scene.fireDocument('keydown', { key: 'r', shift: false })
       scene.fireDocument('keydown', { key: ',', shift: false })
       scene.expect(HtmlLocator.role('heading', { name: 'Cube Solved!' })).toHaveText('Cube Solved!')
+
+      // Switch to 3. Drills via '3', cycle to Sune via ']', and complete a full rep using keyboard (including u + u for U2)
+      scene.fireDocument('keydown', { key: '3', shift: false })
+      scene.fireDocument('keydown', { key: ']', shift: false })
+      scene.fireDocument('keydown', { key: ']', shift: false })
+      scene.expect(HtmlLocator.role('heading', { name: 'Sune (Yellow OLL)' })).toHaveText('Sune (Yellow OLL)')
+      scene.fireDocument('keydown', { key: 'r', shift: false })
+      scene.fireDocument('keydown', { key: 'u', shift: false })
+      scene.fireDocument('keydown', { key: 'R', shift: true })
+      scene.fireDocument('keydown', { key: 'u', shift: false })
+      scene.fireDocument('keydown', { key: 'r', shift: false })
+      scene.fireDocument('keydown', { key: 'u', shift: false })
+      scene.fireDocument('keydown', { key: 'u', shift: false })
+      scene.fireDocument('keydown', { key: 'R', shift: true })
+      scene.expect(Locator.text('1/5 reps')).toHaveText('1/5 reps')
     })
   )
 })

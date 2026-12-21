@@ -30,6 +30,8 @@ import {
   markLessonComplete,
   meanSolveMs,
   Move,
+  moveDirection,
+  moveFace,
   PaintColor,
   ProfileProgress,
   removeSolve,
@@ -169,6 +171,8 @@ const Message = UiSchema.TaggedEnum({
   PaintApplyToCoach: {},
   SelectDrill: { drillId: DrillId },
   DrillInputMove: { move: Move },
+  DrillStepNext: {},
+  DrillStepBack: {},
   ResetDrill: {},
   TimerNewScramble: {},
   TimerToggle: {},
@@ -221,6 +225,7 @@ const Model = Schema.Struct({
   drillId: DrillId,
   drillCube: CubeState,
   drillCursor: Schema.Finite,
+  drillHalfPending: Schema.Boolean,
   drillLastMove: Schema.NullOr(Move),
   drillMistake: Schema.String,
   drillJustCompleted: Schema.Boolean,
@@ -343,6 +348,7 @@ export const App = Html.component({
       drillId: 'right-trigger',
       drillCube: SOLVED_CUBE,
       drillCursor: 0,
+      drillHalfPending: false,
       drillLastMove: null,
       drillMistake: '',
       drillJustCompleted: false,
@@ -676,27 +682,29 @@ export const App = Html.component({
         drillId,
         drillCube: SOLVED_CUBE,
         drillCursor: 0,
+        drillHalfPending: false,
         drillLastMove: null,
         drillMistake: '',
         drillJustCompleted: false,
+        turnAnim: null,
       }),
     ResetDrill: ($) =>
       $.evolve({
         drillCube: SOLVED_CUBE,
         drillCursor: 0,
+        drillHalfPending: false,
         drillLastMove: null,
         drillMistake: '',
         drillJustCompleted: false,
+        turnAnim: null,
       }),
-    DrillInputMove: ($, { move }) => {
+    DrillStepNext: ($) => {
       const drill = findDrill($.model.drillId)
       const expected = drill.moves[$.model.drillCursor]
-      if (expected !== move) {
-        return $.evolve({
-          drillMistake: expected !== undefined ? `Expected ${expected}, got ${move}` : '',
-          drillJustCompleted: false,
-        })
+      if (expected === undefined) {
+        return $.model
       }
+      const move = $.model.drillHalfPending ? moveFace(expected) : expected
       const nextCube = applyMove($.model.drillCube, move)
       const nextCursor = $.model.drillCursor + 1
       const seq = $.model.turnSeq + 1
@@ -705,6 +713,7 @@ export const App = Html.component({
         return $.evolve({
           drillCube: nextCube,
           drillCursor: nextCursor,
+          drillHalfPending: false,
           drillLastMove: move,
           drillMistake: '',
           drillJustCompleted: false,
@@ -716,6 +725,112 @@ export const App = Html.component({
       const next = $.evolve({
         drillCube: nextCube,
         drillCursor: 0,
+        drillHalfPending: false,
+        drillLastMove: move,
+        drillMistake: '',
+        drillJustCompleted: true,
+        turnSeq: seq,
+        turnAnim,
+        progress: nextProgress,
+      })
+      if (!$.model.auth.authenticated) {
+        return next
+      }
+      return next.run(SyncRecordDrillRep.make({ drillId: drill.id }).pipe(matchProgressWrite))
+    },
+    DrillStepBack: ($) => {
+      const drill = findDrill($.model.drillId)
+      if ($.model.drillHalfPending) {
+        const expected = drill.moves[$.model.drillCursor]
+        if (expected === undefined) {
+          return $.model
+        }
+        const inv = invertMove(moveFace(expected))
+        const seq = $.model.turnSeq + 1
+        return $.evolve({
+          drillCube: applyMove($.model.drillCube, inv),
+          drillHalfPending: false,
+          drillLastMove: inv,
+          drillMistake: '',
+          turnSeq: seq,
+          turnAnim: { move: inv, beforeCube: $.model.drillCube, seq },
+        })
+      }
+      if ($.model.drillCursor <= 0) {
+        return $.model
+      }
+      const prevMove = drill.moves[$.model.drillCursor - 1]
+      if (prevMove === undefined) {
+        return $.model
+      }
+      const inv = invertMove(prevMove)
+      const seq = $.model.turnSeq + 1
+      return $.evolve({
+        drillCube: applyMove($.model.drillCube, inv),
+        drillCursor: $.model.drillCursor - 1,
+        drillHalfPending: false,
+        drillLastMove: inv,
+        drillMistake: '',
+        drillJustCompleted: false,
+        turnSeq: seq,
+        turnAnim: { move: inv, beforeCube: $.model.drillCube, seq },
+      })
+    },
+    DrillInputMove: ($, { move }) => {
+      const drill = findDrill($.model.drillId)
+      const expected = drill.moves[$.model.drillCursor]
+      if (expected === undefined) {
+        return $.model
+      }
+      const isDoubleExpected = moveDirection(expected) === 'double'
+      const isQuarterOnExpectedFace =
+        isDoubleExpected && moveFace(move) === moveFace(expected) && moveDirection(move) !== 'double'
+
+      if (isQuarterOnExpectedFace && !$.model.drillHalfPending) {
+        const nextCube = applyMove($.model.drillCube, move)
+        const seq = $.model.turnSeq + 1
+        return $.evolve({
+          drillCube: nextCube,
+          drillHalfPending: true,
+          drillLastMove: move,
+          drillMistake: '',
+          drillJustCompleted: false,
+          turnSeq: seq,
+          turnAnim: { move, beforeCube: $.model.drillCube, seq },
+        })
+      }
+
+      const matches = expected === move || (isQuarterOnExpectedFace && $.model.drillHalfPending)
+      if (!matches) {
+        return $.evolve({
+          drillMistake: $.model.drillHalfPending
+            ? `Press ${moveFace(expected)} one more time to finish ${expected}`
+            : `Expected ${expected}, got ${move}`,
+          drillJustCompleted: false,
+        })
+      }
+
+      const nextCube = applyMove($.model.drillCube, move)
+      const nextCursor = $.model.drillCursor + 1
+      const seq = $.model.turnSeq + 1
+      const turnAnim = { move, beforeCube: $.model.drillCube, seq }
+      if (nextCursor < drill.moves.length) {
+        return $.evolve({
+          drillCube: nextCube,
+          drillCursor: nextCursor,
+          drillHalfPending: false,
+          drillLastMove: move,
+          drillMistake: '',
+          drillJustCompleted: false,
+          turnSeq: seq,
+          turnAnim,
+        })
+      }
+      const nextProgress = incrementDrillRep($.model.progress, drill.id, $.model.progress.updatedAtMs + 1)
+      const next = $.evolve({
+        drillCube: nextCube,
+        drillCursor: 0,
+        drillHalfPending: false,
         drillLastMove: move,
         drillMistake: '',
         drillJustCompleted: true,
@@ -796,6 +911,7 @@ export const App = Html.component({
             drillId: next.id,
             drillCube: SOLVED_CUBE,
             drillCursor: 0,
+            drillHalfPending: false,
             drillLastMove: null,
             drillMistake: '',
             drillJustCompleted: false,
@@ -942,6 +1058,11 @@ export const App = Html.component({
                 ]
           ),
           Match.when('drills', () => [
+            { key: ' ', mod: false, shift: false, message: Message.DrillStepNext() },
+            { key: '.', mod: false, shift: false, message: Message.DrillStepNext() },
+            { key: 'j', mod: false, shift: false, message: Message.DrillStepNext() },
+            { key: ',', mod: false, shift: false, message: Message.DrillStepBack() },
+            { key: 'k', mod: false, shift: false, message: Message.DrillStepBack() },
             { key: '[', mod: false, shift: false, message: Message.StepDrillBy({ delta: -1 }) },
             { key: ']', mod: false, shift: false, message: Message.StepDrillBy({ delta: 1 }) },
             { key: 'Backspace', mod: false, shift: false, message: Message.ResetDrill() },
@@ -1124,16 +1245,19 @@ export const App = Html.component({
                   h.div.class('shortcut-group__title').children('2. Guided Solve & 3. Drills'),
                   h.div
                     .class('shortcut-row')
-                    .children(h.span.children('Turn faces'), h.span.class('kbd').children('R U F L D B')),
+                    .children(
+                      h.span.children('Turn faces (tap 2× for U2/R2)'),
+                      h.span.class('kbd').children('R U F L D B')
+                    ),
                   h.div
                     .class('shortcut-row')
                     .children(h.span.children('Counter-CW turn'), h.span.class('kbd').children('Shift + key')),
                   h.div
                     .class('shortcut-row')
-                    .children(h.span.children('Apply next / full step'), h.span.class('kbd').children('Space / Enter')),
+                    .children(h.span.children('Prev / Next move'), h.span.class('kbd').children(', / . or Space')),
                   h.div
                     .class('shortcut-row')
-                    .children(h.span.children('Scramble / Reset'), h.span.class('kbd').children('S / ⌫'))
+                    .children(h.span.children('Switch drill / Reset'), h.span.class('kbd').children('[ ] / ⌫'))
                 ),
               h.div
                 .class('shortcut-group')
@@ -1585,7 +1709,7 @@ export const App = Html.component({
               h.div
                 .class('how-bar')
                 .children(
-                  'Build muscle memory: tap the highlighted orange move below (or press its keyboard letter) in order to complete a rep.'
+                  'Build muscle memory: press R U F L D B (Shift for prime, tap twice for U2/R2), or press Space / . to step through and , to undo.'
                 ),
               h.div.class('lesson-list').children(
                 ...Arr.map(DRILLS, (drill) => {
