@@ -5,14 +5,19 @@ import * as Schema from 'effect/Schema'
 import { DrillId, LessonId } from './curriculum.js'
 import { CubeAuthError, CubeSyncError } from './errors.js'
 import { ProfileProgress } from './progress.js'
+import { PuzzleId } from './puzzle.js'
 
 export const CubeRpcGroup = RpcGroup.make(
   Rpc.make('cube.getProgress', {
+    payload: {
+      puzzleId: Schema.optional(PuzzleId),
+    },
     success: ProfileProgress,
     error: Schema.Union([CubeAuthError, CubeSyncError]),
   }),
   Rpc.make('cube.completeLesson', {
     payload: {
+      puzzleId: Schema.optional(PuzzleId),
       lessonId: LessonId,
     },
     success: ProfileProgress,
@@ -20,6 +25,7 @@ export const CubeRpcGroup = RpcGroup.make(
   }),
   Rpc.make('cube.recordDrillRep', {
     payload: {
+      puzzleId: Schema.optional(PuzzleId),
       drillId: DrillId,
     },
     success: ProfileProgress,
@@ -27,6 +33,7 @@ export const CubeRpcGroup = RpcGroup.make(
   }),
   Rpc.make('cube.recordSolve', {
     payload: {
+      puzzleId: Schema.optional(PuzzleId),
       scramble: Schema.String,
       durationMs: Schema.Finite,
       dnf: Schema.Boolean,
@@ -36,12 +43,16 @@ export const CubeRpcGroup = RpcGroup.make(
   }),
   Rpc.make('cube.deleteSolve', {
     payload: {
+      puzzleId: Schema.optional(PuzzleId),
       solveId: Schema.String,
     },
     success: ProfileProgress,
     error: Schema.Union([CubeAuthError, CubeSyncError]),
   }),
   Rpc.make('cube.resetProgress', {
+    payload: {
+      puzzleId: Schema.optional(PuzzleId),
+    },
     success: ProfileProgress,
     error: Schema.Union([CubeAuthError, CubeSyncError]),
   })

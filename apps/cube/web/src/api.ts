@@ -65,7 +65,7 @@ export class CubeWebApi extends Context.Service<CubeWebApi>()('@garage/cube-web/
       authStatus,
       connectSync,
       disconnectSync,
-      getProgress: rpc('cube.getProgress', undefined).pipe(
+      getProgress: rpc('cube.getProgress', {}).pipe(
         Effect.mapError(mapErr('Could not load progress')),
         Effect.withSpan('cubeWeb.getProgress')
       ),

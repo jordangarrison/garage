@@ -1,55 +1,81 @@
 import type { Html } from '@effect/ui/html'
-import { describeMove, moveDirection, moveFace } from '@garage/cube'
-import type { CubeState, Face, Move, PaintColor } from '@garage/cube'
+import { cubeSize, describeMove, moveDirection, moveFace, parseMoveToken, stickerIndex } from '@garage/cube'
+import type { CubeState, Face, Move, PaintColor, ParsedMove } from '@garage/cube'
 import * as Arr from 'effect/Array'
 import * as Match from 'effect/Match'
 import * as Option from 'effect/Option'
 
-interface FaceSpec {
-  readonly face: Face
-  readonly offset: number
-}
-
-const FACES: ReadonlyArray<FaceSpec> = [
-  { face: 'U', offset: 0 },
-  { face: 'R', offset: 4 },
-  { face: 'F', offset: 8 },
-  { face: 'D', offset: 12 },
-  { face: 'L', offset: 16 },
-  { face: 'B', offset: 20 },
-]
+const FACE_ORDER: ReadonlyArray<Face> = ['U', 'R', 'F', 'D', 'L', 'B']
+const ALL_SIX_FACES: ReadonlyArray<Face> = ['U', 'D', 'F', 'B', 'R', 'L']
 
 interface CubieSpec {
   readonly id: string
-  readonly x: -1 | 1
-  readonly y: -1 | 1
-  readonly z: -1 | 1
+  readonly xi: number
+  readonly yi: number
+  readonly zi: number
+  readonly gx: number
+  readonly gy: number
+  readonly gz: number
   readonly stickers: Partial<Readonly<Record<Face, number>>>
 }
 
-const CUBIES: ReadonlyArray<CubieSpec> = [
-  { id: 'UBL', x: -1, y: -1, z: -1, stickers: { U: 0, L: 16, B: 21 } },
-  { id: 'UBR', x: 1, y: -1, z: -1, stickers: { U: 1, R: 5, B: 20 } },
-  { id: 'UFL', x: -1, y: -1, z: 1, stickers: { U: 2, F: 8, L: 17 } },
-  { id: 'UFR', x: 1, y: -1, z: 1, stickers: { U: 3, R: 4, F: 9 } },
-  { id: 'DFL', x: -1, y: 1, z: 1, stickers: { D: 12, F: 10, L: 19 } },
-  { id: 'DFR', x: 1, y: 1, z: 1, stickers: { D: 13, R: 6, F: 11 } },
-  { id: 'DBL', x: -1, y: 1, z: -1, stickers: { D: 14, L: 18, B: 23 } },
-  { id: 'DBR', x: 1, y: 1, z: -1, stickers: { D: 15, R: 7, B: 22 } },
-]
+const buildCubies = (n: number): ReadonlyArray<CubieSpec> => {
+  const half = (n - 1) / 2
+  const out: Array<CubieSpec> = []
+  for (let xi = 0; xi < n; xi++) {
+    for (let yi = 0; yi < n; yi++) {
+      for (let zi = 0; zi < n; zi++) {
+        const isInterior = xi > 0 && xi < n - 1 && yi > 0 && yi < n - 1 && zi > 0 && zi < n - 1
+        if (isInterior) {
+          continue
+        }
+        const stickers: Partial<Record<Face, number>> = {}
+        if (yi === 0) {
+          stickers.U = stickerIndex({ size: n, face: 'U', row: zi, col: xi })
+        }
+        if (xi === n - 1) {
+          stickers.R = stickerIndex({ size: n, face: 'R', row: yi, col: n - 1 - zi })
+        }
+        if (zi === n - 1) {
+          stickers.F = stickerIndex({ size: n, face: 'F', row: yi, col: xi })
+        }
+        if (yi === n - 1) {
+          stickers.D = stickerIndex({ size: n, face: 'D', row: n - 1 - zi, col: xi })
+        }
+        if (xi === 0) {
+          stickers.L = stickerIndex({ size: n, face: 'L', row: yi, col: zi })
+        }
+        if (zi === 0) {
+          stickers.B = stickerIndex({ size: n, face: 'B', row: yi, col: n - 1 - xi })
+        }
+        out.push({
+          id: `${xi}-${yi}-${zi}`,
+          xi,
+          yi,
+          zi,
+          gx: xi - half,
+          gy: yi - half,
+          gz: zi - half,
+          stickers,
+        })
+      }
+    }
+  }
+  return out
+}
 
-const ALL_SIX_FACES: ReadonlyArray<Face> = ['U', 'D', 'F', 'B', 'R', 'L']
-
-const isCubieOnFace = (cubie: CubieSpec, face: Face): boolean =>
-  Match.value(face).pipe(
-    Match.when('U', () => cubie.y === -1),
-    Match.when('D', () => cubie.y === 1),
-    Match.when('R', () => cubie.x === 1),
-    Match.when('L', () => cubie.x === -1),
-    Match.when('F', () => cubie.z === 1),
-    Match.when('B', () => cubie.z === -1),
+const isCubieInMove = (cubie: CubieSpec, n: number, parsed: ParsedMove): boolean => {
+  const depth = Match.value(parsed.face).pipe(
+    Match.when('U', () => cubie.yi),
+    Match.when('D', () => n - 1 - cubie.yi),
+    Match.when('L', () => cubie.xi),
+    Match.when('R', () => n - 1 - cubie.xi),
+    Match.when('B', () => cubie.zi),
+    Match.when('F', () => n - 1 - cubie.zi),
     Match.exhaustive
   )
+  return depth >= parsed.layerStart && depth <= parsed.layerEnd
+}
 
 const moveTurnTransform = (move: Move): string => {
   const face = moveFace(move)
@@ -107,7 +133,7 @@ const renderCubie = <Msg>({
   h.div
     .class('cubie')
     .style({
-      transform: `translate3d(calc(${cubie.x} * var(--cubie-offset)), calc(${cubie.y} * var(--cubie-offset)), calc(${cubie.z} * var(--cubie-offset)))`,
+      transform: `translate3d(calc(${cubie.gx} * var(--cubie-step)), calc(${cubie.gy} * var(--cubie-step)), calc(${cubie.gz} * var(--cubie-step)))`,
     })
     .children(
       ...Arr.map(ALL_SIX_FACES, (face) => {
@@ -171,6 +197,10 @@ export const renderCube3D = <Msg>({
   readonly onDragStart: (coords: { readonly x: number; readonly y: number }) => Msg
   readonly onResetCamera: () => Msg
 }) => {
+  const n = Math.max(2, cubeSize(cube))
+  const cubies = buildCubies(n)
+  const faceCells = n * n
+
   const displayStickers: ReadonlyArray<PaintColor> = Option.match(turnAnim, {
     onNone: () => cube,
     onSome: (anim) => anim.beforeCube,
@@ -182,20 +212,20 @@ export const renderCube3D = <Msg>({
   const moveInfo = Option.map(bannerMove, describeMove)
   const highlightFace = Option.map(moveInfo, (info) => info.face)
 
-  const turningFace = Option.map(turnAnim, (anim) => moveFace(anim.move))
-  const staticCubies = Option.match(turningFace, {
-    onNone: () => CUBIES,
-    onSome: (face) => Arr.filter(CUBIES, (cubie) => !isCubieOnFace(cubie, face)),
+  const turningParsed = Option.flatMap(turnAnim, (anim) => parseMoveToken(anim.move))
+  const staticCubies = Option.match(turningParsed, {
+    onNone: () => cubies,
+    onSome: (parsed) => Arr.filter(cubies, (cubie) => !isCubieInMove(cubie, n, parsed)),
   })
-  const turningCubies = Option.match(turningFace, {
+  const turningCubies = Option.match(turningParsed, {
     onNone: () => Arr.empty<CubieSpec>(),
-    onSome: (face) => Arr.filter(CUBIES, (cubie) => isCubieOnFace(cubie, face)),
+    onSome: (parsed) => Arr.filter(cubies, (cubie) => isCubieInMove(cubie, n, parsed)),
   })
 
   return h.div.class('cube-visual-wrap').children(
     h.div
       .class(dragging ? 'cube-stage cube-stage--dragging' : 'cube-stage')
-      .attr('aria-label', '3D 2x2 Cube — drag to rotate')
+      .attr('aria-label', `3D ${n}x${n} Cube — drag to rotate`)
       .on('pointerdown', ({ x, y }) => onDragStart({ x, y }))
       .on('dblclick', () => onResetCamera())
       .children(
@@ -210,7 +240,7 @@ export const renderCube3D = <Msg>({
         ),
         h.div
           .class(dragging ? 'cube-scene cube-scene--dragging' : 'cube-scene')
-          .style({ transform: `rotateX(${rotX}deg) rotateY(${rotY}deg)` })
+          .style({ '--cube-n': String(n), transform: `rotateX(${rotX}deg) rotateY(${rotY}deg)` })
           .children(
             ...Arr.map(staticCubies, (cubie) =>
               renderCubie({
@@ -260,11 +290,13 @@ export const renderCube3D = <Msg>({
     showNet || Option.isSome(selectedSticker)
       ? h.div
           .class('net-grid')
+          .style({ '--cube-n': String(n) })
           .attr('aria-label', '2D Cube Net')
           .children(
-            ...Arr.map(FACES, ({ face, offset }) =>
-              h.div.class(`net-face net-face--${face}`).children(
-                ...Arr.makeBy(4, (i) => {
+            ...Arr.map(FACE_ORDER, (face, faceIdx) => {
+              const offset = faceIdx * faceCells
+              return h.div.class(`net-face net-face--${face}`).children(
+                ...Arr.makeBy(faceCells, (i) => {
                   const idx = offset + i
                   const color = paintAt(cube, idx)
                   const isTarget = Option.isSome(selectedSticker) && selectedSticker.value === idx
@@ -282,7 +314,7 @@ export const renderCube3D = <Msg>({
                   })
                 })
               )
-            )
+            })
           )
       : undefined
   )
