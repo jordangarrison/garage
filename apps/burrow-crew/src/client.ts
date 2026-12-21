@@ -26,6 +26,7 @@ function host() {
   let paused = false
   let tv = false
   const phones = S.empty<number>()
+  const reserved = S.empty<number>()
   function leader() {
     return Math.min(...phones)
   }
@@ -60,6 +61,8 @@ function host() {
       }
     }
     if (!tv) {
+      S.remove(reserved, 0)
+      S.remove(reserved, 1)
       m.join(0, false)
     }
     paint()
@@ -185,6 +188,18 @@ function host() {
       tag.style.background = colors[id] ?? 'white'
       tag.textContent = player.safe ? '✓' : player.hearts === 0 ? '×' : String(id + 1)
       el('crew').append(tag)
+    }
+    for (const id of reserved) {
+      const button = document.createElement('button')
+      button.textContent = 'Free P' + (id + 1)
+      button.style.color = colors[id] ?? 'white'
+      button.title = 'Release disconnected Player ' + (id + 1) + ' for a new phone'
+      button.onclick = () => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send('free ' + id)
+        }
+      }
+      el('crew').append(button)
     }
   }
   el('skip').onclick = () => {
@@ -361,11 +376,17 @@ function host() {
       }
       return
     }
+    if (type === 'free' || type === 'join') {
+      S.remove(reserved, id)
+    }
     if (type === 'join') {
       S.add(phones, id)
       m.joinController(id, extra)
     }
     if (type === 'leave') {
+      if (tv || id >= 2) {
+        S.add(reserved, id)
+      }
       S.remove(phones, id)
       m.leaveController(id, extra)
       M.remove(pending, id)

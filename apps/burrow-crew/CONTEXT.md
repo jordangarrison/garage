@@ -41,6 +41,12 @@ larger QR code. Up to seven phones can play. The lowest numbered phone
 can start, pause and resume. Any phone can choose the next mine or retry. When the last phone
 leaves, the simulation waits for another phone.
 
+When a phone leaves, the room holds its player number and color for the
+same browser. A new phone gets an unused number. Select **Free P3** on
+the shared screen to make an absent Player 3’s number available to another
+phone. Freeing the number does not reset the original player’s hearts.
+Reservations last until the room closes or the host releases them.
+
 Exit TV mode keeps the room, score and connected phones. A keyboard
 seat occupied by a phone becomes available when that phone leaves.
 

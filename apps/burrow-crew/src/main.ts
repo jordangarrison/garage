@@ -10,10 +10,11 @@ import * as Schedule from 'effect/Schedule'
 import { randomId } from './identifier'
 import page from './index.html'
 import { phoneAddresses } from './networks'
-import { phoneSeat } from './seats'
+import { ReservedSeats } from './seats'
 type Peer = { controller: string; session: string; code: string; id: number; tv: boolean }
 type Socket = ServerWebSocket<Peer>
-const rooms = M.empty<string, M.MutableHashMap<number, Socket>>()
+type Room = { peers: M.MutableHashMap<number, Socket>; seats: ReservedSeats }
+const rooms = M.empty<string, Room>()
 let addresses = phoneAddresses(networkInterfaces())
 Effect.runFork(
   Effect.repeat(
@@ -24,7 +25,7 @@ Effect.runFork(
       }
       addresses = current
       for (const [code, room] of rooms) {
-        Option.getOrUndefined(M.get(room, -1))?.send('room ' + code + ' ' + addresses)
+        Option.getOrUndefined(M.get(room.peers, -1))?.send('room ' + code + ' ' + addresses)
       }
     }),
     Schedule.spaced('5 seconds')
@@ -43,7 +44,7 @@ Bun.serve({
     const session = url.searchParams.get('session') ?? ''
     if (url.pathname === '/resume') {
       for (const [code, room] of rooms) {
-        if (session !== '' && Option.getOrUndefined(M.get(room, -1))?.data.session === session) {
+        if (session !== '' && Option.getOrUndefined(M.get(room.peers, -1))?.data.session === session) {
           return new Response(code)
         }
       }
@@ -60,21 +61,8 @@ Bun.serve({
       } while (M.has(rooms, code) && M.size(rooms) < 9000)
     }
     const room = Option.getOrUndefined(M.get(rooms, code))
-    const host = room === undefined ? undefined : Option.getOrUndefined(M.get(room, -1))
+    const host = room === undefined ? undefined : Option.getOrUndefined(M.get(room.peers, -1))
     if (join !== null && session !== '' && host?.data.session !== session) {
-      return new Response(null, { status: 409 })
-    }
-    const id =
-      join === null
-        ? -1
-        : Option.getOrUndefined(
-            phoneSeat({
-              preferred: session === '' ? -1 : Number(url.searchParams.get('seat') ?? -1),
-              tv: host?.data.tv === true,
-              occupied: (seat) => room === undefined || M.has(room, seat),
-            })
-          )
-    if (id === undefined || (join !== null && room === undefined) || (join === null && room !== undefined)) {
       return new Response(null, { status: 409 })
     }
     const headers = new Headers()
@@ -84,6 +72,22 @@ Bun.serve({
       const saved = new Bun.CookieMap(req.headers.get('cookie') ?? '').get(name) ?? ''
       controller = /^[a-f0-9]{32}$/.test(saved) ? saved : randomId()
       headers.set('Set-Cookie', name + '=' + controller + '; Path=/room; HttpOnly; SameSite=Strict')
+    }
+    const id =
+      join === null
+        ? -1
+        : room === undefined
+          ? undefined
+          : Option.getOrUndefined(
+              room.seats.available({
+                controller,
+                preferred: session === '' ? -1 : Number(url.searchParams.get('seat') ?? -1),
+                tv: host?.data.tv === true,
+                occupied: (seat) => M.has(room.peers, seat),
+              })
+            )
+    if (id === undefined || (join === null && room !== undefined)) {
+      return new Response(null, { status: 409 })
     }
     if (
       server.upgrade(req, {
@@ -108,45 +112,56 @@ Bun.serve({
     open(ws) {
       const { code, id } = ws.data
       if (id === -1) {
-        M.set(rooms, code, M.empty<number, Socket>())
+        M.set(rooms, code, { peers: M.empty<number, Socket>(), seats: new ReservedSeats() })
       }
       const room = Option.getOrUndefined(M.get(rooms, code))
-      if (room === undefined || M.has(room, id)) {
+      if (room === undefined || M.has(room.peers, id)) {
         ws.close()
         return
       }
-      if (id !== -1 && Arr.some([...M.values(room)], (peer) => peer.data.controller === ws.data.controller)) {
+      if (id !== -1 && Arr.some([...M.values(room.peers)], (peer) => peer.data.controller === ws.data.controller)) {
         ws.close()
         return
       }
-      M.set(room, id, ws)
+      M.set(room.peers, id, ws)
       if (id === -1) {
         ws.send('room ' + code + ' ' + addresses)
       } else {
+        room.seats.release(id)
         ws.send('pad ' + id + ' ' + ws.data.session)
-        Option.getOrUndefined(M.get(room, -1))?.send('join ' + id + ' ' + ws.data.controller)
+        Option.getOrUndefined(M.get(room.peers, -1))?.send('join ' + id + ' ' + ws.data.controller)
       }
     },
     message(ws, msg) {
       const { code, id } = ws.data
       const room = Option.getOrUndefined(M.get(rooms, code))
-      if (room === undefined || typeof msg !== 'string' || Option.getOrUndefined(M.get(room, id)) !== ws) {
+      if (room === undefined || typeof msg !== 'string' || Option.getOrUndefined(M.get(room.peers, id)) !== ws) {
         return
       }
       if (id === -1) {
         if (msg === 'tv' || msg === 'desktop') {
           ws.data.tv = msg === 'tv'
+          if (!ws.data.tv) {
+            room.seats.release(0)
+            room.seats.release(1)
+          }
           ws.send('mode ' + msg)
+        } else if (/^free [0-6]$/.test(msg)) {
+          const seat = Number(msg[5])
+          if (!M.has(room.peers, seat)) {
+            room.seats.release(seat)
+            ws.send(msg)
+          }
         } else if (
           /^menu [0-6] [0-3s] (Start game|Start mine|Next mine|Pause|Resume|Retry mine|Play again|hide|won|lost|lastloss|final)$/.test(
             msg
           )
         ) {
-          Option.getOrUndefined(M.get(room, Number(msg[5])))?.send(msg)
+          Option.getOrUndefined(M.get(room.peers, Number(msg[5])))?.send(msg)
         }
         return
       }
-      const host = Option.getOrUndefined(M.get(room, -1))
+      const host = Option.getOrUndefined(M.get(room.peers, -1))
       if (/^(play|advance|retry|again)$/.test(msg)) {
         host?.send(msg + ' ' + id)
       } else if (/^[lrud]?b?$/.test(msg)) {
@@ -156,17 +171,21 @@ Bun.serve({
     close(ws) {
       const { code, id } = ws.data
       const room = Option.getOrUndefined(M.get(rooms, code))
-      if (room === undefined || Option.getOrUndefined(M.get(room, id)) !== ws) {
+      if (room === undefined || Option.getOrUndefined(M.get(room.peers, id)) !== ws) {
         return
       }
-      M.remove(room, id)
+      M.remove(room.peers, id)
       if (id === -1) {
         M.remove(rooms, code)
-        for (const pad of M.values(room)) {
+        for (const pad of M.values(room.peers)) {
           pad.close()
         }
       } else {
-        Option.getOrUndefined(M.get(room, -1))?.send('leave ' + id + ' ' + ws.data.controller)
+        const host = Option.getOrUndefined(M.get(room.peers, -1))
+        if (host?.data.tv === true || id >= 2) {
+          room.seats.hold(id, ws.data.controller)
+        }
+        host?.send('leave ' + id + ' ' + ws.data.controller)
       }
     },
   },

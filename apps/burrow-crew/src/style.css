@@ -145,6 +145,14 @@ p b,
   border-radius: 50%;
   margin: 3px;
 }
+#crew button {
+  margin: 3px;
+  padding: 4px 7px;
+  font-size: clamp(14px, 2vmin, 22px);
+  background: #211933;
+  border: 1px dashed currentColor;
+  box-shadow: none;
+}
 p + p b {
   background: #53edff;
 }
