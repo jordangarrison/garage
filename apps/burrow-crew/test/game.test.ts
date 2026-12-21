@@ -254,3 +254,22 @@ it('doubles a teammate’s pumping for eight seconds after collecting the bolt',
   expect(m.powerTicks).toBe(0)
   expect(m.slimes[0]?.pressure).toBe(1)
 })
+
+it('allows the crew to skip a failed mine without banking its points or counting a rescue', () => {
+  const m = new Mine()
+  m.join(4)
+  m.stage = 'won'
+  m.score = 650
+  m.nextLevel()
+  m.stage = 'lost'
+  m.score = 900
+  m.hearts = 0
+  m.nextLevel()
+  expect(m.levelIndex).toBe(2)
+  expect(m.score).toBe(650)
+  expect(m.rescued).toBe(0)
+  expect(m.hearts).toBe(3)
+  expect(M.has(m.players, 4)).toBe(true)
+  m.nextLevel()
+  expect(m.levelIndex).toBe(2)
+})

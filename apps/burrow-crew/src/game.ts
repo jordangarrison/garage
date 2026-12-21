@@ -73,6 +73,7 @@ export class Mine {
   gems = S.empty<number>()
   slimes: Array<Slime> = []
   hearts = 3
+  rescued = 0
   score = 0
   ticks = 0
   stage: 'ready' | 'dig' | 'rescue' | 'won' | 'lost' = 'ready'
@@ -80,14 +81,51 @@ export class Mine {
     this.join(0)
     this.resetLevel()
   }
+  checkpoint() {
+    const won = this.stage === 'won'
+    return (
+      this.levelIndex +
+      ':' +
+      (won ? this.score : this.startingScore) +
+      ':' +
+      this.rescued +
+      ':' +
+      (won ? 'won' : 'ready')
+    )
+  }
+  restore(index: number, score: number, rescued: number, won: boolean) {
+    const level = levels[index]
+    if (
+      level === undefined ||
+      !Number.isSafeInteger(score) ||
+      score < 0 ||
+      !Number.isSafeInteger(rescued) ||
+      rescued < Number(won) ||
+      rescued > index + Number(won)
+    ) {
+      return false
+    }
+    this.levelIndex = index
+    this.level = level
+    this.startingScore = score
+    this.rescued = rescued
+    this.resetLevel()
+    if (won) {
+      this.stage = 'won'
+      this.slimes = []
+    }
+    return true
+  }
   nextLevel() {
     const nextMine = levels[this.levelIndex + 1]
-    if (this.stage !== 'won' || nextMine === undefined) {
+    if ((this.stage !== 'won' && this.stage !== 'lost') || nextMine === undefined) {
       return
     }
     this.levelIndex++
     this.level = nextMine
-    this.startingScore = this.score
+    if (this.stage === 'won') {
+      this.startingScore = this.score
+    }
     this.resetLevel()
   }
   retryLevel() {
@@ -291,6 +329,7 @@ export class Mine {
       )
     ) {
       this.score += 500
+      this.rescued++
       this.stage = 'won'
     }
   }

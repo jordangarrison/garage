@@ -586,3 +586,29 @@ a {
     justify-self: start;
   }
 }
+#awake {
+  position: absolute;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  border-radius: 50%;
+}
+#result {
+  margin: auto;
+  padding: 16px;
+}
+#result h2 {
+  font-size: clamp(30px, 8vmin, 60px);
+  margin-bottom: 5vmin;
+}
+#result button {
+  font-size: clamp(24px, 6vmin, 42px);
+  padding: 16px 22px;
+  margin: 8px;
+}
+#proceed {
+  color: #19182e;
+  background: var(--player);
+}

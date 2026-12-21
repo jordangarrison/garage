@@ -30,7 +30,10 @@
             <span id="hearts"></span><strong id="score"></strong>
           </nav>
           <canvas width="912" height="720" aria-label="Shared mine"></canvas>
-          <footer><span id="goal" role="status"></span><button id="play">Start game</button></footer>
+          <footer>
+            <span id="goal" role="status"></span><button hidden id="skip">Next mine</button
+            ><button id="play">Start game</button>
+          </footer>
         </article>
         <aside>
           <div id="keys">
@@ -63,7 +66,22 @@
     <div id="pad" hidden>
       <div id="pad-bar">
         <h2 id="status"></h2>
+        <video
+          id="awake"
+          muted
+          loop
+          playsinline
+          preload="none"
+          disablepictureinpicture
+          aria-hidden="true"
+          src="./awake.mp4"
+        ></video>
         <button hidden id="remote"></button><a href="/">Leave room</a>
+      </div>
+      <div id="result" hidden>
+        <h2 id="outcome" role="status"></h2>
+        <button id="proceed">Next mine</button>
+        <button id="retry">Retry mine</button>
       </div>
       <div id="controls">
         <div id="move" aria-label="Drag anywhere on the left to move">

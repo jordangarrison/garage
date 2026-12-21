@@ -6,122 +6,23 @@ import * as Str from 'effect/String'
 import qr from 'qrcode-generator'
 
 import { draw } from './art'
+import { controller } from './controller'
 import { Mine, colors, stepMs } from './game'
-import { captureGestures } from './gestures'
 import { levels } from './levels'
-import { Thumbstick } from './stick'
+import { loadSession, reconnect, saveSession } from './session'
 const el = (id: string) => document.getElementById(id) ?? document.body
 const join = new URL(location.href).searchParams.get('join')
 const endpoint = new URL('/room', location.href)
 endpoint.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-if (join !== null) {
-  endpoint.searchParams.set('join', join)
-}
-const socket = new WebSocket(endpoint)
-function controller() {
-  document.documentElement.classList.add('controller')
-  captureGestures(el('controls'))
-  document.querySelector('main')?.remove()
-  el('pad').hidden = false
-  el('status').textContent = 'Joining…'
-  const move = el('move')
-  const pump = el('pump')
-  const base = el('base')
-  const knob = el('knob')
-  let stick = new Thumbstick(0, 0)
-  let steering = -1
-  const pumping = S.empty<number>()
-  let sent = ''
-  function send() {
-    const active = S.size(pumping) > 0
-    pump.classList.toggle('held', active)
-    const keys = stick.direction + (active ? 'b' : '')
-    if (socket.readyState === WebSocket.OPEN && sent !== keys) {
-      socket.send(keys)
-      sent = keys
-    }
-  }
-  function position() {
-    base.style.left = stick.x + 'px'
-    base.style.top = stick.y + 'px'
-    knob.style.transform = 'translate(' + stick.dx * 2 + 'px,' + stick.dy * 2 + 'px)'
-  }
-  function releaseStick() {
-    steering = -1
-    stick = new Thumbstick(0, 0)
-    base.style.removeProperty('left')
-    base.style.removeProperty('top')
-    knob.style.removeProperty('transform')
-    move.classList.remove('held')
-  }
-  let radius = 40
-  move.onpointerdown = (e) => {
-    if (steering !== -1) {
-      return
-    }
-    move.setPointerCapture(e.pointerId)
-    steering = e.pointerId
-    stick = new Thumbstick(e.clientX, e.clientY)
-    radius = Math.min(18, base.offsetWidth * 0.14)
-    move.classList.add('held')
-    position()
-  }
-  move.onpointermove = (e) => {
-    if (e.pointerId !== steering) {
-      return
-    }
-    stick.move(e.clientX, e.clientY, radius)
-    position()
-    send()
-  }
-  pump.onpointerdown = (e) => {
-    pump.setPointerCapture(e.pointerId)
-    S.add(pumping, e.pointerId)
-    send()
-  }
-  function release(e: PointerEvent) {
-    if (e.pointerId === steering) {
-      releaseStick()
-    }
-    S.remove(pumping, e.pointerId)
-    send()
-  }
-  for (const zone of [move, pump]) {
-    zone.onpointerup = release
-    zone.onpointercancel = release
-    zone.onlostpointercapture = release
-  }
-  function reset() {
-    releaseStick()
-    S.clear(pumping)
-    send()
-  }
-  window.onblur = reset
-  window.onpagehide = reset
-  window.onresize = reset
-  document.onvisibilitychange = reset
-  const remote = el('remote')
-  remote.onclick = () => socket.send('play')
-  socket.onmessage = (e) => {
-    if (/^menu /.test(String(e.data))) {
-      const label = Str.slice(7)(String(e.data))
-      remote.hidden = label === 'hide'
-      remote.textContent = label
-      return
-    }
-    const id = Number(Str.split(String(e.data), ' ')[1])
-    send()
-    el('status').textContent = 'Player ' + (id + 1) + ' · Room ' + join
-    el('pad').style.setProperty('--player', colors[id] ?? 'white')
-  }
-  socket.onclose = () => {
-    el('status').textContent = 'Room closed, full or unavailable'
-    remote.hidden = true
-    el('controls').hidden = true
-  }
-}
 function host() {
-  let m = new Mine()
+  const saved = loadSession()
+  const { session } = saved
+  endpoint.searchParams.set('session', session)
+  if (saved.tv) {
+    endpoint.searchParams.set('tv', '1')
+  }
+  const socket = new WebSocket(endpoint)
+  let m = saved.mine
   let paused = false
   let tv = false
   const phones = S.empty<number>()
@@ -160,9 +61,6 @@ function host() {
     }
     if (!tv) {
       m.join(0)
-      if (S.size(phones) > 0 && socket.readyState === WebSocket.OPEN) {
-        socket.send('menu ' + leader() + ' hide')
-      }
     }
     paint()
   }
@@ -199,6 +97,7 @@ function host() {
     return m.levelIndex === levels.length - 1
   }
   function paint() {
+    saveSession({ session, tv, mine: m })
     render()
     el('score').textContent = Str.padStart(6, '0')(String(m.score))
     el('hearts').textContent = Str.repeat(m.hearts)('♥ ')
@@ -220,9 +119,9 @@ function host() {
             (m.powerTicks > 0 ? '' : m.powerAvailable ? ' · Grab ⚡ for double pump!' : ' · Team up on purple!'),
           rescue: power + 'Dig to the ' + animal + '!',
           won: lastMine()
-            ? 'All ' + levels.length + ' animals rescued!'
+            ? 'Campaign complete! ' + m.rescued + ' animals rescued!'
             : 'You saved the ' + animal + '! Up next · ' + levels[m.levelIndex + 1]?.name,
-          lost: 'Out of hearts! Try this mine again.',
+          lost: 'Out of hearts!',
         }[m.stage]
     play.textContent = paused
       ? 'Resume'
@@ -234,13 +133,23 @@ function host() {
           won: lastMine() ? 'Play again' : 'Next mine',
         }[m.stage]
     play.toggleAttribute('disabled', emptyTv())
+    el('skip').hidden = m.stage !== 'lost' || lastMine()
     if (emptyTv()) {
       el('goal').textContent = 'Scan the code to join with your phone'
       el('lead').textContent = 'Up to 7 phones'
     } else if (tv) {
       el('lead').textContent = 'Player ' + (leader() + 1) + ' controls the game'
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send('menu ' + leader() + ' ' + play.textContent)
+    }
+    if (socket.readyState === WebSocket.OPEN) {
+      for (const id of phones) {
+        let menu = tv && id === leader() ? play.textContent : 'hide'
+        if (m.stage === 'lost') {
+          menu = lastMine() ? 'lastloss' : 'lost'
+        }
+        if (m.stage === 'won') {
+          menu = lastMine() ? 'final' : 'won'
+        }
+        socket.send('menu ' + id + ' ' + menu)
       }
     }
     el('crew').replaceChildren()
@@ -250,6 +159,13 @@ function host() {
       tag.textContent = String(id + 1)
       el('crew').append(tag)
     }
+  }
+  el('skip').onclick = () => {
+    if (m.stage !== 'lost' || lastMine()) {
+      return
+    }
+    m.nextLevel()
+    resetInputs()
   }
   play.onclick = () => {
     if (m.stage === 'lost') {
@@ -270,6 +186,9 @@ function host() {
     } else {
       paused = !paused
     }
+    resetInputs()
+  }
+  function resetInputs() {
     M.clear(held)
     M.clear(pending)
     for (const p of M.values(m.players)) {
@@ -391,16 +310,28 @@ function host() {
       setMode(value === 'tv')
       return
     }
+    if (type === 'advance' || type === 'retry' || type === 'again') {
+      if (!S.has(phones, id)) {
+        return
+      }
+      if (type === 'advance' && m.stage === 'lost') {
+        el('skip').click()
+      } else if (
+        (type === 'retry' && m.stage === 'lost') ||
+        (type === 'advance' && m.stage === 'won' && !lastMine()) ||
+        (type === 'again' && m.stage === 'won' && lastMine())
+      ) {
+        play.click()
+      }
+      return
+    }
     if (type === 'play') {
-      if (tv && id === leader()) {
+      if (tv && id === leader() && m.stage !== 'won' && m.stage !== 'lost') {
         play.click()
       }
       return
     }
     if (type === 'join') {
-      if (tv && S.size(phones) > 0 && id < leader()) {
-        socket.send('menu ' + leader() + ' hide')
-      }
       S.add(phones, id)
       m.join(id)
     }
@@ -416,6 +347,16 @@ function host() {
     paint()
   }
   socket.onclose = () => {
+    paused = m.stage === 'dig' || m.stage === 'rescue'
+    resetInputs()
+    el('room').textContent = 'Reconnecting…'
+    reconnect({
+      path: '/health',
+      ready: () => location.reload(),
+      expired: () => {
+        el('room').textContent = 'Offline · reload to reconnect'
+      },
+    })
     if (toggle !== null) {
       toggle.disabled = true
     }
@@ -423,10 +364,9 @@ function host() {
     el('url').removeAttribute('href')
     el('url').textContent = ''
     el('hint').textContent = ''
-    el('room').textContent = 'Offline · reload to reconnect'
     el('qr').replaceChildren()
   }
-  paint()
+  setMode(saved.tv)
   function advance() {
     const released = S.empty<number>()
     for (const [id, keys] of pending) {
@@ -469,5 +409,11 @@ function host() {
 if (join === null) {
   host()
 } else {
-  controller()
+  endpoint.searchParams.set('join', join)
+  const resume = new URL(location.href).searchParams.get('session')
+  if (resume !== null) {
+    endpoint.searchParams.set('session', resume)
+    endpoint.searchParams.set('seat', new URL(location.href).searchParams.get('seat') ?? '-1')
+  }
+  controller({ socket: new WebSocket(endpoint), join })
 }
