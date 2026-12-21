@@ -87,7 +87,7 @@ jobs:
           id=$(gh api --paginate "$comments" |
             jq -sr --arg marker "$marker" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))][0].id // empty')
           if [[ -n "$URL" ]]; then
-            message="[Open 2x2 Cube Coach preview]($URL) for `${SHA:0:7}`."
+            message="[Open 2x2 Cube Coach preview]($URL) for \`${SHA:0:7}\`."
           elif [[ -n "$id" ]]; then
             message="2x2 Cube Coach preview removed."
           else
