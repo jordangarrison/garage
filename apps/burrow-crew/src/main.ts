@@ -1,7 +1,6 @@
 import { networkInterfaces } from 'node:os'
 
 import type { ServerWebSocket } from 'bun'
-import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as M from 'effect/MutableHashMap'
 import * as Option from 'effect/Option'
@@ -9,7 +8,8 @@ import * as Schedule from 'effect/Schedule'
 
 import page from './index.html'
 import { phoneAddresses } from './networks'
-type Peer = { code: string; id: number }
+import { phoneSeat } from './seats'
+type Peer = { code: string; id: number; tv: boolean }
 type Socket = ServerWebSocket<Peer>
 const rooms = M.empty<string, M.MutableHashMap<number, Socket>>()
 let addresses = phoneAddresses(networkInterfaces())
@@ -45,22 +45,25 @@ Bun.serve({
       } while (M.has(rooms, code) && M.size(rooms) < 9000)
     }
     const room = Option.getOrUndefined(M.get(rooms, code))
+    const host = room === undefined ? undefined : Option.getOrUndefined(M.get(room, -1))
     const id =
       join === null
         ? -1
-        : Option.getOrUndefined(Arr.findFirst([2, 3, 4, 5, 6], (i) => room !== undefined && !M.has(room, i)))
+        : Option.getOrUndefined(
+            phoneSeat({ tv: host?.data.tv === true, occupied: (seat) => room === undefined || M.has(room, seat) })
+          )
     if (id === undefined || (join !== null && room === undefined) || (join === null && room !== undefined)) {
       return new Response(null, { status: 409 })
     }
-    if (server.upgrade(req, { data: { code, id } })) {
+    if (server.upgrade(req, { data: { code, id, tv: false } })) {
       return
     }
     return new Response(null, { status: 400 })
   },
   websocket: {
-    data: { code: '', id: -1 },
+    data: { code: '', id: -1, tv: false },
     idleTimeout: 0,
-    maxPayloadLength: 16,
+    maxPayloadLength: 32,
     open(ws) {
       const { code, id } = ws.data
       if (id === -1) {
@@ -81,11 +84,24 @@ Bun.serve({
     },
     message(ws, msg) {
       const { code, id } = ws.data
-      if (id >= 2 && typeof msg === 'string' && /^[lrud]?b?$/.test(msg)) {
-        const room = Option.getOrUndefined(M.get(rooms, code))
-        if (room !== undefined) {
-          Option.getOrUndefined(M.get(room, -1))?.send('key ' + id + ' ' + msg)
+      const room = Option.getOrUndefined(M.get(rooms, code))
+      if (room === undefined || typeof msg !== 'string' || Option.getOrUndefined(M.get(room, id)) !== ws) {
+        return
+      }
+      if (id === -1) {
+        if (msg === 'tv' || msg === 'desktop') {
+          ws.data.tv = msg === 'tv'
+          ws.send('mode ' + msg)
+        } else if (/^menu [0-6] (Start game|Start mine|Next mine|Pause|Resume|Retry mine|Play again|hide)$/.test(msg)) {
+          Option.getOrUndefined(M.get(room, Number(msg[5])))?.send(msg)
         }
+        return
+      }
+      const host = Option.getOrUndefined(M.get(room, -1))
+      if (msg === 'play') {
+        host?.send('play ' + id)
+      } else if (/^[lrud]?b?$/.test(msg)) {
+        host?.send('key ' + id + ' ' + msg)
       }
     },
     close(ws) {

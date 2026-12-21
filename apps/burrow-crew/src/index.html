@@ -12,6 +12,7 @@
       <header>
         <h1>Burrow Crew</h1>
         <form>
+          <button id="tv" type="button" disabled>TV mode</button>
           <input
             aria-label="Room code"
             placeholder="Room code"
@@ -32,11 +33,17 @@
           <footer><span id="goal" role="status"></span><button id="play">Start game</button></footer>
         </article>
         <aside>
-          <h2>Keyboard</h2>
-          <p><b>1</b> <kbd>W A S D</kbd> + <kbd>Space</kbd></p>
-          <p><b>2</b> <kbd>← ↑ ↓ →</kbd> + <kbd>Enter</kbd></p>
-          <hr />
-          <h2>Phone players</h2>
+          <div id="keys">
+            <h2>Keyboard</h2>
+            <p><b>1</b> <kbd>W A S D</kbd> + <kbd>Space</kbd></p>
+            <p><b>2</b> <kbd>← ↑ ↓ →</kbd> + <kbd>Enter</kbd></p>
+            <hr />
+          </div>
+          <div class="tv-only">
+            <h1>Burrow Crew</h1>
+            <h2>Scan to play</h2>
+          </div>
+          <h2 id="phone-title">Phone players</h2>
           <div id="networks" role="group" aria-label="Phone connection" hidden>
             <button id="wifi">Wi-Fi</button>
             <button id="tailscale">Tailscale</button>
@@ -46,13 +53,17 @@
           <small><a id="url" target="_blank" rel="noopener"></a></small>
           <p id="hint"></p>
           <div id="crew"></div>
+          <div class="tv-only">
+            <p id="lead"></p>
+            <button id="exit-tv">Exit TV mode</button>
+          </div>
         </aside>
       </section>
     </main>
     <div id="pad" hidden>
       <div id="pad-bar">
         <h2 id="status"></h2>
-        <a href="/">Leave room</a>
+        <button hidden id="remote"></button><a href="/">Leave room</a>
       </div>
       <div id="controls">
         <div id="move" aria-label="Drag anywhere on the left to move">

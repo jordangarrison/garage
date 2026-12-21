@@ -6,9 +6,21 @@ the same Wi-Fi scan the room QR or open the LAN address and enter the code.
 If automatic address selection picks another adapter, open the game on the
 computer using its Wi-Fi IPv4 address instead of localhost.
 
-The host tab runs the mine. Refreshing it closes the room. The server relays
-only controller inputs. Slots 1 and 2 use keyboard controls. Slots 3 through
-7 belong to phones and are freed on disconnect.
+The host tab runs the mine. Refreshing it closes the room. By default,
+players 1 and 2 use the keyboard and phones join as players 3 through 7.
+
+## TV mode
+
+Connect the laptop to the TV. Select TV mode before scanning to give
+the first phone Player 1. The browser requests fullscreen and shows a
+larger QR code. Up to seven phones can play. The lowest numbered phone
+can start, pause, resume, retry and advance the game. When the last phone
+leaves, the simulation waits for another phone.
+
+Exit TV mode keeps the room, score and connected phones. A keyboard
+seat occupied by a phone becomes available when that phone leaves.
+
+## Playing
 
 Dig by moving. Aim down a tunnel and hold Space, Enter or Pump. Purple
 slimes take longer to pop. Green slimes move faster. Two players can pump

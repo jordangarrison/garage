@@ -100,7 +100,15 @@ function controller() {
   window.onpagehide = reset
   window.onresize = reset
   document.onvisibilitychange = reset
+  const remote = el('remote')
+  remote.onclick = () => socket.send('play')
   socket.onmessage = (e) => {
+    if (/^menu /.test(String(e.data))) {
+      const label = Str.slice(7)(String(e.data))
+      remote.hidden = label === 'hide'
+      remote.textContent = label
+      return
+    }
     const id = Number(Str.split(String(e.data), ' ')[1])
     send()
     el('status').textContent = 'Player ' + (id + 1) + ' · Room ' + join
@@ -108,12 +116,56 @@ function controller() {
   }
   socket.onclose = () => {
     el('status').textContent = 'Room closed, full or unavailable'
+    remote.hidden = true
     el('controls').hidden = true
   }
 }
 function host() {
   let m = new Mine()
   let paused = false
+  let tv = false
+  const phones = S.empty<number>()
+  function leader() {
+    return Math.min(...phones)
+  }
+  function emptyTv() {
+    return tv && S.size(phones) === 0
+  }
+  const toggle = document.querySelector<HTMLButtonElement>('#tv')
+  if (toggle !== null) {
+    toggle.onclick = () => {
+      socket.send('tv')
+      document.documentElement.requestFullscreen?.().catch(() => undefined)
+    }
+  }
+  el('exit-tv').onclick = () => {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send('desktop')
+    } else {
+      setMode(false)
+    }
+    if (document.fullscreenElement !== null) {
+      document.exitFullscreen().catch(() => undefined)
+    }
+  }
+  function setMode(enabled: boolean) {
+    tv = enabled
+    document.body.classList.toggle('tv', tv)
+    M.clear(held)
+    for (const id of [0, 1]) {
+      if (!S.has(phones, id)) {
+        M.remove(pending, id)
+        M.remove(m.players, id)
+      }
+    }
+    if (!tv) {
+      m.join(0)
+      if (S.size(phones) > 0 && socket.readyState === WebSocket.OPEN) {
+        socket.send('menu ' + leader() + ' hide')
+      }
+    }
+    paint()
+  }
   const c = document.querySelector('canvas')?.getContext('2d')
   const play = el('play')
   const held = M.empty<string, string>()
@@ -181,6 +233,16 @@ function host() {
           lost: 'Retry mine',
           won: lastMine() ? 'Play again' : 'Next mine',
         }[m.stage]
+    play.toggleAttribute('disabled', emptyTv())
+    if (emptyTv()) {
+      el('goal').textContent = 'Scan the code to join with your phone'
+      el('lead').textContent = 'Up to 7 phones'
+    } else if (tv) {
+      el('lead').textContent = 'Player ' + (leader() + 1) + ' controls the game'
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send('menu ' + leader() + ' ' + play.textContent)
+      }
+    }
     el('crew').replaceChildren()
     for (const id of M.keys(m.players)) {
       const tag = document.createElement('b')
@@ -197,6 +259,9 @@ function host() {
     } else if (m.stage === 'won') {
       const previous = m
       m = new Mine()
+      if (tv) {
+        M.clear(m.players)
+      }
       for (const id of M.keys(previous.players)) {
         m.join(id)
       }
@@ -228,7 +293,12 @@ function host() {
   ])
   function key(e: KeyboardEvent) {
     const binding = Option.getOrUndefined(M.get(layout, e.code))
-    if (binding === undefined || document.activeElement?.matches('input,button') === true) {
+    if (
+      tv ||
+      binding === undefined ||
+      S.has(phones, Number(binding[0])) ||
+      document.activeElement?.matches('input,button') === true
+    ) {
       return
     }
     e.preventDefault()
@@ -249,6 +319,9 @@ function host() {
   window.onblur = () => {
     M.clear(held)
     for (const id of [0, 1]) {
+      if (S.has(phones, id)) {
+        continue
+      }
       const p = Option.getOrUndefined(M.get(m.players, id))
       if (p !== undefined) {
         p.keys = ''
@@ -309,12 +382,30 @@ function host() {
     const [type, value = '', extra = '', tail = ''] = Str.split(String(e.data), ' ')
     const id = Number(value)
     if (type === 'room') {
+      if (toggle !== null) {
+        toggle.disabled = false
+      }
       showRoom(value, extra, tail)
     }
+    if (type === 'mode') {
+      setMode(value === 'tv')
+      return
+    }
+    if (type === 'play') {
+      if (tv && id === leader()) {
+        play.click()
+      }
+      return
+    }
     if (type === 'join') {
+      if (tv && S.size(phones) > 0 && id < leader()) {
+        socket.send('menu ' + leader() + ' hide')
+      }
+      S.add(phones, id)
       m.join(id)
     }
     if (type === 'leave') {
+      S.remove(phones, id)
       M.remove(m.players, id)
       M.remove(pending, id)
     }
@@ -325,6 +416,9 @@ function host() {
     paint()
   }
   socket.onclose = () => {
+    if (toggle !== null) {
+      toggle.disabled = true
+    }
     el('networks').hidden = true
     el('url').removeAttribute('href')
     el('url').textContent = ''
@@ -352,7 +446,7 @@ function host() {
     window.requestAnimationFrame(frame)
     const delta = Math.min(100, Math.max(0, now - last))
     last = now
-    if (paused || m.stage === 'ready' || m.stage === 'won' || m.stage === 'lost') {
+    if (emptyTv() || paused || m.stage === 'ready' || m.stage === 'won' || m.stage === 'lost') {
       return
     }
     elapsed += delta
