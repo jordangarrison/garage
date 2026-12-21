@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="data:," />
+    <title>Burrow Crew</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Burrow Crew</h1>
+        <form>
+          <input
+            aria-label="Room code"
+            placeholder="Room code"
+            maxlength="4"
+            pattern="[0-9]{4}"
+            inputmode="numeric"
+            required
+          /><button>Join on phone</button>
+        </form>
+      </header>
+      <section>
+        <article>
+          <nav><b id="level">Mine 01</b><span id="hearts"></span><strong id="score"></strong></nav>
+          <canvas width="912" height="720" aria-label="Shared mine"></canvas>
+          <footer><span id="goal"></span><button id="play">Start game</button></footer>
+        </article>
+        <aside>
+          <h2>Keyboard</h2>
+          <p><b>1</b> <kbd>W A S D</kbd> + <kbd>Space</kbd></p>
+          <p><b>2</b> <kbd>← ↑ ↓ →</kbd> + <kbd>Enter</kbd></p>
+          <hr />
+          <h2>Phone players</h2>
+          <div id="networks" role="group" aria-label="Phone connection" hidden>
+            <button id="wifi">Wi-Fi</button>
+            <button id="tailscale">Tailscale</button>
+          </div>
+          <div id="qr"></div>
+          <div id="room">Connecting…</div>
+          <small><a id="url" target="_blank" rel="noopener"></a></small>
+          <p id="hint"></p>
+          <div id="crew"></div>
+        </aside>
+      </section>
+    </main>
+    <div id="pad" hidden>
+      <div id="pad-bar">
+        <h2 id="status"></h2>
+        <a href="/">Leave room</a>
+      </div>
+      <div id="controls">
+        <div id="move" aria-label="Drag anywhere on the left to move">
+          <div id="base" aria-hidden="true">
+            <span>▲</span><span>▶</span><span>▼</span><span>◀</span>
+            <div id="knob"></div>
+          </div>
+          <span class="hint">Drag to move</span>
+        </div>
+        <button id="pump" aria-label="Hold to pump">
+          <span id="cap">Pump</span>
+          <span class="hint">Hold to pump</span>
+        </button>
+      </div>
+    </div>
+    <script type="module" src="./client.ts"></script>
+  </body>
+</html>

@@ -39,7 +39,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-h8/MS9ICtjbW3HrrHsnM7PvRTVx9snBlT6ZMVkWU16Y=";
+    outputHash = "sha256-Ih5nPcLDgMaYc0tst/MkK70aMsk0xIlB5cqkYwrNs8k=";
 
     buildPhase = ''
       runHook preBuild

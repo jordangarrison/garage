@@ -1,0 +1,18 @@
+{
+  "name": "@garage/burrow-crew",
+  "private": true,
+  "type": "module",
+  "main": "src/main.ts",
+  "scripts": {
+    "dev": "bun --watch src/main.ts",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vitest run",
+    "format": "oxfmt --config ../../oxfmt.config.mjs --check src test *.json",
+    "format:fix": "oxfmt --config ../../oxfmt.config.mjs src test *.json"
+  },
+  "dependencies": {
+    "@fontsource/changa-one": "5.2.7",
+    "effect": "4.1.5",
+    "qrcode-generator": "2.0.4"
+  }
+}
