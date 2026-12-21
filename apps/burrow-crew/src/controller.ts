@@ -7,6 +7,14 @@ import { captureGestures } from './gestures'
 import { reconnect } from './session'
 import { Thumbstick } from './stick'
 const el = (id: string) => document.getElementById(id) ?? document.body
+function tryCapture(zone: HTMLElement, id: number): boolean {
+  try {
+    zone.setPointerCapture(id)
+    return true
+  } catch {
+    return false
+  }
+}
 export function controller({ socket, join }: { socket: WebSocket; join: string }): void {
   const video = document.querySelector<HTMLVideoElement>('#awake')
   document.documentElement.classList.add('controller')
@@ -18,10 +26,24 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
   const pump = el('pump')
   const base = el('base')
   const knob = el('knob')
+  const leave = el('leave')
   let stick = new Thumbstick(0, 0)
   let steering = -1
+  let captured = false
+  let bounds = move.getBoundingClientRect()
   const pumping = S.empty<number>()
   let sent = ''
+  let leaving = false
+  function stillCaptured(zone: HTMLElement, id: number): boolean {
+    if (!captured) {
+      return false
+    }
+    try {
+      return zone.hasPointerCapture(id)
+    } catch {
+      return false
+    }
+  }
   function send() {
     const active = S.size(pumping) > 0
     pump.classList.toggle('held', active)
@@ -32,21 +54,34 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     }
   }
   function position() {
-    base.style.transform = 'translate(' + stick.x + 'px,' + stick.y + 'px)'
-    knob.style.transform = 'translate(' + stick.dx * 3 + 'px,' + stick.dy * 3 + 'px)'
+    const localX = Math.max(0, Math.min(bounds.width, stick.x - bounds.left))
+    const localY = Math.max(0, Math.min(bounds.height, stick.y - bounds.top))
+    base.style.transform = 'translate3d(' + localX + 'px,' + localY + 'px,0)'
+    knob.style.transform = 'translate3d(' + stick.dx * 2.1 + 'px,' + stick.dy * 2.1 + 'px,0)'
+    if (stick.direction === '') {
+      delete base.dataset.dir
+    } else {
+      base.dataset.dir = stick.direction
+    }
   }
   function releaseStick() {
     steering = -1
+    captured = false
     stick = new Thumbstick(0, 0)
     base.style.removeProperty('transform')
     knob.style.removeProperty('transform')
+    delete base.dataset.dir
     move.classList.remove('held')
   }
   move.onpointerdown = (e) => {
     if (steering !== -1) {
-      return
+      if (!e.isPrimary && stillCaptured(move, steering)) {
+        return
+      }
+      releaseStick()
     }
-    move.setPointerCapture(e.pointerId)
+    bounds = move.getBoundingClientRect()
+    captured = tryCapture(move, e.pointerId)
     steering = e.pointerId
     stick = new Thumbstick(e.clientX, e.clientY)
     move.classList.add('held')
@@ -56,12 +91,17 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     if (e.pointerId !== steering) {
       return
     }
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      releaseStick()
+      send()
+      return
+    }
     stick.move(e.clientX, e.clientY)
     send()
     position()
   }
   pump.onpointerdown = (e) => {
-    pump.setPointerCapture(e.pointerId)
+    tryCapture(pump, e.pointerId)
     S.add(pumping, e.pointerId)
     send()
   }
@@ -77,10 +117,24 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     zone.onpointercancel = release
     zone.onlostpointercapture = release
   }
+  window.addEventListener('pointerup', release)
+  window.addEventListener('pointercancel', release)
+  function releaseIfNoTouches(e: TouchEvent) {
+    if (e.touches.length === 0) {
+      reset()
+    }
+  }
+  window.addEventListener('touchend', releaseIfNoTouches)
+  window.addEventListener('touchcancel', releaseIfNoTouches)
   function reset() {
     releaseStick()
     S.clear(pumping)
     send()
+  }
+  leave.onclick = () => {
+    leaving = true
+    reset()
+    socket.close()
   }
   window.onblur = reset
   window.onpagehide = reset
@@ -133,6 +187,9 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     el('pad').style.setProperty('--player', colors[id] ?? 'white')
   }
   socket.onclose = () => {
+    if (leaving) {
+      return
+    }
     const expired = () => {
       el('status').textContent = 'Room closed, full or unavailable'
     }

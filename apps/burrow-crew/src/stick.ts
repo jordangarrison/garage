@@ -1,6 +1,8 @@
-// Keep the steering distance independent of the on-screen pad size.
-// At full travel, an 11 px sideways swipe clears the diagonal margin.
-const radius = 8
+// Keep a thumb-sized floating radius so rolling around the pad stays smooth
+// while long swipes still carry the center along for quick reversals.
+const radius = 18
+const engage = 9
+const release = 4
 export class Thumbstick {
   x = 0
   y = 0
@@ -17,14 +19,13 @@ export class Thumbstick {
     const dx = x - this.x
     const dy = y - this.y
     const distance = Math.hypot(dx, dy)
-    // Carry the base along on long swipes so reversing takes a short drag.
     const scale = distance > radius ? radius / distance : 1
     this.dx = dx * scale
     this.dy = dy * scale
     this.x = x - this.dx
     this.y = y - this.dy
 
-    if (distance < (this.direction === '' ? 8 : 3)) {
+    if (distance < (this.direction === '' ? engage : release)) {
       this.direction = ''
       return
     }
