@@ -287,6 +287,7 @@ body,
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+  overscroll-behavior: contain;
   cursor: grab;
 }
 
@@ -590,12 +591,57 @@ body,
   width: 100%;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 680px) {
+  :root {
+    --cube-size: 152px;
+    --cube-half: 76px;
+    --cubie-size: 72px;
+    --cubie-half: 36px;
+    --cubie-offset: 38px;
+  }
+  .cube-shell {
+    padding: 12px 12px 24px;
+    gap: 12px;
+  }
+  .topbar {
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+  .tabs {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .tab-btn {
+    flex: 1;
+    padding: 8px 6px;
+    font-size: 0.8rem;
+    text-align: center;
+  }
+  .card {
+    padding: 14px;
+    gap: 12px;
+  }
   .cube-stage {
-    min-height: 310px;
+    min-height: 256px;
+    padding-top: 38px;
+  }
+  .camera-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+    padding-bottom: 2px;
+  }
+  .camera-bar .btn {
+    flex-shrink: 0;
   }
   .move-pad {
     grid-template-columns: repeat(3, 1fr);
+  }
+  .paint-palette {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .swatch-btn {
+    min-height: 50px;
   }
   .lesson-list {
     grid-template-columns: 1fr;

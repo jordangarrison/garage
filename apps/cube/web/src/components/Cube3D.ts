@@ -149,6 +149,7 @@ export const renderCube3D = <Msg>({
   selectedSticker,
   onSelectSticker,
   onDragStart,
+  onResetCamera,
 }: {
   readonly h: Html.H<Msg>
   readonly cube: ReadonlyArray<PaintColor>
@@ -161,6 +162,7 @@ export const renderCube3D = <Msg>({
   readonly selectedSticker: Option.Option<number>
   readonly onSelectSticker: Option.Option<(index: number) => Msg>
   readonly onDragStart: (coords: { readonly x: number; readonly y: number }) => Msg
+  readonly onResetCamera: () => Msg
 }) => {
   const displayStickers: ReadonlyArray<PaintColor> = Option.match(turnAnim, {
     onNone: () => cube,
@@ -188,6 +190,7 @@ export const renderCube3D = <Msg>({
       .class(dragging ? 'cube-stage cube-stage--dragging' : 'cube-stage')
       .attr('aria-label', '3D 2x2 Cube — drag to rotate')
       .on('pointerdown', ({ x, y }) => onDragStart({ x, y }))
+      .on('dblclick', () => onResetCamera())
       .children(
         h.div.class('move-banner').children(
           h.span.class('move-chip').children('Yellow Up · White Down'),

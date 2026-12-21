@@ -249,6 +249,12 @@ const findDrill = (id: DrillId): AlgorithmDrill =>
     () => FALLBACK_DRILL
   )
 
+const preventDragScroll = (event: TouchEvent) => {
+  if (event.cancelable) {
+    event.preventDefault()
+  }
+}
+
 const pointerMoveStream = Stream.callback<typeof Message.Type>((queue) => {
   const onMove = (event: PointerEvent) => {
     Queue.offerUnsafe(queue, Message.DragMove({ x: event.clientX, y: event.clientY }))
@@ -257,12 +263,14 @@ const pointerMoveStream = Stream.callback<typeof Message.Type>((queue) => {
     Effect.sync(() => {
       if (typeof window !== 'undefined') {
         window.addEventListener('pointermove', onMove, { passive: true })
+        window.addEventListener('touchmove', preventDragScroll, { passive: false })
       }
     }),
     () =>
       Effect.sync(() => {
         if (typeof window !== 'undefined') {
           window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('touchmove', preventDragScroll)
         }
       })
   )
@@ -375,8 +383,8 @@ export const App = Html.component({
       const dx = x - $.model.dragLastX
       const dy = y - $.model.dragLastY
       return $.evolve({
-        rotX: Math.max(-85, Math.min(85, $.model.rotX - dy * 0.55)),
-        rotY: $.model.rotY + dx * 0.65,
+        rotX: Math.max(-85, Math.min(85, $.model.rotX - dy * 0.75)),
+        rotY: $.model.rotY + dx * 0.85,
         dragLastX: x,
         dragLastY: y,
       })
@@ -1144,6 +1152,7 @@ export const App = Html.component({
                 ? Option.some((index: number) => Message.PaintSelectSticker({ index }))
                 : Option.none(),
             onDragStart: ({ x, y }) => Message.DragStart({ x, y }),
+            onResetCamera: () => Message.SetCamera({ rotX: -26, rotY: -36 }),
           }),
           h.div.class('camera-bar').children(
             h.button
