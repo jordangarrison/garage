@@ -35,19 +35,23 @@ it('blocks hoses through soil and requires sustained pumping', () => {
   expect(m.score).toBe(100)
   expect(m.slimes).toHaveLength(1)
 })
-it('shares hearts, protects respawns and stops at game over', () => {
+function playerAt(m: Mine, id: number) {
+  return Option.getOrThrow(M.get(m.players, id))
+}
+it('protects respawns and stops when the last miner is out', () => {
   const m = new Mine()
   m.slimes = [new Slime(width + 9, 1)]
   m.input(0, 'd')
   m.input(0, '')
   m.tick()
-  expect(m.hearts).toBe(3)
+  expect(playerAt(m, 0).hearts).toBe(3)
   runFor(m, 220)
-  expect(m.hearts).toBe(2)
+  expect(playerAt(m, 0).hearts).toBe(2)
   runFor(m, 220)
-  expect(m.hearts).toBe(2)
-  m.hearts = 1
-  m.input(1, 'l')
+  expect(playerAt(m, 0).hearts).toBe(2)
+  playerAt(m, 0).hearts = 1
+  playerAt(m, 0).shield = 0
+  m.slimes = [new Slime(width + 9, 1)]
   m.tick()
   expect(m.stage).toBe('dig')
   runFor(m, 220)
@@ -62,6 +66,7 @@ it('unlocks a rescue and lets a phone player reach the panda', () => {
   m.input(0, 'rb')
   runFor(m, 960)
   expect(m.stage).toBe('rescue')
+  M.remove(m.players, 0)
   m.input(3, 'r')
   runFor(m, 600)
   m.input(3, 'd')
@@ -100,7 +105,7 @@ it('lets a miner start pumping at the end of the grace period after walking into
   m.input(0, 'b')
   m.tick()
   m.tick()
-  expect(m.hearts).toBe(3)
+  expect(playerAt(m, 0).hearts).toBe(3)
   expect(slime.pressure).toBe(2)
 })
 it('lets a teammate pump during the contact grace period', () => {
@@ -112,7 +117,7 @@ it('lets a teammate pump during the contact grace period', () => {
   runFor(m, 200)
   m.input(1, 'lb')
   m.tick()
-  expect(m.hearts).toBe(3)
+  expect(playerAt(m, 0).hearts).toBe(3)
   expect(m.slimes[0]?.pressure).toBe(1)
 })
 it('charges one heart for simultaneous contacts and prevents walking through danger', () => {
@@ -120,9 +125,9 @@ it('charges one heart for simultaneous contacts and prevents walking through dan
   m.slimes = [new Slime(width + 10, 1), new Slime(width + 10, -1)]
   m.input(0, 'r')
   m.tick()
-  expect(m.hearts).toBe(3)
+  expect(playerAt(m, 0).hearts).toBe(3)
   runFor(m, 220)
-  expect(m.hearts).toBe(2)
+  expect(playerAt(m, 0).hearts).toBe(2)
   expect(Option.getOrUndefined(M.get(m.players, 0))?.at).toBe(width + 9)
 })
 
@@ -136,7 +141,7 @@ it('catches a slime that crossed the miner on its movement tick', () => {
   expect(slime.at).toBe(width + 9)
   m.input(0, 'rb')
   m.tick()
-  expect(m.hearts).toBe(3)
+  expect(playerAt(m, 0).hearts).toBe(3)
   expect(slime.pressure).toBe(1)
 })
 
@@ -185,11 +190,11 @@ it('keeps a phone and the team score between mines, retrying from the last rescu
   m.input(6, 'l')
   m.tick()
   m.score += 50
-  m.hearts = 0
+  playerAt(m, 0).hearts = 0
   m.stage = 'lost'
   m.retryLevel()
   expect(m.score).toBe(850)
-  expect(m.hearts).toBe(3)
+  expect(playerAt(m, 0).hearts).toBe(3)
   expect(m.levelIndex).toBe(1)
   expect(m.stage).toBe('ready')
   expect(Option.getOrUndefined(M.get(m.players, 6))?.keys).toBe('')
@@ -263,13 +268,156 @@ it('allows the crew to skip a failed mine without banking its points or counting
   m.nextLevel()
   m.stage = 'lost'
   m.score = 900
-  m.hearts = 0
+  playerAt(m, 0).hearts = 0
   m.nextLevel()
   expect(m.levelIndex).toBe(2)
   expect(m.score).toBe(650)
   expect(m.rescued).toBe(0)
-  expect(m.hearts).toBe(3)
+  expect(playerAt(m, 0).hearts).toBe(3)
   expect(M.has(m.players, 4)).toBe(true)
   m.nextLevel()
   expect(m.levelIndex).toBe(2)
+})
+
+it('holds a purple slime for a second pump even with double power', () => {
+  const m = new Mine()
+  m.join(1)
+  m.join(2)
+  const purple = new Slime(width + 10, 1, 'tough')
+  m.slimes = [purple]
+  m.powerTicks = 400
+  m.input(0, 'rb')
+  runFor(m, 3000)
+  expect(m.needsPartner).toBe(true)
+  expect(m.stage).toBe('dig')
+  m.input(1, 'lb')
+  m.tick()
+  expect(m.stage).toBe('rescue')
+  expect(m.score).toBe(100)
+})
+it('lets the last player finish pumping alone when a teammate leaves', () => {
+  const m = new Mine()
+  m.join(2)
+  m.slimes = [new Slime(width + 10, 1, 'tough')]
+  m.input(0, 'rb')
+  runFor(m, 2000)
+  M.remove(m.players, 2)
+  m.tick()
+  expect(m.stage).toBe('rescue')
+})
+it('waits for all three miners and protects early arrivals from guards', () => {
+  const m = new Mine()
+  m.join(1)
+  m.join(2)
+  m.stage = 'rescue'
+  m.slimes = []
+  const players = [...M.values(m.players)]
+  for (const [index, player] of players.entries()) {
+    player.at = m.level.rescueAt
+    m.tick()
+    expect(m.safeCount).toBe(index + 1)
+    if (index < 2) {
+      m.slimes = [new Slime(m.level.rescueAt, 1)]
+      runFor(m, 400)
+      m.slimes = []
+    }
+    expect(m.stage).toBe(index < 2 ? 'rescue' : 'won')
+    expect(playerAt(m, 0).hearts).toBe(3)
+  }
+  expect(m.stage).toBe('won')
+  expect(m.rescued).toBe(1)
+  m.nextLevel()
+  expect(m.safeCount).toBe(0)
+})
+it('ignores unused keyboard seats and drops disconnected phones during rescue', () => {
+  const m = new Mine()
+  m.join(1, false)
+  m.join(2)
+  m.stage = 'dig'
+  m.slimes = []
+  m.tick()
+  expect(m.crewSize).toBe(2)
+  for (const [id, p] of m.players) {
+    if (id === 0) {
+      p.at = m.level.rescueAt
+    }
+  }
+  m.tick()
+  expect(m.stage).toBe('rescue')
+  M.remove(m.players, 2)
+  m.tick()
+  expect(m.stage).toBe('won')
+})
+
+it('lets teammates keep playing, revive a miner and use the surface only once for healing', () => {
+  const m = new Mine()
+  m.join(1)
+  playerAt(m, 0).hearts = 1
+  m.slimes = [new Slime(width + 9, 1)]
+  m.stage = 'dig'
+  runFor(m, 240)
+  expect(playerAt(m, 0).hearts).toBe(0)
+  expect(playerAt(m, 1).hearts).toBe(3)
+  expect(m.stage).toBe('dig')
+  expect(m.crewSize).toBe(1)
+  m.input(1, 'u')
+  runFor(m, 200)
+  m.input(1, 'l')
+  runFor(m, 400)
+  expect(playerAt(m, 0).hearts).toBe(1)
+  expect(m.crewSize).toBe(2)
+  expect(m.heartVisible).toBe(false)
+  expect(S.has(m.tunnels, 9)).toBe(false)
+  m.input(1, '')
+  runFor(m, 400)
+  expect(playerAt(m, 0).hearts).toBe(1)
+})
+it('keeps eliminated players out through rescue and brings them back next mine', () => {
+  const m = new Mine()
+  m.join(1)
+  playerAt(m, 0).hearts = 0
+  playerAt(m, 1).hearts = 2
+  m.stage = 'dig'
+  m.slimes = []
+  m.tick()
+  expect(playerAt(m, 0).hearts).toBe(0)
+  expect(playerAt(m, 1).hearts).toBe(2)
+  playerAt(m, 1).at = m.level.rescueAt
+  m.tick()
+  expect(m.stage).toBe('won')
+  m.nextLevel()
+  expect(playerAt(m, 0).hearts).toBe(3)
+  expect(playerAt(m, 1).hearts).toBe(3)
+})
+it('turns a hunter into a newly dug tunnel and never follows onto the grass', () => {
+  const m = new Mine()
+  const hunter = new Slime(width * 3 + 8, -1, 'hunter')
+  m.slimes = [hunter]
+  m.tunnels = S.fromIterable([width + 9, width * 3 + 7, width * 3 + 8, width * 3 + 9])
+  m.stage = 'dig'
+  runFor(m, 480)
+  expect(hunter.at).toBe(width * 3 + 7)
+  m.input(0, 'd')
+  m.tick()
+  m.input(0, '')
+  runFor(m, 1400)
+  m.input(0, 'u')
+  m.tick()
+  expect(hunter.at).toBe(width * 2 + 9)
+  m.input(0, 'u')
+  runFor(m, 3000)
+  expect(playerAt(m, 0).at).toBe(9)
+  expect(playerAt(m, 0).hearts).toBe(3)
+  expect(hunter.at).toBeGreaterThanOrEqual(width)
+})
+it('protects the crew and extends pump reach while powered', () => {
+  const m = new Mine()
+  m.join(1)
+  const target = new Slime(width + 4, 1)
+  m.slimes = [target, new Slime(width + 11, 1)]
+  m.powerTicks = 50
+  m.input(0, 'lb')
+  runFor(m, 300)
+  expect(target.pressure).toBe(30)
+  expect(playerAt(m, 1).hearts).toBe(3)
 })

@@ -16,10 +16,15 @@ it('restores TV mode and the last completed rescue without repeating it', () => 
   saved.mine.nextLevel()
   saved.mine.input(0, 'l')
   saved.mine.score += 50
-  saved.mine.hearts = 1
+  for (const [, player] of saved.mine.players) {
+    player.hearts = 1
+  }
   const resumed = restore(session + ':desktop:' + saved.mine.checkpoint())
+  for (const [, player] of resumed.mine.players) {
+    expect(player.hearts).toBe(3)
+  }
   expect(resumed.tv).toBe(false)
-  expect(resumed.mine).toMatchObject({ levelIndex: 1, score: 500, rescued: 1, hearts: 3, stage: 'ready' })
+  expect(resumed.mine).toMatchObject({ levelIndex: 1, score: 500, rescued: 1, stage: 'ready' })
 })
 it('discards invalid progress and starts a new room', () => {
   const saved = restore(session + ':tv:999:10:1:ready')

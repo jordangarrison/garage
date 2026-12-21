@@ -123,7 +123,7 @@ Bun.serve({
           ws.data.tv = msg === 'tv'
           ws.send('mode ' + msg)
         } else if (
-          /^menu [0-6] (Start game|Start mine|Next mine|Pause|Resume|Retry mine|Play again|hide|won|lost|lastloss|final)$/.test(
+          /^menu [0-6] [0-3s] (Start game|Start mine|Next mine|Pause|Resume|Retry mine|Play again|hide|won|lost|lastloss|final)$/.test(
             msg
           )
         ) {

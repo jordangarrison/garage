@@ -14,6 +14,7 @@ export const burstSteps = 6
 const graceSteps = 11
 export const width = 19
 export const height = 13
+export const heartAt = 9
 
 const directions = M.fromIterable<string, number>([
   ['l', -1],
@@ -25,11 +26,14 @@ function next(at: number, delta: number): number {
   const to = at + delta
   return to < 0 || to >= width * height || Math.abs((to % width) - (at % width)) > 1 ? at : to
 }
-function miner(id: number) {
+function miner(id: number, active = true) {
   const at = width + 9 + (id % 2 === 0 ? -id : id + 1)
   return {
     at,
     from: at,
+    hearts: 3,
+    safe: false,
+    active,
     moved: -walkSteps,
     turn: 0,
     danger: 0,
@@ -69,10 +73,10 @@ export class Mine {
   level: Level = levels[0]
   private startingScore = 0
   powerTicks = 0
+  heartAvailable = true
   powerAvailable = true
   gems = S.empty<number>()
   slimes: Array<Slime> = []
-  hearts = 3
   rescued = 0
   score = 0
   ticks = 0
@@ -140,29 +144,117 @@ export class Mine {
     this.hoses = []
     this.pops = []
     this.powerTicks = 0
+    this.heartAvailable = true
     this.powerAvailable = true
     this.stage = 'ready'
     this.ticks = 0
-    this.hearts = 3
     this.score = this.startingScore
     for (const [id, p] of this.players) {
-      Object.assign(p, miner(id))
+      Object.assign(p, miner(id, p.active))
     }
   }
-  join(id: number) {
+  get heartVisible() {
+    return (
+      this.heartAvailable &&
+      this.stage !== 'lost' &&
+      Arr.some([...M.values(this.players)], (p) => p.active && !p.safe && p.hearts < 3)
+    )
+  }
+  get remainingHearts() {
+    let total = 0
+    for (const p of M.values(this.players)) {
+      total += p.hearts
+    }
+    return total
+  }
+  private healCrew() {
+    let fewest = 3
+    for (const p of M.values(this.players)) {
+      if (p.active && !p.safe) {
+        fewest = Math.min(fewest, p.hearts)
+      }
+    }
+    for (const p of M.values(this.players)) {
+      if (p.active && !p.safe && p.hearts === fewest && fewest < 3) {
+        this.heartAvailable = false
+        p.hearts++
+        p.shield = 96
+        p.contacts = []
+        return
+      }
+    }
+  }
+  get crewSize() {
+    let count = 0
+    for (const p of M.values(this.players)) {
+      if (p.active && p.hearts > 0) {
+        count++
+      }
+    }
+    return count
+  }
+  get safeCount() {
+    let count = 0
+    for (const p of M.values(this.players)) {
+      if (p.safe) {
+        count++
+      }
+    }
+    return count
+  }
+  get needsPartner() {
+    return (
+      this.stage === 'dig' &&
+      this.crewSize > 1 &&
+      Arr.some(this.slimes, (s) => s.kind === 'tough' && s.pressure === s.capacity - 1)
+    )
+  }
+  join(id: number, active = true) {
     if (!M.has(this.players, id)) {
-      M.set(this.players, id, miner(id))
+      M.set(this.players, id, miner(id, active))
     }
   }
   input(id: number, keys: string) {
     this.join(id)
     const p = Option.getOrUndefined(M.get(this.players, id))
     if (p !== undefined) {
+      p.active ||= keys !== ''
       p.keys = keys
     }
     if (keys !== '' && this.stage === 'ready') {
       this.stage = 'dig'
     }
+  }
+  // Search outwards from the crew. The first route to the hunter is shortest.
+  private hunt(slime: Slime) {
+    const queue = Array<number>()
+    for (const p of M.values(this.players)) {
+      if (
+        p.active &&
+        p.hearts > 0 &&
+        !p.safe &&
+        p.at >= width &&
+        p.at !== slime.at &&
+        p.shield === 0 &&
+        this.powerTicks === 0
+      ) {
+        queue.push(p.at)
+      }
+    }
+    const seen = S.fromIterable(queue)
+    for (const at of queue) {
+      for (const delta of [-1, 1, -width, width]) {
+        const to = next(at, delta)
+        if (to === slime.at) {
+          return at - slime.at
+        }
+        if (S.has(this.tunnels, to) && !S.has(seen, to)) {
+          S.add(seen, to)
+          queue.push(to)
+        }
+      }
+    }
+    return slime.delta
   }
   tick() {
     if (this.stage !== 'dig' && this.stage !== 'rescue') {
@@ -176,6 +268,9 @@ export class Mine {
       s.pumps = 0
     }
     for (const p of M.values(this.players)) {
+      if (!p.active || p.safe || p.hearts === 0) {
+        continue
+      }
       const travel = this.ticks - p.moved
       p.shield = Math.max(0, p.shield - 1)
       const dir = Option.getOrUndefined(M.get(directions, p.keys[0] ?? ''))
@@ -194,7 +289,7 @@ export class Mine {
         if (crossed !== undefined) {
           p.face = crossed.at - p.at
         }
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < (this.powerTicks > 0 ? 6 : 3); i++) {
           const to = next(at, p.face)
           if (to === at || !S.has(this.tunnels, to)) {
             break
@@ -241,21 +336,34 @@ export class Mine {
       p.at = to
       p.face = move
       p.moved = this.ticks
-      S.add(this.tunnels, p.at)
+      if (p.at >= width) {
+        S.add(this.tunnels, p.at)
+      }
+      if (p.at === heartAt && this.heartAvailable) {
+        this.healCrew()
+      }
       if (this.powerAvailable && p.at === this.level.powerAt) {
         this.powerAvailable = false
         this.powerTicks = powerDuration
+        for (const teammate of M.values(this.players)) {
+          teammate.contacts = []
+        }
       }
       if (S.has(this.gems, p.at)) {
         S.remove(this.gems, p.at)
         this.score += 50
       }
     }
+    const teamDig = this.stage === 'dig' && this.crewSize > 1
     this.slimes = Arr.filter(this.slimes, (s) => {
+      const needsHelp = teamDig && s.kind === 'tough' && s.pumps < 2
       if (this.powerTicks > 0) {
         s.pumps *= 2
       }
       s.pressure = Math.max(0, s.pressure + (s.pumps > 0 ? s.pumps : -1))
+      if (needsHelp) {
+        s.pressure = Math.min(s.pressure, s.capacity - 1)
+      }
       if (s.pressure < s.capacity) {
         return true
       }
@@ -267,12 +375,12 @@ export class Mine {
     for (const [id, p] of this.players) {
       p.contacts = Arr.filter(p.contacts, (s) => s.pressure === 0)
       if (p.contacts.length > 0 && this.ticks - p.danger >= graceSteps) {
-        Object.assign(p, miner(id), { shield: 96 })
-        if (--this.hearts === 0) {
-          this.stage = 'lost'
-          return
-        }
+        Object.assign(p, miner(id), { hearts: p.hearts - 1, shield: 96 })
       }
+    }
+    if (this.crewSize === 0 && Arr.some([...M.values(this.players)], (p) => p.active)) {
+      this.stage = 'lost'
+      return
     }
     if (this.stage === 'dig' && this.slimes.length === 0) {
       this.stage = 'rescue'
@@ -289,7 +397,7 @@ export class Mine {
         this.slimes = Arr.map(guards, ({ at, delta, kind }) => new Slime(at, delta, kind))
       }
       for (const [id, p] of this.players) {
-        Object.assign(p, miner(id), { shield: 60 })
+        Object.assign(p, miner(id, p.active), { hearts: p.hearts, shield: 60 })
       }
       return
     }
@@ -299,6 +407,9 @@ export class Mine {
       }
       const before = s.at
       if (this.ticks % s.patrolSteps === 0) {
+        if (s.kind === 'hunter') {
+          s.delta = this.hunt(s)
+        }
         const to = next(s.at, s.delta)
         if (to === s.at || !S.has(this.tunnels, to)) {
           s.delta *= -1
@@ -311,7 +422,14 @@ export class Mine {
         }
       }
       for (const p of M.values(this.players)) {
-        if (p.shield === 0 && (p.at === before || p.at === s.at)) {
+        if (
+          p.active &&
+          p.hearts > 0 &&
+          !p.safe &&
+          this.powerTicks === 0 &&
+          p.shield === 0 &&
+          (p.at === before || p.at === s.at)
+        ) {
           if (p.contacts.length === 0) {
             p.danger = this.ticks
           }
@@ -321,13 +439,21 @@ export class Mine {
         }
       }
     }
-    if (
-      this.stage === 'rescue' &&
-      Arr.some(
-        [...M.values(this.players)],
-        (p) => p.at === this.level.rescueAt && this.ticks - p.moved >= walkSteps && p.contacts.length === 0
-      )
-    ) {
+    if (this.stage !== 'rescue') {
+      return
+    }
+    for (const p of M.values(this.players)) {
+      if (
+        p.active &&
+        p.hearts > 0 &&
+        p.at === this.level.rescueAt &&
+        this.ticks - p.moved >= walkSteps &&
+        p.contacts.length === 0
+      ) {
+        p.safe = true
+      }
+    }
+    if (this.safeCount > 0 && this.safeCount === this.crewSize) {
       this.score += 500
       this.rescued++
       this.stage = 'won'

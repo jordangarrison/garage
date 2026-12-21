@@ -47,12 +47,30 @@ seat occupied by a phone becomes available when that phone leaves.
 ## Playing
 
 Dig by moving. Aim down a tunnel and hold Space, Enter or Pump. Purple
-slimes take longer to pop. Green slimes move faster. Two players can pump
+slimes take longer to pop. Each mine has an orange hunter. It follows
+the shortest open tunnel to a reachable miner and can turn corners as you
+dig. It patrols when no one is reachable and ignores safe or shielded miners. Green slimes move faster. Two players can pump
 the same slime together. Collect a lightning bolt for eight seconds of
-double pumping power for the whole crew.
+double pump power, double hose reach and protection for the whole crew.
+
+Dig up to the grass to rest or cross the mine. Monsters cannot reach the
+surface. After the crew loses a heart, collect the red heart under the
+safe zone sign to give one life to the player with the fewest hearts. This can revive a teammate. It appears once per attempt.
+
+With two or more players, one miner can inflate a purple slime and
+hold it still. A teammate must pump it at the same time to finish the pop,
+even during a double-pump boost. This rule ends when the animal appears.
+
+Every player still in the game must reach the animal. Follow a teammate’s tunnel at your own
+pace. A check mark replaces your player number when you arrive safely.
+Guards cannot hurt you there. Connected phones count immediately. Keyboard
+players count after their first input in the mine. Disconnecting a phone
+removes it from the required crew.
 
 Clear the slimes in each of ten mines, then reach the animal while avoiding
-two guards. Each mine starts with three shared hearts. Retry restores the
+two guards. Each player starts with three hearts. If you lose all three,
+your teammates keep playing. Only the last player going out ends the attempt.
+Everyone returns with three hearts on a retry or a new mine. Retry restores the
 score at the start of that mine. Next mine keeps the crew and its score.
 After a loss, Next mine skips the rescue and drops points earned in that
 attempt. The final mine only offers retry after a loss. Play again starts

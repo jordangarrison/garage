@@ -100,19 +100,27 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
   let seat = -1
   socket.onmessage = (e) => {
     if (/^menu /.test(String(e.data))) {
-      const label = Str.slice(7)(String(e.data))
+      const life = String(e.data)[7]
+      const label = Str.slice(9)(String(e.data))
+      const waiting = life === '0' || life === 's'
+      const status = waiting ? (life === 's' ? 'Safe!' : 'Out') : Str.repeat(Number(life))('♥')
+      el('status').textContent = 'Player ' + (seat + 1) + ' · ' + status
       const lost = label === 'lost' || label === 'lastloss'
       const finished = lost || label === 'won' || label === 'final'
-      if (finished && el('controls').hidden === false) {
+      if ((finished || waiting) && el('controls').hidden === false) {
         reset()
       }
-      el('controls').hidden = finished
-      result.hidden = !finished
+      el('controls').hidden = finished || waiting
+      result.hidden = !finished && !waiting
       retry.hidden = !lost
-      proceed.hidden = label === 'lastloss'
+      proceed.hidden = !finished || label === 'lastloss'
       proceed.textContent = label === 'final' ? 'Play again' : 'Next mine'
       proceed.onclick = () => socket.send(label === 'final' ? 'again' : 'advance')
       el('outcome').textContent = lost ? 'Out of hearts!' : label === 'final' ? 'Campaign complete!' : 'Animal rescued!'
+      if (!finished && waiting) {
+        el('outcome').textContent =
+          life === 's' ? 'You made it! Cheer on your crew!' : 'Back next mine or with a heart!'
+      }
       remote.hidden = finished || label === 'hide'
       remote.textContent = label
       return

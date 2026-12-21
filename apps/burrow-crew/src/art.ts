@@ -3,7 +3,7 @@ import * as S from 'effect/MutableHashSet'
 import * as Option from 'effect/Option'
 import * as R from 'effect/Record'
 
-import { colors, width, walkSteps, burstSteps } from './game'
+import { colors, heartAt, width, walkSteps, burstSteps } from './game'
 import type { Mine } from './game'
 import { animals, bolt, swift } from './sprites'
 const ink = '#211933'
@@ -22,6 +22,18 @@ const miner = [
   ' ##bbbbbb## ',
   '  #bb##bb#  ',
   ' ##aa##aa## ',
+]
+const hunter = [
+  ' #        # ',
+  ' #c######c# ',
+  ' #cccccccc# ',
+  '#c##cccc##c#',
+  '#cww#cc#wwc#',
+  '#cw#wccw#wc#',
+  '#cccccccccc#',
+  '#caawwwwaac#',
+  ' #awaaaawa# ',
+  '  ## ## ##  ',
 ]
 const slime = [
   '   #    #   ',
@@ -61,7 +73,7 @@ function paintTerrain(index: number) {
       background.fillStyle = color
       background.fillRect(x, y, w, h)
     }
-    box(0, 0, 304, 32, sky)
+    box(0, 0, 304, 48, sky)
     if (index === 5 || index === 9) {
       for (let x = 3; x < 304; x += 11) {
         box(x, (x * 7) % 17, 1, 1, '#fffef1')
@@ -78,21 +90,26 @@ function paintTerrain(index: number) {
       box(183, 8, 17, 9, '#fff397')
     }
     for (let x = 0; x < 310; x++) {
-      const y = Math.floor(16 + 5 * Math.sin(x / 17) + 3 * Math.cos(x / 7))
+      const y = Math.floor(28 + 5 * Math.sin(x / 17) + 3 * Math.cos(x / 7))
       box(x, y, 1, 16, ridge)
-      box(x, Math.floor(23 + 4 * Math.sin(x / 10)), 1, 12, '#267562')
+      box(x, Math.floor(35 + 4 * Math.sin(x / 10)), 1, 12, '#267562')
     }
     for (const x of [5, 30, 46, 82, 232, 264, 282]) {
-      const y = 4 + (x % 10)
+      const y = 14 + (x % 10)
       box(x + 6, y + 8, 4, 18, '#683951')
       for (let i = 0; i < 4; i++) {
         box(x + 4 - i * 2, y + i * 4, 8 + i * 4, 6, '#155950')
         box(x + 4 - i * 2, y + i * 4, 6 + i * 2, 4, leaves)
       }
     }
-    box(0, 27, 304, 5, '#489541')
-    box(0, 27, 304, 2, leaves)
-    for (let i = 0; i < 247; i++) {
+    box(0, 43, 304, 5, '#489541')
+    box(0, 43, 304, 2, leaves)
+    box(127, 8, 50, 14, ink)
+    background.fillStyle = '#acff72'
+    background.font = 'bold 9px monospace'
+    background.textAlign = 'center'
+    background.fillText('SAFE ZONE', 152, 18)
+    for (let i = width; i < width * 13; i++) {
       const x = (i % width) * 16,
         y = 32 + Math.floor(i / width) * 16
       const soil = y < 96 ? top : y < 160 ? middle : deep
@@ -186,6 +203,24 @@ export function draw({ c, m, progress }: { c: CanvasRenderingContext2D; m: Mine;
     c.scale(scale, scale)
     c.translate(-x, -y)
   }
+  if (m.heartVisible) {
+    sprite(
+      heartAt,
+      [
+        '  ###  ###  ',
+        ' #ccc##ccc# ',
+        '#cwwccccccc#',
+        '#cwcccccccc#',
+        '#cccccccccc#',
+        ' #cccccccc# ',
+        '  #cccccc#  ',
+        '   #cccc#   ',
+        '    #cc#    ',
+        '     ##     ',
+      ],
+      '#ff4265'
+    )
+  }
   if (m.powerAvailable) {
     sprite(m.level.powerAt, bolt, '#ffe050')
   }
@@ -203,7 +238,9 @@ export function draw({ c, m, progress }: { c: CanvasRenderingContext2D; m: Mine;
     const inflation =
       Math.max(0, s.pressure - (s.pumps > 0 ? s.pumps : -1) * (1 - progress) * (s.pressure === 0 ? 0 : 1)) / s.capacity
     motion(s.at, s.from, t, 1 + inflation * 0.95)
-    if (s.kind === 'swift') {
+    if (s.kind === 'hunter') {
+      sprite(s.at, hunter, '#ff942e')
+    } else if (s.kind === 'swift') {
       sprite(s.at, swift, '#6aff98')
     } else {
       sprite(s.at, slime, s.kind === 'tough' ? '#b792ff' : '#ff5469')
@@ -224,8 +261,17 @@ export function draw({ c, m, progress }: { c: CanvasRenderingContext2D; m: Mine;
     }
   }
   for (const [id, p] of m.players) {
+    if (p.hearts === 0 || p.safe || (!p.active && m.stage === 'rescue')) {
+      continue
+    }
     c.globalAlpha = p.shield > 0 && m.ticks % 12 < 6 ? 0.5 : 1
     motion(p.at, p.from, Math.min(1, (m.ticks - p.moved + progress) / walkSteps), 1)
+    if (powered || p.at < width) {
+      c.strokeStyle = powered ? '#7fffff' : '#bcff85'
+      c.beginPath()
+      c.arc((p.at % width) * 16 + 8, Math.floor(p.at / width) * 16 + 40, 9, 0, Math.PI * 2)
+      c.stroke()
+    }
     sprite(p.at, miner, colors[id] ?? 'white')
     c.restore()
     c.globalAlpha = 1

@@ -111,8 +111,11 @@ strong {
   color: #fff;
 }
 #hearts {
-  color: #ff6778;
-  font-family: system-ui;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 12px;
+  font: bold clamp(12px, 1.9vmin, 20px) system-ui;
 }
 canvas {
   display: block;

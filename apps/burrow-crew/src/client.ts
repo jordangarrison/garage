@@ -60,7 +60,7 @@ function host() {
       }
     }
     if (!tv) {
-      m.join(0)
+      m.join(0, false)
     }
     paint()
   }
@@ -75,7 +75,7 @@ function host() {
     if (keys !== '') {
       M.set(pending, id, keys)
     }
-    const refresh = m.stage === 'ready' || !M.has(m.players, id)
+    const refresh = m.stage === 'ready' || Option.getOrUndefined(M.get(m.players, id))?.active !== true
     m.input(id, keys)
     if (refresh) {
       paint()
@@ -100,24 +100,40 @@ function host() {
     saveSession({ session, tv, mine: m })
     render()
     el('score').textContent = Str.padStart(6, '0')(String(m.score))
-    el('hearts').textContent = Str.repeat(m.hearts)('♥ ')
+    const hearts = el('hearts')
+    hearts.replaceChildren()
+    for (const [id, p] of m.players) {
+      if (p.active || (!tv && id === 0 && m.crewSize === 0 && m.stage === 'ready')) {
+        const badge = document.createElement('span')
+        badge.style.color = colors[id] ?? 'white'
+        badge.textContent = id + 1 + ' ' + (p.safe ? '✓' : p.hearts === 0 ? 'OUT' : Str.repeat(p.hearts)('♥'))
+        hearts.append(badge)
+      }
+    }
     el('level').textContent = m.level.name
     el('number').textContent = m.levelIndex + 1 + ' / ' + levels.length
     const animal = m.level.animal
-    const power = m.powerTicks > 0 ? '⚡ Double pump · ' + boostSeconds() + 's · ' : ''
+    const power = m.powerTicks > 0 ? '⚡ Shield + pump · ' + boostSeconds() + 's · ' : ''
     el('goal').textContent = paused
       ? 'Game paused'
       : {
-          ready:
-            m.levelIndex === 0
-              ? 'Move to dig. Hold Space or Enter to pump!'
-              : 'Clear the mine to rescue the ' + animal + '!',
-          dig:
-            power +
-            m.slimes.length +
-            ' left' +
-            (m.powerTicks > 0 ? '' : m.powerAvailable ? ' · Grab ⚡ for double pump!' : ' · Team up on purple!'),
-          rescue: power + 'Dig to the ' + animal + '!',
+          ready: 'Orange hunts through tunnels. Dig up for safety!',
+          dig: m.needsPartner
+            ? 'Help! Pump the big purple slime together!'
+            : m.heartVisible && m.powerTicks === 0
+              ? 'Grab the heart on the grass! · ' + m.slimes.length + ' left'
+              : power +
+                m.slimes.length +
+                ' left' +
+                (m.crewSize > 1 && Arr.some(m.slimes, (s) => s.kind === 'tough')
+                  ? ' · Two players pump purple together!'
+                  : m.powerAvailable
+                    ? ' · Grab ⚡ for shields!'
+                    : ''),
+          rescue:
+            m.crewSize > 1
+              ? 'Everyone to the ' + animal + '! · ' + m.safeCount + '/' + m.crewSize + ' safe'
+              : power + 'Dig to the ' + animal + '!',
           won: lastMine()
             ? 'Campaign complete! ' + m.rescued + ' animals rescued!'
             : 'You saved the ' + animal + '! Up next · ' + levels[m.levelIndex + 1]?.name,
@@ -149,14 +165,20 @@ function host() {
         if (m.stage === 'won') {
           menu = lastMine() ? 'final' : 'won'
         }
-        socket.send('menu ' + id + ' ' + menu)
+        const player = Option.getOrUndefined(M.get(m.players, id))
+        if (player !== undefined) {
+          socket.send('menu ' + id + ' ' + (player.safe ? 's' : player.hearts) + ' ' + menu)
+        }
       }
     }
     el('crew').replaceChildren()
-    for (const id of M.keys(m.players)) {
+    for (const [id, player] of m.players) {
+      if (!player.active && m.stage === 'rescue') {
+        continue
+      }
       const tag = document.createElement('b')
       tag.style.background = colors[id] ?? 'white'
-      tag.textContent = String(id + 1)
+      tag.textContent = player.safe ? '✓' : player.hearts === 0 ? '×' : String(id + 1)
       el('crew').append(tag)
     }
   }
@@ -178,8 +200,8 @@ function host() {
       if (tv) {
         M.clear(m.players)
       }
-      for (const id of M.keys(previous.players)) {
-        m.join(id)
+      for (const [id, player] of previous.players) {
+        m.join(id, player.active)
       }
     } else if (m.stage === 'ready') {
       m.stage = 'dig'
@@ -191,7 +213,10 @@ function host() {
   function resetInputs() {
     M.clear(held)
     M.clear(pending)
-    for (const p of M.values(m.players)) {
+    for (const [id, p] of m.players) {
+      if (m.stage === 'ready' && !S.has(phones, id)) {
+        p.active = false
+      }
       p.keys = ''
       p.turn = 0
     }
@@ -392,13 +417,22 @@ function host() {
     elapsed += delta
     const power = boostSeconds()
     const score = m.score
-    const hearts = m.hearts
+    const safe = m.safeCount
+    const help = m.needsPartner
+    const hearts = m.remainingHearts
     const stage = m.stage
     while (elapsed >= step) {
       elapsed -= step
       advance()
     }
-    if (power !== boostSeconds() || m.score !== score || m.hearts !== hearts || m.stage !== stage) {
+    if (
+      safe !== m.safeCount ||
+      help !== m.needsPartner ||
+      power !== boostSeconds() ||
+      m.score !== score ||
+      m.remainingHearts !== hearts ||
+      m.stage !== stage
+    ) {
       paint()
     } else {
       render()
