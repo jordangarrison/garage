@@ -9,6 +9,13 @@ import type { Level } from './levels'
 export const colors = ['#ffcf44', '#53edff', '#fd86bf', '#acff72', '#bc99ff', '#ff8851', '#fff']
 export const stepMs = 20
 export const walkSteps = 10
+export type RockKind = 'dirt' | 'clay' | 'bedrock' | 'boulder'
+export const rockSteps: Record<RockKind, number> = {
+  dirt: 14,
+  clay: 20,
+  bedrock: 28,
+  boulder: 36,
+}
 const powerDuration = 8000 / stepMs
 export const burstSteps = 6
 const graceSteps = 11
@@ -18,6 +25,21 @@ const penaltyPerSecond = 25
 export const width = 19
 export const height = 13
 export const heartAt = 9
+
+export function rockKind(at: number): RockKind {
+  if (at % 17 === 4 || at % 23 === 2) {
+    return 'boulder'
+  }
+  const row = Math.floor(at / width)
+  if (row < 4) {
+    return 'dirt'
+  }
+  return row < 8 ? 'clay' : 'bedrock'
+}
+
+export function digSteps(at: number): number {
+  return rockSteps[rockKind(at)]
+}
 
 const directions = M.fromIterable<string, number>([
   ['l', -1],
@@ -38,6 +60,7 @@ function miner(id: number, active = true) {
     safe: false,
     active,
     moved: -walkSteps,
+    stepSteps: walkSteps,
     turn: 0,
     danger: 0,
     face: width,
@@ -336,21 +359,37 @@ export class Mine {
       if (p.contacts.length > 0 || (this.stage === 'rescue' && p.at === this.level.rescueAt)) {
         continue
       }
-      if (travel < walkSteps) {
+      if (travel < p.stepSteps) {
         if (dir !== undefined) {
           const moving = p.at - p.from
           if (dir === -moving) {
             // Swap endpoints and preserve the current position on screen.
             const previous = p.from
+            const progress = travel / p.stepSteps
             p.from = p.at
             p.at = previous
-            p.moved = this.ticks - (walkSteps - travel)
+            p.stepSteps = walkSteps
+            p.moved = this.ticks - Math.round((1 - progress) * walkSteps)
             p.turn = 0
           } else {
             p.turn = dir === moving ? 0 : dir
           }
         }
         continue
+      }
+      if (p.at >= width && !S.has(this.tunnels, p.at)) {
+        S.add(this.tunnels, p.at)
+        if (this.powerAvailable && p.at === this.level.powerAt) {
+          this.powerAvailable = false
+          this.powerTicks = powerDuration
+          for (const teammate of M.values(this.players)) {
+            teammate.contacts = []
+          }
+        }
+        if (S.has(this.gems, p.at)) {
+          S.remove(this.gems, p.at)
+          this.score += 50
+        }
       }
       const move = dir ?? p.turn
       p.turn = 0
@@ -361,26 +400,27 @@ export class Mine {
       if (to === p.at) {
         continue
       }
+      const digging = to >= width && !S.has(this.tunnels, to)
       p.from = p.at
       p.at = to
       p.face = move
       p.moved = this.ticks
-      if (p.at >= width) {
-        S.add(this.tunnels, p.at)
-      }
+      p.stepSteps = digging ? digSteps(to) : walkSteps
       if (p.at === heartAt && this.heartAvailable) {
         this.healCrew()
       }
-      if (this.powerAvailable && p.at === this.level.powerAt) {
-        this.powerAvailable = false
-        this.powerTicks = powerDuration
-        for (const teammate of M.values(this.players)) {
-          teammate.contacts = []
+      if (!digging) {
+        if (this.powerAvailable && p.at === this.level.powerAt) {
+          this.powerAvailable = false
+          this.powerTicks = powerDuration
+          for (const teammate of M.values(this.players)) {
+            teammate.contacts = []
+          }
         }
-      }
-      if (S.has(this.gems, p.at)) {
-        S.remove(this.gems, p.at)
-        this.score += 50
+        if (S.has(this.gems, p.at)) {
+          S.remove(this.gems, p.at)
+          this.score += 50
+        }
       }
     }
     const teamDig = this.stage === 'dig' && this.crewSize > 1

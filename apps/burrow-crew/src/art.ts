@@ -3,7 +3,7 @@ import * as S from 'effect/MutableHashSet'
 import * as Option from 'effect/Option'
 import * as R from 'effect/Record'
 
-import { colors, heartAt, width, walkSteps, burstSteps } from './game'
+import { colors, heartAt, width, burstSteps, rockKind } from './game'
 import type { Mine } from './game'
 import { animals, bolt, swift } from './sprites'
 const ink = '#211933'
@@ -112,18 +112,37 @@ function paintTerrain(index: number) {
     for (let i = width; i < width * 13; i++) {
       const x = (i % width) * 16,
         y = 32 + Math.floor(i / width) * 16
+      const kind = rockKind(i)
       const soil = y < 96 ? top : y < 160 ? middle : deep
-      const dark = '#190f3040'
-      const light = '#fff6cd42'
+      const dark = '#190f3045'
+      const light = '#fff6cd48'
       box(x, y, 16, 16, soil)
-      for (let k = 0; k < 9; k++) {
-        const seed = Math.floor(65_000 * Math.abs(Math.sin(i * 32 + k)))
-        box(x + (seed % 14), y + (Math.floor(seed / 17) % 15), 1 + (seed % 3), 1 + (k % 2), k % 3 === 0 ? light : dark)
-      }
-      if (i % 17 === 4 || i % 23 === 2) {
-        box(x + 4, y + 7, 8, 5, dark)
-        box(x + 6, y + 5, 5, 3, dark)
-        box(x + 6, y + 5, 3, 1, light)
+      if (kind === 'dirt') {
+        for (let k = 0; k < 8; k++) {
+          const seed = Math.floor(65_000 * Math.abs(Math.sin(i * 32 + k)))
+          box(x + (seed % 14), y + (Math.floor(seed / 17) % 15), 2, 1, k % 3 === 0 ? light : dark)
+        }
+      } else if (kind === 'clay') {
+        box(x, y + 3, 16, 2, dark)
+        box(x, y + 10, 16, 2, dark)
+        box(x + 2, y + 6, 11, 1, light)
+        box(x + 4, y + 13, 9, 1, light)
+      } else if (kind === 'bedrock') {
+        box(x, y, 16, 2, dark)
+        box(x, y, 2, 16, dark)
+        box(x + 3, y + 4, 5, 2, dark)
+        box(x + 7, y + 6, 2, 5, dark)
+        box(x + 9, y + 10, 5, 2, dark)
+        box(x + 2, y + 2, 4, 1, light)
+        box(x + 10, y + 6, 4, 1, light)
+      } else {
+        // Dense granite boulder pocket.
+        box(x + 1, y + 2, 14, 12, '#3d4054')
+        box(x + 2, y + 1, 12, 14, '#5e627a')
+        box(x + 3, y + 3, 9, 8, '#7d829c')
+        box(x + 4, y + 3, 5, 2, '#bcc1d9')
+        box(x + 9, y + 9, 4, 4, '#3d4054')
+        box(x + 5, y + 7, 3, 2, '#4a4e66')
       }
     }
   }
@@ -264,8 +283,27 @@ export function draw({ c, m, progress }: { c: CanvasRenderingContext2D; m: Mine;
     if (p.hearts === 0 || p.safe || (!p.active && m.stage === 'rescue')) {
       continue
     }
+    const t = Math.min(1, (m.ticks - p.moved + progress) / p.stepSteps)
+    if (p.at >= width && !S.has(m.tunnels, p.at)) {
+      const tx = (p.at % width) * 16
+      const ty = 32 + Math.floor(p.at / width) * 16
+      const carved = Math.max(2, Math.round(16 * t))
+      if (p.at === p.from + 1) {
+        box(tx, ty, carved, 16, ink)
+      } else if (p.at === p.from - 1) {
+        box(tx + 16 - carved, ty, carved, 16, ink)
+      } else if (p.at === p.from + width) {
+        box(tx, ty, 16, carved, ink)
+      } else {
+        box(tx, ty + 16 - carved, 16, carved, ink)
+      }
+      // Flying rock chips while carving through solid rock.
+      const chip = (m.ticks + id * 3) % 4
+      box(tx + 3 + ((chip * 5) % 10), ty + 3 + ((chip * 3) % 10), 2, 2, '#fff5da')
+      box(tx + 11 - ((chip * 3) % 9), ty + 11 - ((chip * 5) % 9), 2, 2, '#ffcf44')
+    }
     c.globalAlpha = p.shield > 0 && m.ticks % 12 < 6 ? 0.5 : 1
-    motion(p.at, p.from, Math.min(1, (m.ticks - p.moved + progress) / walkSteps), 1)
+    motion(p.at, p.from, t, 1)
     if (powered || p.at < width) {
       c.strokeStyle = powered ? '#7fffff' : '#bcff85'
       c.beginPath()

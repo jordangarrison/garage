@@ -370,6 +370,27 @@ html.controller body {
     --lift: max(calc(env(safe-area-inset-bottom) + 31px), 16dvh);
   }
 }
+@media (orientation: portrait) {
+  #pad {
+    --diameter: min(37dvh, 48vw, 208px);
+    --reach: min(16dvh, 150px);
+    --lift: max(calc(env(safe-area-inset-left) + 31px), 16vw);
+    inset: auto;
+    top: 0;
+    left: 100%;
+    width: 100dvh;
+    height: 100dvw;
+    transform-origin: 0 0;
+    transform: rotate(90deg);
+  }
+  #pad-bar {
+    padding: calc(8px + env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 8px
+      max(16px, env(safe-area-inset-top));
+  }
+  #status {
+    font-size: clamp(17px, 5dvh, 24px);
+  }
+}
 a {
   color: white;
 }
@@ -612,7 +633,7 @@ a {
 .tv #play:disabled {
   display: none;
 }
-@media (max-width: 480px) {
+@media (orientation: landscape) and (max-width: 480px) {
   #pad-bar:has(#remote:not([hidden])) {
     display: grid;
     grid-template-columns: 1fr auto;

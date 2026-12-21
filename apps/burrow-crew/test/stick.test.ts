@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { Thumbstick } from '../src/stick'
+import { Thumbstick, toPadPoint } from '../src/stick'
 
 it('starts at the thumb and ignores small movements until a deliberate drag', () => {
   const stick = new Thumbstick(28, 630)
@@ -69,4 +69,18 @@ it('makes consecutive right-angle turns after long swipes', () => {
   stick.move(100, 260)
   stick.move(100, 234)
   expect(stick.direction).toBe('u')
+})
+
+it('maps viewport coordinates into rotated horizontal controller space in portrait mode', () => {
+  const bounds = { left: 0, top: 0, right: 330, bottom: 422 }
+  const start = toPadPoint({ clientX: 165, clientY: 200, bounds, rotated: true })
+  const stick = new Thumbstick(start.x, start.y)
+  // Moving toward the phone's right edge (clientX increases) steers UP on the rotated pad.
+  const up = toPadPoint({ clientX: 200, clientY: 200, bounds, rotated: true })
+  stick.move(up.x, up.y)
+  expect(stick.direction).toBe('u')
+  // Moving toward the phone's bottom (clientY increases) steers RIGHT on the rotated pad.
+  const right = toPadPoint({ clientX: 165, clientY: 240, bounds, rotated: true })
+  stick.move(right.x, right.y)
+  expect(stick.direction).toBe('r')
 })

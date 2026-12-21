@@ -3,7 +3,7 @@ import * as S from 'effect/MutableHashSet'
 import * as Option from 'effect/Option'
 import { expect, it } from 'vitest'
 
-import { Mine, Slime, width, stepMs } from '../src/game'
+import { Mine, Slime, width, stepMs, rockKind, digSteps } from '../src/game'
 import { levels } from '../src/levels'
 
 function runFor(m: Mine, ms: number) {
@@ -17,7 +17,7 @@ it('waits for input, digs together and keeps miners inside the mine', () => {
   expect(m.ticks).toBe(0)
   m.input(0, 'u')
   m.input(1, 'd')
-  runFor(m, 400)
+  runFor(m, 800)
   expect(Option.getOrUndefined(M.get(m.players, 0))?.at).toBe(9)
   expect(S.has(m.tunnels, width * 3 + 11)).toBe(true)
 })
@@ -70,7 +70,7 @@ it('unlocks a rescue and lets a phone player reach the panda', () => {
   m.input(3, 'r')
   runFor(m, 600)
   m.input(3, 'd')
-  runFor(m, 2020)
+  runFor(m, 6000)
   expect(Option.getOrUndefined(M.get(m.players, 3))?.at).toBe(m.level.rescueAt)
   expect(m.stage).toBe('won')
   expect(m.score).toBeGreaterThanOrEqual(600)
@@ -505,4 +505,32 @@ it('never times out a solo explorer', () => {
   playerAt(m, 0).at = m.level.rescueAt
   m.tick()
   expect(m.score).toBe(500)
+})
+it('takes longer to dig through harder rock textures and leaves rock intact on mid-dig reverse', () => {
+  expect(rockKind(width * 2 + 5)).toBe('dirt')
+  expect(rockKind(width * 5 + 5)).toBe('clay')
+  expect(rockKind(width * 9 + 5)).toBe('bedrock')
+  expect(rockKind(38)).toBe('boulder')
+  expect(digSteps(width * 2 + 5)).toBeLessThan(digSteps(width * 5 + 5))
+  expect(digSteps(width * 5 + 5)).toBeLessThan(digSteps(width * 9 + 5))
+  expect(digSteps(width * 9 + 5)).toBeLessThan(digSteps(38))
+
+  const m = new Mine()
+  m.slimes = [new Slime(width * 11 + 1, 1)]
+  const target = width * 2 + 9
+  expect(S.has(m.tunnels, target)).toBe(false)
+  m.input(0, 'd')
+  runFor(m, 200)
+  expect(S.has(m.tunnels, target)).toBe(false)
+  // Reversing mid-dig backs out without carving the rock.
+  m.input(0, 'u')
+  m.tick()
+  m.input(0, '')
+  runFor(m, 200)
+  expect(playerAt(m, 0).at).toBe(width + 9)
+  expect(S.has(m.tunnels, target)).toBe(false)
+  // Holding down for the full dig duration carves the tunnel.
+  m.input(0, 'd')
+  runFor(m, digSteps(target) * stepMs + stepMs)
+  expect(S.has(m.tunnels, target)).toBe(true)
 })

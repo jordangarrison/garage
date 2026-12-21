@@ -5,7 +5,7 @@ import { keepAwake } from './awake'
 import { colors } from './game'
 import { captureGestures } from './gestures'
 import { reconnect } from './session'
-import { Thumbstick } from './stick'
+import { Thumbstick, toPadPoint } from './stick'
 const el = (id: string) => document.getElementById(id) ?? document.body
 function tryCapture(zone: HTMLElement, id: number): boolean {
   try {
@@ -15,9 +15,17 @@ function tryCapture(zone: HTMLElement, id: number): boolean {
     return false
   }
 }
+function lockLandscape(): void {
+  try {
+    screen.orientation.lock('landscape').catch(() => undefined)
+  } catch {
+    // Portrait CSS rotation handles browsers without ScreenOrientation.lock.
+  }
+}
 export function controller({ socket, join }: { socket: WebSocket; join: string }): void {
   const video = document.querySelector<HTMLVideoElement>('#awake')
   document.documentElement.classList.add('controller')
+  lockLandscape()
   captureGestures(el('controls'))
   document.querySelector('main')?.remove()
   el('pad').hidden = false
@@ -30,10 +38,19 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
   let stick = new Thumbstick(0, 0)
   let steering = -1
   let captured = false
+  let rotated = false
   let bounds = move.getBoundingClientRect()
+  let padWidth = move.clientWidth
+  let padHeight = move.clientHeight
   const pumping = S.empty<number>()
   let sent = ''
   let leaving = false
+  function measure() {
+    rotated = window.matchMedia('(orientation: portrait)').matches
+    bounds = move.getBoundingClientRect()
+    padWidth = move.clientWidth || (rotated ? bounds.height : bounds.width)
+    padHeight = move.clientHeight || (rotated ? bounds.width : bounds.height)
+  }
   function stillCaptured(zone: HTMLElement, id: number): boolean {
     if (!captured) {
       return false
@@ -54,8 +71,8 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     }
   }
   function position() {
-    const localX = Math.max(0, Math.min(bounds.width, stick.x - bounds.left))
-    const localY = Math.max(0, Math.min(bounds.height, stick.y - bounds.top))
+    const localX = Math.max(0, Math.min(padWidth, stick.x))
+    const localY = Math.max(0, Math.min(padHeight, stick.y))
     base.style.transform = 'translate3d(' + localX + 'px,' + localY + 'px,0)'
     knob.style.transform = 'translate3d(' + stick.dx * 2.1 + 'px,' + stick.dy * 2.1 + 'px,0)'
     if (stick.direction === '') {
@@ -80,10 +97,12 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
       }
       releaseStick()
     }
-    bounds = move.getBoundingClientRect()
+    lockLandscape()
+    measure()
+    const point = toPadPoint({ clientX: e.clientX, clientY: e.clientY, bounds, rotated })
     captured = tryCapture(move, e.pointerId)
     steering = e.pointerId
-    stick = new Thumbstick(e.clientX, e.clientY)
+    stick = new Thumbstick(point.x, point.y)
     move.classList.add('held')
     position()
   }
@@ -96,7 +115,8 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
       send()
       return
     }
-    stick.move(e.clientX, e.clientY)
+    const point = toPadPoint({ clientX: e.clientX, clientY: e.clientY, bounds, rotated })
+    stick.move(point.x, point.y)
     send()
     position()
   }

@@ -3,6 +3,23 @@
 const radius = 18
 const engage = 9
 const release = 4
+
+export function toPadPoint({
+  clientX,
+  clientY,
+  bounds,
+  rotated,
+}: {
+  clientX: number
+  clientY: number
+  bounds: { left: number; top: number; right: number; bottom: number }
+  rotated: boolean
+}) {
+  return rotated
+    ? { x: clientY - bounds.top, y: bounds.right - clientX }
+    : { x: clientX - bounds.left, y: clientY - bounds.top }
+}
+
 export class Thumbstick {
   x = 0
   y = 0

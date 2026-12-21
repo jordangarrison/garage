@@ -99,14 +99,19 @@ Choose Tailscale under Phone players and scan the QR code or share the
 link below it. The phone needs access to the selected server port on the host.
 The app checks for a Tailscale IPv4 adapter every five seconds.
 
-On a phone, touch anywhere on the left and drag to steer. The stick follows
-long swipes. Hold anywhere on the right to pump while aiming with the left.
-Lift each thumb separately to release its control. The play surface captures
-touch gestures so using both thumbs does not scroll or zoom the page.
+On a phone, the controller locks to horizontal layout (even when a phone’s
+portrait orientation lock is on). Touch anywhere on the left and drag to
+steer. The stick follows long swipes. Hold anywhere on the right to pump
+while aiming with the left. Lift each thumb separately to release its
+control. The play surface captures touch gestures so using both thumbs
+does not scroll or zoom the page.
 
-The simulation checks input every 20 ms. Miners cross a cell in 200 ms
-and most slimes in 480 ms. Green slimes take 300 ms. Reverse during a step to double back, or briefly
-steer across the current path to turn at the next cell.
+The simulation checks input every 20 ms. Miners cross an open cell in
+200 ms and take longer to dig new rock: 280 ms in topsoil, 400 ms in
+layered clay, 560 ms in deep bedrock, and 720 ms through granite boulders.
+Most slimes move in 480 ms; green slimes take 300 ms. Reverse during a
+step to double back, or briefly steer across the current path to turn at
+the next cell.
 
 Connected phones request a screen wake lock when visible. HTTP links use
 a muted looping status light when the API is unavailable. Power saving
