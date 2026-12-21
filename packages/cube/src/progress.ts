@@ -20,6 +20,13 @@ export const DrillCounts = Schema.Struct({
   'right-trigger': Schema.Finite,
   'left-trigger': Schema.Finite,
   sune: Schema.Finite,
+  'white-cross': Schema.optionalKey(Schema.Finite),
+  'white-corners': Schema.optionalKey(Schema.Finite),
+  'middle-edges': Schema.optionalKey(Schema.Finite),
+  'yellow-cross': Schema.optionalKey(Schema.Finite),
+  'yellow-top': Schema.optionalKey(Schema.Finite),
+  'position-corners': Schema.optionalKey(Schema.Finite),
+  'position-edges': Schema.optionalKey(Schema.Finite),
   't-perm': Schema.Finite,
 })
 export type DrillCounts = typeof DrillCounts.Type
@@ -69,7 +76,7 @@ export const incrementDrillRep: {
   ...progress,
   drillReps: {
     ...progress.drillReps,
-    [drillId]: progress.drillReps[drillId] + 1,
+    [drillId]: (progress.drillReps[drillId] ?? 0) + 1,
   },
   updatedAtMs: nowMs,
 }))

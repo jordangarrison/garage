@@ -31,9 +31,6 @@
   --cube-n: 2;
   --cube-size: 228px;
   --cube-half: calc(var(--cube-size) / 2);
-  --cubie-step: calc(var(--cube-size) / var(--cube-n));
-  --cubie-size: calc(var(--cubie-step) - 4px);
-  --cubie-half: calc(var(--cubie-size) / 2);
 }
 
 :root[data-theme="light"] {
@@ -82,6 +79,27 @@ body,
   gap: 18px;
 }
 
+.size-picker {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 3px;
+  gap: 3px;
+}
+.size-option {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  border: 0;
+  border-radius: 9px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.size-option[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
 .topbar {
   display: flex;
   flex-wrap: wrap;
@@ -293,6 +311,9 @@ body,
 }
 
 .cube-scene {
+  --cubie-step: calc(var(--cube-size) / var(--cube-n));
+  --cubie-size: calc(var(--cubie-step) - 4px);
+  --cubie-half: calc(var(--cubie-size) / 2);
   width: var(--cube-size);
   height: var(--cube-size);
   position: relative;
@@ -740,6 +761,7 @@ body,
 @media (pointer: coarse) {
   .btn,
   .tab-btn,
+  .size-option,
   .sync-pill {
     min-height: 44px;
   }
@@ -956,12 +978,13 @@ body,
 }
 
 .stage-strip {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .stage-pill {
+  flex: 1 1 105px;
   text-align: center;
   padding: 7px 8px;
   border-radius: 8px;

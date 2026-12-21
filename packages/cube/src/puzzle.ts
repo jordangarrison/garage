@@ -3,10 +3,12 @@ import * as Schema from 'effect/Schema'
 
 import { detectStage, getCoachStep } from './coach.js'
 import type { CoachStep } from './coach.js'
+import { coach3, detect3, stages3, lessons3, drills3 } from './coach3.js'
 import { ALL_MOVES, SCRAMBLE_MOVES } from './cube.js'
 import type { CubeState, Move } from './cube.js'
 import { DRILLS, LESSONS } from './curriculum.js'
 import type { AlgorithmDrill, Lesson } from './curriculum.js'
+import { validate3 } from './pieces3.js'
 import { autoFillRemainingColor, validateCubeState } from './validate.js'
 import type { CubeValidation, PaintColor } from './validate.js'
 
@@ -65,4 +67,16 @@ export const PUZZLE_2X2: PuzzleSpec = {
     lessons: LESSONS,
     drills: DRILLS,
   },
+}
+
+export const PUZZLE_3X3: PuzzleSpec = {
+  id: '3x3',
+  size: 3,
+  label: '3×3 Cube',
+  scrambleLength: 20,
+  scrambleMoves: ALL_MOVES,
+  allowedMoves: ALL_MOVES,
+  validator: { validate: validate3, autoFill: autoFillRemainingColor },
+  coach: { stages: stages3, detectStage: detect3, getStep: coach3 },
+  curriculum: { lessons: lessons3, drills: drills3 },
 }

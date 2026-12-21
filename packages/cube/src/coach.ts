@@ -16,10 +16,21 @@ import {
 } from './cube.js'
 import type { CubeState, StickerColor } from './cube.js'
 
-export const CoachStage = Schema.Literals(['white-layer', 'yellow-face', 'final-corners', 'solved'])
+export const STAGES_3X3 = [
+  'white-cross',
+  'white-corners',
+  'middle-edges',
+  'yellow-cross',
+  'yellow-top',
+  'position-corners',
+  'position-edges',
+] as const
+
+export const CoachStage = Schema.Literals([...STAGES_3X3, 'white-layer', 'yellow-face', 'final-corners', 'solved'])
 export type CoachStage = typeof CoachStage.Type
 
 export const CoachPatternId = Schema.Literals([
+  ...STAGES_3X3,
   'white-anchor',
   'white-facing-side-r',
   'white-facing-side-f',
@@ -557,23 +568,25 @@ const finalCornersStep = (state: CubeState): CoachStep => {
   }
 }
 
+export const SOLVED_STEP: CoachStep = {
+  stage: 'solved',
+  patternId: 'solved',
+  patternName: 'Solved',
+  whatISee: 'Every face is a single solid color.',
+  algorithmName: 'Complete',
+  whyThisWorks: 'Every piece is in its home position and oriented.',
+  protects: 'All 6 faces solved.',
+  setupMoveCount: 0,
+  highlightIndices: [],
+  title: 'Cube Solved!',
+  explanation: 'Every face is a single solid color. Great work!',
+  tip: 'Scramble again or try the Timer tab to build speed.',
+  moves: [],
+}
+
 export const getCoachStep = (state: CubeState): CoachStep => {
   if (isCubeSolved(state)) {
-    return {
-      stage: 'solved',
-      patternId: 'solved',
-      patternName: 'Solved',
-      whatISee: 'Every face is a single solid color.',
-      algorithmName: 'Complete',
-      whyThisWorks: 'All 8 corners are in their home positions and oriented.',
-      protects: 'All 6 faces solved.',
-      setupMoveCount: 0,
-      highlightIndices: [],
-      title: 'Cube Solved!',
-      explanation: 'Every face is a single solid color. Great work!',
-      tip: 'Scramble again or try the Timer tab to build speed.',
-      moves: [],
-    }
+    return SOLVED_STEP
   }
 
   if (!isWhiteLayerSolved(state)) {

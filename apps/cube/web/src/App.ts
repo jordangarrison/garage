@@ -7,9 +7,7 @@ import {
   applyMove,
   applyMoves,
   AuthStatus,
-  autoFillRemainingColor,
   bestSolveMs,
-  BLANK_PAINT_CUBE,
   CoachStep,
   COLOR_NAMES,
   countColors,
@@ -17,16 +15,13 @@ import {
   defaultProgress,
   describeMove,
   DrillId,
-  DRILLS,
   formatDurationMs,
   formatMoves,
   generateScrambleFromSeed,
-  getCoachStep,
   incrementDrillRep,
   invertMove,
   isCubeSolved,
   LessonId,
-  LESSONS,
   markLessonComplete,
   meanSolveMs,
   Move,
@@ -36,11 +31,14 @@ import {
   ProfileProgress,
   removeSolve,
   SOLVED_CUBE,
+  PUZZLE_2X2,
+  PUZZLE_3X3,
+  PuzzleId,
+  solvedCube,
   StickerColor,
   toCubeState,
-  validateCubeState,
 } from '@garage/cube'
-import type { AlgorithmDrill, Lesson } from '@garage/cube'
+import type { AlgorithmDrill, Lesson, PuzzleSpec } from '@garage/cube'
 import {
   ApplyTheme,
   BrowserThemeChange,
@@ -64,6 +62,7 @@ import {
   ConnectSyncProfile,
   DisconnectSyncProfile,
   LoadSyncSession,
+  PuzzleProgress,
   SyncCompleteLesson,
   SyncDeleteSolve,
   SyncRecordDrillRep,
@@ -95,10 +94,28 @@ const FACE_GRID_MOVES: ReadonlyArray<Move> = [
   'B2',
 ]
 
-// Natural reading order across all 6 faces: Top (U), Front (F), Right (R), Back (B), Left (L), Bottom (D)
-const PAINT_ORDER: ReadonlyArray<number> = [
-  0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7, 20, 21, 22, 23, 16, 17, 18, 19, 12, 13, 14, 15,
-]
+const makePuzzle = (spec: PuzzleSpec) => {
+  const cells = spec.size ** 2
+  const solved = solvedCube(spec.size)
+  const editable = (i: number) => spec.size === 2 || i % cells !== 4
+  const order = Arr.filter(
+    Arr.flatMap([0, 2, 1, 5, 4, 3], (face) => Arr.makeBy(cells, (i) => face * cells + i)),
+    editable
+  )
+  const blank: ReadonlyArray<PaintColor> = Arr.map(solved, (color, i) => (editable(i) ? '_' : color))
+  return {
+    ...spec,
+    cells,
+    solved,
+    order,
+    blank,
+    editable,
+    scramble: (seed: number) =>
+      generateScrambleFromSeed({ seed, length: spec.scrambleLength, pool: spec.scrambleMoves }),
+  }
+}
+const puzzles = { '2x2': makePuzzle(PUZZLE_2X2), '3x3': makePuzzle(PUZZLE_3X3) }
+const puzzleFor = (model: Model) => puzzles[model.puzzleId]
 
 interface PaintCamera {
   readonly rotX: number
@@ -106,37 +123,43 @@ interface PaintCamera {
   readonly label: string
 }
 
-const paintCameraForSticker = (stickerIdx: number): PaintCamera => {
-  if (stickerIdx < 4) {
+const paintCameraForSticker = (index: number, cells: number): PaintCamera => {
+  const face = Math.floor(index / cells)
+  if (face === 0) {
     return { rotX: -66, rotY: 0, label: 'Top (U)' }
   }
-  if (stickerIdx < 8) {
+  if (face === 1) {
     return { rotX: -14, rotY: -90, label: 'Right (R)' }
   }
-  if (stickerIdx < 12) {
+  if (face === 2) {
     return { rotX: -14, rotY: 0, label: 'Front (F)' }
   }
-  if (stickerIdx < 16) {
+  if (face === 3) {
     return { rotX: 66, rotY: 0, label: 'Bottom (D)' }
   }
-  if (stickerIdx < 20) {
+  if (face === 4) {
     return { rotX: -14, rotY: 90, label: 'Left (L)' }
   }
   return { rotX: -14, rotY: 180, label: 'Back (B)' }
 }
 
-const nextUnpaintedPos = (stickers: ReadonlyArray<PaintColor>, afterPos: number): number => {
-  for (let offset = 1; offset <= PAINT_ORDER.length; offset++) {
-    const pos = (afterPos + offset) % PAINT_ORDER.length
-    const idx = PAINT_ORDER[pos]
+const nextUnpaintedPos = (
+  stickers: ReadonlyArray<PaintColor>,
+  afterPos: number,
+  order: ReadonlyArray<number>
+): number => {
+  for (let offset = 1; offset <= order.length; offset++) {
+    const pos = (afterPos + offset) % order.length
+    const idx = order[pos]
     if (idx !== undefined && stickers[idx] === '_') {
       return pos
     }
   }
-  return Math.min(PAINT_ORDER.length - 1, afterPos + 1)
+  return Math.min(order.length - 1, afterPos + 1)
 }
 
 const Message = UiSchema.TaggedEnum({
+  SelectPuzzle: { puzzleId: PuzzleId },
   SelectTab: { tab: AppTab },
   CycleTheme: {},
   BrowserThemeChanged: { change: BrowserThemeChange },
@@ -186,10 +209,10 @@ const Message = UiSchema.TaggedEnum({
   ChangeSyncPin: { value: Schema.String },
   SubmitSyncConnect: {},
   SubmitSyncDisconnect: {},
-  SyncSessionLoaded: { auth: AuthStatus, progress: Schema.NullOr(ProfileProgress) },
-  SyncConnected: { auth: AuthStatus, progress: ProfileProgress },
+  SyncSessionLoaded: { auth: AuthStatus, progress: Schema.NullOr(PuzzleProgress) },
+  SyncConnected: { auth: AuthStatus, progress: PuzzleProgress },
   SyncDisconnected: { auth: AuthStatus },
-  ProgressSynced: { progress: ProfileProgress },
+  ProgressSynced: { puzzleId: PuzzleId, progress: ProfileProgress },
   SyncFailed: { error: Schema.String },
 })
 
@@ -200,6 +223,8 @@ const TurnAnimSchema = Schema.Struct({
 })
 
 const Model = Schema.Struct({
+  puzzleId: PuzzleId,
+
   tab: AppTab,
   theme: ThemeState,
   rotX: Schema.Finite,
@@ -232,7 +257,7 @@ const Model = Schema.Struct({
   timerScramble: Schema.Array(Move),
   timerRunning: Schema.Boolean,
   timerElapsedMs: Schema.Finite,
-  progress: ProfileProgress,
+  progress: PuzzleProgress,
   auth: AuthStatus,
   syncPanelOpen: Schema.Boolean,
   shortcutsOpen: Schema.Boolean,
@@ -264,15 +289,15 @@ const FALLBACK_DRILL: AlgorithmDrill = {
   targetReps: 6,
 }
 
-const findLesson = (id: LessonId): Lesson =>
+const findLesson = (model: Model): Lesson =>
   Option.getOrElse(
-    Arr.findFirst(LESSONS, (lesson) => lesson.id === id),
+    Arr.findFirst(puzzleFor(model).curriculum.lessons, (lesson) => lesson.id === model.lessonId),
     () => FALLBACK_LESSON
   )
 
-const findDrill = (id: DrillId): AlgorithmDrill =>
+const findDrill = (model: Model): AlgorithmDrill =>
   Option.getOrElse(
-    Arr.findFirst(DRILLS, (drill) => drill.id === id),
+    Arr.findFirst(puzzleFor(model).curriculum.drills, (drill) => drill.id === model.drillId),
     () => FALLBACK_DRILL
   )
 
@@ -303,10 +328,50 @@ const pointerMoveStream = Stream.callback<typeof Message.Type>((queue) => {
   )
 })
 
-const matchProgressWrite = Command.match({
-  onSuccess: (progress: ProfileProgress) => Message.ProgressSynced({ progress }),
-  onFailure: ({ message: error }: { readonly message: string }) => Message.SyncFailed({ error }),
-})
+const matchProgressWrite = (puzzleId: PuzzleId) =>
+  Command.match({
+    onSuccess: (progress: ProfileProgress) => Message.ProgressSynced({ puzzleId, progress }),
+    onFailure: ({ message: error }: { readonly message: string }) => Message.SyncFailed({ error }),
+  })
+
+const practice = (puzzleId: PuzzleId, seed: number) => {
+  const puzzle = puzzles[puzzleId]
+  const initialScramble = puzzle.scramble(seed)
+  const initialCoachCube = applyMoves(puzzle.solved, initialScramble)
+  return {
+    puzzleId,
+    rotX: -26,
+    rotY: -36,
+    dragging: false,
+    dragLastX: 0,
+    dragLastY: 0,
+    turnSeq: 0,
+    turnAnim: null,
+    showNet: false,
+    lessonId: puzzle.curriculum.lessons[0]?.id ?? 'notation',
+    lessonCursor: 0,
+    lessonPlaying: false,
+    coachCube: initialCoachCube,
+    coachLastMove: null,
+    coachHistory: [],
+    coachStep: puzzle.coach.getStep(initialCoachCube),
+    coachCursor: 0,
+    paintMode: false,
+    paintCube: puzzle.blank,
+    paintPos: 0,
+    scrambleSeed: seed + 1,
+    drillId: puzzle.curriculum.drills[0]?.id ?? 'right-trigger',
+    drillCube: puzzle.solved,
+    drillCursor: 0,
+    drillHalfPending: false,
+    drillLastMove: null,
+    drillMistake: '',
+    drillJustCompleted: false,
+    timerScramble: initialScramble,
+    timerRunning: false,
+    timerElapsedMs: 0,
+  }
+}
 
 // @effect-diagnostics-next-line missingPipeableSignature:off -- The UI host mounts components in the framework's native form.
 export const App = Html.component({
@@ -319,43 +384,12 @@ export const App = Html.component({
   message: Message,
 }).make({
   init: ($) => {
-    const initialScramble = generateScrambleFromSeed({ seed: $.props.initialSeed, length: 10 })
-    const initialCoachCube = applyMoves(SOLVED_CUBE, initialScramble)
     const theme = $.props.initialTheme ?? { preference: 'system', systemDark: false }
     const initialModel: Model = {
+      ...practice('2x2', $.props.initialSeed),
       tab: 'learn',
       theme,
-      rotX: -26,
-      rotY: -36,
-      dragging: false,
-      dragLastX: 0,
-      dragLastY: 0,
-      turnSeq: 0,
-      turnAnim: null,
-      showNet: false,
-      lessonId: 'notation',
-      lessonCursor: 0,
-      lessonPlaying: false,
-      coachCube: initialCoachCube,
-      coachLastMove: null,
-      coachHistory: [],
-      coachStep: getCoachStep(initialCoachCube),
-      coachCursor: 0,
-      paintMode: false,
-      paintCube: BLANK_PAINT_CUBE,
-      paintPos: 0,
-      scrambleSeed: $.props.initialSeed + 1,
-      drillId: 'right-trigger',
-      drillCube: SOLVED_CUBE,
-      drillCursor: 0,
-      drillHalfPending: false,
-      drillLastMove: null,
-      drillMistake: '',
-      drillJustCompleted: false,
-      timerScramble: initialScramble,
-      timerRunning: false,
-      timerElapsedMs: 0,
-      progress: defaultProgress(0),
+      progress: { '2x2': defaultProgress(), '3x3': defaultProgress() },
       auth: { syncCode: '', authenticated: false, hasPin: false },
       syncPanelOpen: false,
       shortcutsOpen: false,
@@ -368,13 +402,15 @@ export const App = Html.component({
       ApplyTheme.make({ state: theme, settings: defaultSuiteThemeSettings, save: false }).pipe(Command.asNoop),
       LoadSyncSession.make({}).pipe(
         Command.match({
-          onSuccess: ({ auth, progress }) => Message.SyncSessionLoaded({ auth, progress }),
+          onSuccess: (result) => Message.SyncSessionLoaded(result),
           onFailure: () => Message.SyncFailed({ error: '' }),
         })
       )
     )
   },
   update: {
+    SelectPuzzle: ($, { puzzleId }) =>
+      puzzleId === $.model.puzzleId ? $.model : $.evolve(practice(puzzleId, $.model.scrambleSeed)),
     SelectTab: ($, { tab }) =>
       $.evolve({ tab, paintMode: false, lessonPlaying: false, timerRunning: false, turnAnim: null }),
     CycleTheme: ($) => {
@@ -425,7 +461,7 @@ export const App = Html.component({
 
     SelectLesson: ($, { lessonId }) => $.evolve({ lessonId, lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
     LessonStepForward: ($) => {
-      const lesson = findLesson($.model.lessonId)
+      const lesson = findLesson($.model)
       const move = lesson.moves[$.model.lessonCursor]
       if (move === undefined) {
         return $.evolve({ lessonPlaying: false })
@@ -444,7 +480,7 @@ export const App = Html.component({
       if ($.model.lessonCursor <= 0) {
         return $.model
       }
-      const lesson = findLesson($.model.lessonId)
+      const lesson = findLesson($.model)
       const undone = lesson.moves[$.model.lessonCursor - 1]
       const beforeCube = applyMoves(lesson.demoStart, Arr.take(lesson.moves, $.model.lessonCursor))
       const seq = $.model.turnSeq + 1
@@ -457,7 +493,7 @@ export const App = Html.component({
     },
     LessonReset: ($) => $.evolve({ lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
     LessonTogglePlay: ($) => {
-      const lesson = findLesson($.model.lessonId)
+      const lesson = findLesson($.model)
       const restart = $.model.lessonCursor >= lesson.moves.length
       return $.evolve({
         lessonPlaying: !$.model.lessonPlaying,
@@ -465,7 +501,7 @@ export const App = Html.component({
       })
     },
     LessonPlayTick: ($) => {
-      const lesson = findLesson($.model.lessonId)
+      const lesson = findLesson($.model)
       const move = lesson.moves[$.model.lessonCursor]
       if (move === undefined) {
         return $.evolve({ lessonPlaying: false })
@@ -481,12 +517,18 @@ export const App = Html.component({
       })
     },
     MarkLessonDone: ($, { lessonId }) => {
-      const nextProgress = markLessonComplete($.model.progress, lessonId, $.model.progress.updatedAtMs + 1)
-      const next = $.evolve({ progress: nextProgress })
+      const nextProgress = markLessonComplete(
+        $.model.progress[$.model.puzzleId],
+        lessonId,
+        $.model.progress[$.model.puzzleId].updatedAtMs + 1
+      )
+      const next = $.evolve({ progress: { ...$.model.progress, [$.model.puzzleId]: nextProgress } })
       if (!$.model.auth.authenticated) {
         return next
       }
-      return next.run(SyncCompleteLesson.make({ lessonId }).pipe(matchProgressWrite))
+      return next.run(
+        SyncCompleteLesson.make({ puzzleId: $.model.puzzleId, lessonId }).pipe(matchProgressWrite($.model.puzzleId))
+      )
     },
 
     ApplyManualMove: ($, { move }) => {
@@ -496,7 +538,7 @@ export const App = Html.component({
         coachCube: nextCube,
         coachLastMove: move,
         coachHistory: [...$.model.coachHistory, move],
-        coachStep: getCoachStep(nextCube),
+        coachStep: puzzleFor($.model).coach.getStep(nextCube),
         coachCursor: 0,
         turnSeq: seq,
         turnAnim: { move, beforeCube: $.model.coachCube, seq },
@@ -504,13 +546,13 @@ export const App = Html.component({
     },
     ScrambleCoach: ($) => {
       const seed = $.model.scrambleSeed
-      const moves = generateScrambleFromSeed({ seed, length: 10 })
-      const nextCube = applyMoves(SOLVED_CUBE, moves)
+      const moves = puzzleFor($.model).scramble(seed)
+      const nextCube = applyMoves(puzzleFor($.model).solved, moves)
       return $.evolve({
         coachCube: nextCube,
         coachLastMove: null,
         coachHistory: [],
-        coachStep: getCoachStep(nextCube),
+        coachStep: puzzleFor($.model).coach.getStep(nextCube),
         coachCursor: 0,
         turnAnim: null,
         scrambleSeed: seed + 1,
@@ -518,10 +560,10 @@ export const App = Html.component({
     },
     ResetCoachCube: ($) =>
       $.evolve({
-        coachCube: SOLVED_CUBE,
+        coachCube: puzzleFor($.model).solved,
         coachLastMove: null,
         coachHistory: [],
-        coachStep: getCoachStep(SOLVED_CUBE),
+        coachStep: puzzleFor($.model).coach.getStep(puzzleFor($.model).solved),
         coachCursor: 0,
         turnAnim: null,
       }),
@@ -529,7 +571,7 @@ export const App = Html.component({
       const step = $.model.coachStep
       const move = step.moves[$.model.coachCursor]
       if (move === undefined) {
-        return $.evolve({ coachStep: getCoachStep($.model.coachCube), coachCursor: 0 })
+        return $.evolve({ coachStep: puzzleFor($.model).coach.getStep($.model.coachCube), coachCursor: 0 })
       }
       const nextCube = applyMove($.model.coachCube, move)
       const nextCursor = $.model.coachCursor + 1
@@ -539,7 +581,7 @@ export const App = Html.component({
         coachCube: nextCube,
         coachLastMove: move,
         coachHistory: [...$.model.coachHistory, move],
-        coachStep: finishedStep ? getCoachStep(nextCube) : step,
+        coachStep: finishedStep ? puzzleFor($.model).coach.getStep(nextCube) : step,
         coachCursor: finishedStep ? 0 : nextCursor,
         turnSeq: seq,
         turnAnim: { move, beforeCube: $.model.coachCube, seq },
@@ -568,7 +610,7 @@ export const App = Html.component({
         coachCube: nextCube,
         coachLastMove: inv,
         coachHistory: nextHistory,
-        coachStep: getCoachStep(nextCube),
+        coachStep: puzzleFor($.model).coach.getStep(nextCube),
         coachCursor: 0,
         turnSeq: seq,
         turnAnim: { move: inv, beforeCube: $.model.coachCube, seq },
@@ -577,7 +619,7 @@ export const App = Html.component({
     CoachApplyFullStep: ($) => {
       const remaining = Arr.drop($.model.coachStep.moves, $.model.coachCursor)
       if (remaining.length === 0) {
-        return $.evolve({ coachStep: getCoachStep($.model.coachCube), coachCursor: 0 })
+        return $.evolve({ coachStep: puzzleFor($.model).coach.getStep($.model.coachCube), coachCursor: 0 })
       }
       const nextCube = applyMoves($.model.coachCube, remaining)
       const last = Option.getOrNull(Arr.last(remaining))
@@ -585,17 +627,19 @@ export const App = Html.component({
         coachCube: nextCube,
         coachLastMove: last,
         coachHistory: [...$.model.coachHistory, ...remaining],
-        coachStep: getCoachStep(nextCube),
+        coachStep: puzzleFor($.model).coach.getStep(nextCube),
         coachCursor: 0,
         turnAnim: null,
       })
     },
     OpenPaintMode: ($) => {
-      const cam = paintCameraForSticker(PAINT_ORDER[0] ?? 0)
+      const { order, cells } = puzzleFor($.model)
+
+      const cam = paintCameraForSticker(order[0] ?? 0, cells)
       return $.evolve({
         tab: 'coach',
         paintMode: true,
-        paintCube: BLANK_PAINT_CUBE,
+        paintCube: puzzleFor($.model).blank,
         paintPos: 0,
         turnAnim: null,
         rotX: cam.rotX,
@@ -604,19 +648,26 @@ export const App = Html.component({
     },
     ClosePaintMode: ($) => $.evolve({ paintMode: false, rotX: -26, rotY: -36 }),
     PaintSelectSticker: ($, { index }) => {
+      const { order, cells } = puzzleFor($.model)
+
+      if (!puzzleFor($.model).editable(index)) {
+        return $.model
+      }
       const pos = Option.getOrElse(
-        Arr.findFirstIndex(PAINT_ORDER, (i) => i === index),
+        Arr.findFirstIndex(order, (i) => i === index),
         () => $.model.paintPos
       )
-      const cam = paintCameraForSticker(index)
+      const cam = paintCameraForSticker(index, cells)
       return $.evolve({ paintPos: pos, rotX: cam.rotX, rotY: cam.rotY })
     },
     PaintColorAtCursor: ($, { color }) => {
-      const targetIdx = PAINT_ORDER[$.model.paintPos] ?? 0
+      const { order, cells } = puzzleFor($.model)
+
+      const targetIdx = order[$.model.paintPos] ?? 0
       const updated = Arr.map($.model.paintCube, (c, i) => (i === targetIdx ? color : c))
-      const withAutoFill = Option.getOrElse(autoFillRemainingColor(updated), () => updated)
-      const nextPos = nextUnpaintedPos(withAutoFill, $.model.paintPos)
-      const cam = paintCameraForSticker(PAINT_ORDER[nextPos] ?? 0)
+      const withAutoFill = Option.getOrElse(puzzleFor($.model).validator.autoFill(updated), () => updated)
+      const nextPos = nextUnpaintedPos(withAutoFill, $.model.paintPos, order)
+      const cam = paintCameraForSticker(order[nextPos] ?? 0, cells)
       return $.evolve({
         paintCube: withAutoFill,
         paintPos: nextPos,
@@ -625,12 +676,16 @@ export const App = Html.component({
       })
     },
     PaintFillCurrentFace: ($, { color }) => {
-      const targetIdx = PAINT_ORDER[$.model.paintPos] ?? 0
-      const faceStart = Math.floor(targetIdx / 4) * 4
-      const updated = Arr.map($.model.paintCube, (c, i) => (i >= faceStart && i < faceStart + 4 ? color : c))
-      const withAutoFill = Option.getOrElse(autoFillRemainingColor(updated), () => updated)
-      const nextPos = nextUnpaintedPos(withAutoFill, Math.floor($.model.paintPos / 4) * 4 + 3)
-      const cam = paintCameraForSticker(PAINT_ORDER[nextPos] ?? 0)
+      const { order, cells } = puzzleFor($.model)
+
+      const targetIdx = order[$.model.paintPos] ?? 0
+      const faceStart = Math.floor(targetIdx / cells) * cells
+      const updated = Arr.map($.model.paintCube, (c, i) =>
+        i >= faceStart && i < faceStart + cells && puzzleFor($.model).editable(i) ? color : c
+      )
+      const withAutoFill = Option.getOrElse(puzzleFor($.model).validator.autoFill(updated), () => updated)
+      const nextPos = nextUnpaintedPos(withAutoFill, $.model.paintPos, order)
+      const cam = paintCameraForSticker(order[nextPos] ?? 0, cells)
       return $.evolve({
         paintCube: withAutoFill,
         paintPos: nextPos,
@@ -639,10 +694,12 @@ export const App = Html.component({
       })
     },
     PaintStepBack: ($) => {
+      const { order, cells } = puzzleFor($.model)
+
       const prevPos = Math.max(0, $.model.paintPos - 1)
-      const prevIdx = PAINT_ORDER[prevPos] ?? 0
+      const prevIdx = order[prevPos] ?? 0
       const updated = Arr.map($.model.paintCube, (c, i) => (i === prevIdx ? ('_' as const) : c))
-      const cam = paintCameraForSticker(prevIdx)
+      const cam = paintCameraForSticker(prevIdx, cells)
       return $.evolve({
         paintCube: updated,
         paintPos: prevPos,
@@ -651,16 +708,18 @@ export const App = Html.component({
       })
     },
     PaintResetBlank: ($) => {
-      const cam = paintCameraForSticker(PAINT_ORDER[0] ?? 0)
-      return $.evolve({ paintCube: BLANK_PAINT_CUBE, paintPos: 0, rotX: cam.rotX, rotY: cam.rotY })
+      const { order, cells } = puzzleFor($.model)
+
+      const cam = paintCameraForSticker(order[0] ?? 0, cells)
+      return $.evolve({ paintCube: puzzleFor($.model).blank, paintPos: 0, rotX: cam.rotX, rotY: cam.rotY })
     },
-    PaintLoadSolved: ($) => $.evolve({ paintCube: SOLVED_CUBE, paintPos: 0 }),
+    PaintLoadSolved: ($) => $.evolve({ paintCube: puzzleFor($.model).solved, paintPos: 0 }),
     PaintApplyToCoach: ($) => {
       const full = toCubeState($.model.paintCube)
       if (Option.isNone(full)) {
         return $.model
       }
-      const check = validateCubeState(full.value)
+      const check = puzzleFor($.model).validator.validate(full.value)
       if (!check.valid) {
         return $.model
       }
@@ -668,7 +727,7 @@ export const App = Html.component({
         coachCube: full.value,
         coachLastMove: null,
         coachHistory: [],
-        coachStep: getCoachStep(full.value),
+        coachStep: puzzleFor($.model).coach.getStep(full.value),
         coachCursor: 0,
         paintMode: false,
         turnAnim: null,
@@ -680,7 +739,7 @@ export const App = Html.component({
     SelectDrill: ($, { drillId }) =>
       $.evolve({
         drillId,
-        drillCube: SOLVED_CUBE,
+        drillCube: puzzleFor($.model).solved,
         drillCursor: 0,
         drillHalfPending: false,
         drillLastMove: null,
@@ -690,7 +749,7 @@ export const App = Html.component({
       }),
     ResetDrill: ($) =>
       $.evolve({
-        drillCube: SOLVED_CUBE,
+        drillCube: puzzleFor($.model).solved,
         drillCursor: 0,
         drillHalfPending: false,
         drillLastMove: null,
@@ -699,7 +758,7 @@ export const App = Html.component({
         turnAnim: null,
       }),
     DrillStepNext: ($) => {
-      const drill = findDrill($.model.drillId)
+      const drill = findDrill($.model)
       const expected = drill.moves[$.model.drillCursor]
       if (expected === undefined) {
         return $.model
@@ -721,7 +780,11 @@ export const App = Html.component({
           turnAnim,
         })
       }
-      const nextProgress = incrementDrillRep($.model.progress, drill.id, $.model.progress.updatedAtMs + 1)
+      const nextProgress = incrementDrillRep(
+        $.model.progress[$.model.puzzleId],
+        drill.id,
+        $.model.progress[$.model.puzzleId].updatedAtMs + 1
+      )
       const next = $.evolve({
         drillCube: nextCube,
         drillCursor: 0,
@@ -731,15 +794,19 @@ export const App = Html.component({
         drillJustCompleted: true,
         turnSeq: seq,
         turnAnim,
-        progress: nextProgress,
+        progress: { ...$.model.progress, [$.model.puzzleId]: nextProgress },
       })
       if (!$.model.auth.authenticated) {
         return next
       }
-      return next.run(SyncRecordDrillRep.make({ drillId: drill.id }).pipe(matchProgressWrite))
+      return next.run(
+        SyncRecordDrillRep.make({ puzzleId: $.model.puzzleId, drillId: drill.id }).pipe(
+          matchProgressWrite($.model.puzzleId)
+        )
+      )
     },
     DrillStepBack: ($) => {
-      const drill = findDrill($.model.drillId)
+      const drill = findDrill($.model)
       if ($.model.drillHalfPending) {
         const expected = drill.moves[$.model.drillCursor]
         if (expected === undefined) {
@@ -777,7 +844,7 @@ export const App = Html.component({
       })
     },
     DrillInputMove: ($, { move }) => {
-      const drill = findDrill($.model.drillId)
+      const drill = findDrill($.model)
       const expected = drill.moves[$.model.drillCursor]
       if (expected === undefined) {
         return $.model
@@ -826,7 +893,11 @@ export const App = Html.component({
           turnAnim,
         })
       }
-      const nextProgress = incrementDrillRep($.model.progress, drill.id, $.model.progress.updatedAtMs + 1)
+      const nextProgress = incrementDrillRep(
+        $.model.progress[$.model.puzzleId],
+        drill.id,
+        $.model.progress[$.model.puzzleId].updatedAtMs + 1
+      )
       const next = $.evolve({
         drillCube: nextCube,
         drillCursor: 0,
@@ -836,18 +907,22 @@ export const App = Html.component({
         drillJustCompleted: true,
         turnSeq: seq,
         turnAnim,
-        progress: nextProgress,
+        progress: { ...$.model.progress, [$.model.puzzleId]: nextProgress },
       })
       if (!$.model.auth.authenticated) {
         return next
       }
-      return next.run(SyncRecordDrillRep.make({ drillId: drill.id }).pipe(matchProgressWrite))
+      return next.run(
+        SyncRecordDrillRep.make({ puzzleId: $.model.puzzleId, drillId: drill.id }).pipe(
+          matchProgressWrite($.model.puzzleId)
+        )
+      )
     },
 
     TimerNewScramble: ($) => {
       const seed = $.model.scrambleSeed
       return $.evolve({
-        timerScramble: generateScrambleFromSeed({ seed, length: 10 }),
+        timerScramble: puzzleFor($.model).scramble(seed),
         scrambleSeed: seed + 1,
         timerRunning: false,
         timerElapsedMs: 0,
@@ -860,10 +935,10 @@ export const App = Html.component({
       const durationMs = Math.max(50, $.model.timerElapsedMs)
       const scramble = formatMoves($.model.timerScramble)
       const seed = $.model.scrambleSeed
-      const nextScramble = generateScrambleFromSeed({ seed, length: 10 })
+      const nextScramble = puzzleFor($.model).scramble(seed)
       const solveId = `local-${seed}-${durationMs}`
       const nextProgress = appendSolve(
-        $.model.progress,
+        $.model.progress[$.model.puzzleId],
         { id: solveId, scramble, durationMs, createdAtMs: seed, dnf: false },
         seed
       )
@@ -871,45 +946,57 @@ export const App = Html.component({
         timerRunning: false,
         timerScramble: nextScramble,
         scrambleSeed: seed + 1,
-        progress: nextProgress,
+        progress: { ...$.model.progress, [$.model.puzzleId]: nextProgress },
       })
       if (!$.model.auth.authenticated) {
         return next
       }
-      return next.run(SyncRecordSolve.make({ scramble, durationMs, dnf: false }).pipe(matchProgressWrite))
+      return next.run(
+        SyncRecordSolve.make({ puzzleId: $.model.puzzleId, scramble, durationMs, dnf: false }).pipe(
+          matchProgressWrite($.model.puzzleId)
+        )
+      )
     },
     TimerTick: ($) => ($.model.timerRunning ? $.evolve({ timerElapsedMs: $.model.timerElapsedMs + 50 }) : $.model),
     DeleteSolve: ($, { solveId }) => {
-      const nextProgress = removeSolve($.model.progress, solveId, $.model.progress.updatedAtMs + 1)
-      const next = $.evolve({ progress: nextProgress })
+      const nextProgress = removeSolve(
+        $.model.progress[$.model.puzzleId],
+        solveId,
+        $.model.progress[$.model.puzzleId].updatedAtMs + 1
+      )
+      const next = $.evolve({ progress: { ...$.model.progress, [$.model.puzzleId]: nextProgress } })
       if (!$.model.auth.authenticated) {
         return next
       }
-      return next.run(SyncDeleteSolve.make({ solveId }).pipe(matchProgressWrite))
+      return next.run(
+        SyncDeleteSolve.make({ puzzleId: $.model.puzzleId, solveId }).pipe(matchProgressWrite($.model.puzzleId))
+      )
     },
 
     ToggleSyncPanel: ($) => $.evolve({ syncPanelOpen: !$.model.syncPanelOpen, syncError: '' }),
     ToggleShortcutsPanel: ($) => $.evolve({ shortcutsOpen: !$.model.shortcutsOpen }),
     StepLessonBy: ($, { delta }) => {
+      const { lessons } = puzzleFor($.model).curriculum
       const idx = Option.getOrElse(
-        Arr.findFirstIndex(LESSONS, (l) => l.id === $.model.lessonId),
+        Arr.findFirstIndex(lessons, (l) => l.id === $.model.lessonId),
         () => 0
       )
-      const next = LESSONS[(idx + delta + LESSONS.length) % LESSONS.length]
+      const next = lessons[(idx + delta + lessons.length) % lessons.length]
       return next !== undefined
         ? $.evolve({ lessonId: next.id, lessonCursor: 0, lessonPlaying: false, turnAnim: null })
         : $.model
     },
     StepDrillBy: ($, { delta }) => {
+      const { drills } = puzzleFor($.model).curriculum
       const idx = Option.getOrElse(
-        Arr.findFirstIndex(DRILLS, (d) => d.id === $.model.drillId),
+        Arr.findFirstIndex(drills, (d) => d.id === $.model.drillId),
         () => 0
       )
-      const next = DRILLS[(idx + delta + DRILLS.length) % DRILLS.length]
+      const next = drills[(idx + delta + drills.length) % drills.length]
       return next !== undefined
         ? $.evolve({
             drillId: next.id,
-            drillCube: SOLVED_CUBE,
+            drillCube: puzzleFor($.model).solved,
             drillCursor: 0,
             drillHalfPending: false,
             drillLastMove: null,
@@ -929,7 +1016,7 @@ export const App = Html.component({
       return $.evolve({ syncBusy: true, syncError: '' }).run(
         ConnectSyncProfile.make({ syncCode, pin: Str.trim($.model.syncPinInput) }).pipe(
           Command.match({
-            onSuccess: ({ auth, progress }) => Message.SyncConnected({ auth, progress }),
+            onSuccess: (result) => Message.SyncConnected(result),
             onFailure: ({ message: error }) => Message.SyncFailed({ error }),
           })
         )
@@ -966,7 +1053,8 @@ export const App = Html.component({
         syncError: '',
         syncPinInput: '',
       }),
-    ProgressSynced: ($, { progress }) => $.evolve({ progress, syncError: '' }),
+    ProgressSynced: ($, { puzzleId, progress }) =>
+      $.evolve({ progress: { ...$.model.progress, [puzzleId]: progress }, syncError: '' }),
     SyncFailed: ($, { error }) => $.evolve({ syncBusy: false, syncError: error }),
   },
   subscriptions: ({ model }) => [
@@ -1088,8 +1176,17 @@ export const App = Html.component({
       ]),
   ],
   view: (h, model) => {
-    const activeLesson = findLesson(model.lessonId)
-    const activeDrill = findDrill(model.drillId)
+    const progress = model.progress[model.puzzleId]
+    const puzzle = puzzleFor(model)
+    const {
+      cells,
+      order,
+      coach: { stages },
+      curriculum: { lessons, drills },
+    } = puzzle
+    const size = puzzle.size === 3 ? '3×3' : '2×2'
+    const activeLesson = findLesson(model)
+    const activeDrill = findDrill(model)
 
     const visual = Match.value(model.tab).pipe(
       Match.when('learn', () => {
@@ -1121,14 +1218,14 @@ export const App = Html.component({
         activeMove: Option.fromNullishOr(activeDrill.moves[model.drillCursor]),
       })),
       Match.when('timer', () => ({
-        cube: applyMoves(SOLVED_CUBE, model.timerScramble),
+        cube: applyMoves(puzzle.solved, model.timerScramble),
         activeMove: Option.none<Move>(),
       })),
       Match.exhaustive
     )
 
     const { coachStep } = model
-    const lessonCompleted = Arr.contains(model.progress.completedLessons, activeLesson.id)
+    const lessonCompleted = Arr.contains(progress.completedLessons, activeLesson.id)
 
     return h.div.class('cube-shell').children(
       h.header.class('topbar').children(
@@ -1143,10 +1240,24 @@ export const App = Html.component({
               h.span.style({ background: 'var(--sticker-W)' })
             ),
           h.div.children(
-            h.h1.class('brand-title').children('2×2 Cube Coach'),
-            h.div.class('brand-sub').children('Visual Beginner Method · Garage')
+            h.h1.class('brand-title').children('Cube Coach'),
+            h.div.class('brand-sub').children(puzzle.label)
           )
         ),
+        h.div
+          .class('size-picker')
+          .attr('role', 'group')
+          .attr('aria-label', 'Cube size')
+          .children(
+            ...Arr.map([PUZZLE_2X2, PUZZLE_3X3], (spec) =>
+              h.button
+                .attr('type', 'button')
+                .class('size-option')
+                .attr('aria-pressed', spec.id === model.puzzleId ? 'true' : 'false')
+                .on('click', () => Message.SelectPuzzle({ puzzleId: spec.id }))
+                .children(spec.size === 2 ? '2×2' : '3×3')
+            )
+          ),
         h.nav
           .class('tabs')
           .attr('aria-label', 'Cube modes')
@@ -1334,7 +1445,7 @@ export const App = Html.component({
             highlightStickers:
               model.tab === 'coach' && !model.paintMode && model.coachCursor === 0 ? coachStep.highlightIndices : [],
             selectedSticker:
-              model.tab === 'coach' && model.paintMode ? Option.some(PAINT_ORDER[model.paintPos] ?? 0) : Option.none(),
+              model.tab === 'coach' && model.paintMode ? Option.some(order[model.paintPos] ?? 0) : Option.none(),
             onSelectSticker:
               model.tab === 'coach' && model.paintMode
                 ? Option.some((index: number) => Message.PaintSelectSticker({ index }))
@@ -1390,17 +1501,17 @@ export const App = Html.component({
         Match.value(model.tab).pipe(
           Match.when('learn', () => {
             const nextMove = Option.fromNullishOr(activeLesson.moves[model.lessonCursor])
-            const lessonIdx = Arr.findFirstIndex(LESSONS, (l) => l.id === activeLesson.id)
-            const nextLesson = Option.flatMap(lessonIdx, (idx) => Option.fromNullishOr(LESSONS[idx + 1]))
+            const lessonIdx = Arr.findFirstIndex(lessons, (l) => l.id === activeLesson.id)
+            const nextLesson = Option.flatMap(lessonIdx, (idx) => Option.fromNullishOr(lessons[idx + 1]))
             return h.section.class('card').children(
               h.div
                 .class('how-bar')
                 .children(
-                  'Start here: hold your real 2×2 with White on bottom & Yellow on top. Press Play or Next Move to watch each turn on the 3D cube and copy it.'
+                  `Start here: hold your real ${size} with white down, yellow up and green in front. Press Play or Next Move to watch each turn on the 3D cube and copy it.`
                 ),
               h.div.class('lesson-list').children(
-                ...Arr.map(LESSONS, (lesson) => {
-                  const done = Arr.contains(model.progress.completedLessons, lesson.id)
+                ...Arr.map(lessons, (lesson) => {
+                  const done = Arr.contains(progress.completedLessons, lesson.id)
                   return h.button
                     .class(lesson.id === activeLesson.id ? 'lesson-item lesson-item--active' : 'lesson-item')
                     .attr('type', 'button')
@@ -1419,7 +1530,7 @@ export const App = Html.component({
               h.h2.class('section-title').children(activeLesson.title),
               h.p.class('muted').children(activeLesson.goal),
               h.div.class('callout').children(activeLesson.keyRule),
-              activeLesson.id === 'notation'
+              activeLesson.id === 'notation' || activeLesson.id === 'white-cross'
                 ? h.div
                     .class('cheat-grid')
                     .children(
@@ -1514,23 +1625,25 @@ export const App = Html.component({
 
           Match.when('coach', () => {
             if (model.paintMode) {
-              const targetIdx = PAINT_ORDER[model.paintPos] ?? 0
-              const faceInfo = paintCameraForSticker(targetIdx)
+              const targetIdx = order[model.paintPos] ?? 0
+              const faceInfo = paintCameraForSticker(targetIdx, cells)
               const counts = countColors(model.paintCube)
               const filledCount = Arr.filter(model.paintCube, (c) => c !== '_').length
               const fullState = toCubeState(model.paintCube)
               const validation = Option.match(fullState, {
                 onNone: () => ({
                   valid: false as const,
-                  reason: `${filledCount}/24 stickers entered — Face: ${faceInfo.label}`,
+                  reason: `${filledCount}/${model.paintCube.length} stickers entered — Face: ${faceInfo.label}`,
                 }),
-                onSome: validateCubeState,
+                onSome: puzzle.validator.validate,
               })
               return h.section.class('card').children(
                 h.div
                   .class('how-bar')
                   .children(
-                    'Rapid-fire entry: type W, Y, G, O, B, R (or tap a color below) for the pulsing sticker. The 3D cube rotates face-by-face and auto-fills the last color!'
+                    puzzle.size === 3
+                      ? 'Hold yellow up and green toward you. Centers are fixed. Enter each pulsing sticker with a color button or key.'
+                      : 'Rapid-fire entry: type W, Y, G, O, B, R (or tap a color below) for the pulsing sticker. The 3D cube rotates face-by-face and auto-fills the last color!'
                   ),
                 h.div
                   .class('row')
@@ -1546,7 +1659,7 @@ export const App = Html.component({
                 h.div.class('paint-palette').children(
                   ...Arr.map(ALL_COLORS, (color) => {
                     const count = counts[color]
-                    const full = count >= 4
+                    const full = count >= cells
                     return h.button
                       .class(full ? 'swatch-btn swatch-btn--full' : 'swatch-btn')
                       .attr('type', 'button')
@@ -1557,7 +1670,7 @@ export const App = Html.component({
                           .children(h.span.class(`swatch-dot sticker--${color}`), h.span.children(COLOR_NAMES[color])),
                         h.span
                           .class('swatch-meta')
-                          .children(h.span.class('kbd').children(color), h.span.children(`${count}/4`))
+                          .children(h.span.class('kbd').children(color), h.span.children(`${count}/${cells}`))
                       )
                   })
                 ),
@@ -1566,7 +1679,7 @@ export const App = Html.component({
                   .style({ borderLeftColor: validation.valid ? 'var(--ok)' : 'var(--accent)' })
                   .children(
                     validation.valid
-                      ? '✓ Valid 2×2 cube! Click Solve My Cube (or press Enter) to walk through solving your exact cube.'
+                      ? `✓ Valid ${size} cube! Click Solve My Cube (or press Enter) to walk through solving your exact cube.`
                       : validation.reason
                   ),
                 h.div.class('row').children(
@@ -1595,16 +1708,13 @@ export const App = Html.component({
                 h.p
                   .class('muted')
                   .children(
-                    'Tip: Hold Shift + color key to fill all 4 stickers of the current face, or tap any sticker on the 3D cube / 2D net to edit it.'
+                    'Tip: Hold Shift + color key to fill the editable stickers of the current face, or tap any sticker on the 3D cube / 2D net to edit it.'
                   )
               )
             }
-            const stageRank = Match.value(coachStep.stage).pipe(
-              Match.when('white-layer', () => 0),
-              Match.when('yellow-face', () => 1),
-              Match.when('final-corners', () => 2),
-              Match.when('solved', () => 3),
-              Match.exhaustive
+            const stageRank = Option.getOrElse(
+              Arr.findFirstIndex(stages, (s) => s.id === coachStep.stage),
+              () => stages.length
             )
             const stageClass = (idx: number) =>
               stageRank > idx
@@ -1620,11 +1730,7 @@ export const App = Html.component({
                 ),
               h.div
                 .class('stage-strip')
-                .children(
-                  h.div.class(stageClass(0)).children('1. White Layer'),
-                  h.div.class(stageClass(1)).children('2. Yellow Face'),
-                  h.div.class(stageClass(2)).children('3. Final Corners')
-                ),
+                .children(...Arr.map(stages, (stage, i) => h.div.class(stageClass(i)).children(stage.label))),
               h.div
                 .class('row')
                 .style({ justifyContent: 'space-between' })
@@ -1755,8 +1861,8 @@ export const App = Html.component({
                   'Build muscle memory: press R U F L D B (Shift for prime, tap twice for U2/R2), or press Space / . to step through and , to undo.'
                 ),
               h.div.class('lesson-list').children(
-                ...Arr.map(DRILLS, (drill) => {
-                  const reps = model.progress.drillReps[drill.id]
+                ...Arr.map(drills, (drill) => {
+                  const reps = progress.drillReps[drill.id] ?? 0
                   return h.button
                     .class(drill.id === activeDrill.id ? 'lesson-item lesson-item--active' : 'lesson-item')
                     .attr('type', 'button')
@@ -1812,20 +1918,20 @@ export const App = Html.component({
           ),
 
           Match.when('timer', () => {
-            const best = bestSolveMs(model.progress.solves)
-            const mean = meanSolveMs(model.progress.solves)
-            const ao5 = ao5Ms(model.progress.solves)
+            const best = bestSolveMs(progress.solves)
+            const mean = meanSolveMs(progress.solves)
+            const ao5 = ao5Ms(progress.solves)
             return h.section.class('card').children(
               h.div
                 .class('how-bar')
                 .children(
-                  '1. Scramble your real 2×2 using the moves below. 2. Check that it matches the 3D cube. 3. Press Space or Start Timer.'
+                  `1. Scramble your real ${size} using the moves below. 2. Check that it matches the 3D cube. 3. Press Space or Start Timer.`
                 ),
               h.div
                 .class('row')
                 .style({ justifyContent: 'space-between' })
                 .children(
-                  h.h2.class('section-title').children('2×2 Practice Timer'),
+                  h.h2.class('section-title').children(`${size} Practice Timer`),
                   h.button
                     .class('btn')
                     .attr('type', 'button')
@@ -1838,7 +1944,7 @@ export const App = Html.component({
                   h.div
                     .class('muted')
                     .style({ marginBottom: '4px' })
-                    .children('Scramble your real 2×2 to match the 3D preview:'),
+                    .children(`Scramble your real ${size} to match the 3D preview:`),
                   h.div
                     .style({ fontFamily: 'var(--mono)', fontSize: '1.05rem', fontWeight: '700' })
                     .children(formatMoves(model.timerScramble))
@@ -1880,9 +1986,9 @@ export const App = Html.component({
                         .children(Option.match(mean, { onNone: () => '—', onSome: formatDurationMs }))
                     )
                 ),
-              model.progress.solves.length > 0
+              progress.solves.length > 0
                 ? h.div.class('solve-list').children(
-                    ...Arr.map(model.progress.solves, (solve) =>
+                    ...Arr.map(progress.solves, (solve) =>
                       h.div.class('solve-row').children(
                         h.span.class('solve-row__time').children(formatDurationMs(solve.durationMs)),
                         h.span.class('solve-row__scramble').children(solve.scramble),
