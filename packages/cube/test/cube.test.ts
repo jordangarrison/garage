@@ -103,6 +103,30 @@ describe('Beginner Layer-by-Layer Coach', () => {
       assert.strictEqual(isCubeSolved(state), true, `Seed ${seed} did not solve within 20 steps`)
     }
   })
+
+  it('classifies OLL Sune, Anti-Sune, PLL Headlights, and populates teaching fields and highlightIndices', () => {
+    // Inverse of Sune produces the Sune OLL case
+    const suneCase = applyMoves(SOLVED_CUBE, invertMoves(SUNE_MOVES))
+    const suneStep = getCoachStep(suneCase)
+    assert.strictEqual(suneStep.stage, 'yellow-face')
+    assert.strictEqual(suneStep.patternId, 'oll-sune')
+    assert.strictEqual(suneStep.algorithmName, 'Sune')
+    assert.strictEqual(suneStep.highlightIndices.length, 4)
+
+    // Applying Sune once from solved produces Anti-Sune (1 yellow on top)
+    const antiSuneCase = applyMoves(SOLVED_CUBE, SUNE_MOVES)
+    const antiStep = getCoachStep(antiSuneCase)
+    assert.strictEqual(antiStep.stage, 'yellow-face')
+    assert.strictEqual(antiStep.patternId, 'oll-antisune')
+    assert.strictEqual(antiStep.highlightIndices.length, 4)
+
+    // Inverse of T-Perm produces Adjacent Headlights PLL
+    const pllAdj = applyMoves(SOLVED_CUBE, invertMoves(T_PERM_MOVES))
+    const pllStep = getCoachStep(pllAdj)
+    assert.strictEqual(pllStep.stage, 'final-corners')
+    assert.strictEqual(pllStep.patternId, 'pll-adjacent')
+    assert.strictEqual(pllStep.highlightIndices.length, 2)
+  })
 })
 
 describe('Progress and solve statistics', () => {
