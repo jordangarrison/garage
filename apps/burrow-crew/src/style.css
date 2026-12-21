@@ -264,7 +264,7 @@ html.controller body {
 #move.held #base {
   position: fixed;
   z-index: 2;
-  bottom: auto;
+  inset: 0 auto auto 0;
   translate: -50% -50%;
   border-color: var(--player);
 }

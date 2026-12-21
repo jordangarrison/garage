@@ -1,3 +1,6 @@
+// Keep the steering distance independent of the on-screen pad size.
+// At full travel, an 11 px sideways swipe clears the diagonal margin.
+const radius = 8
 export class Thumbstick {
   x = 0
   y = 0
@@ -10,7 +13,7 @@ export class Thumbstick {
     this.y = y
   }
 
-  move(x: number, y: number, radius: number) {
+  move(x: number, y: number) {
     const dx = x - this.x
     const dy = y - this.y
     const distance = Math.hypot(dx, dy)
@@ -21,7 +24,7 @@ export class Thumbstick {
     this.x = x - this.dx
     this.y = y - this.dy
 
-    if (distance < (this.direction === '' ? 8 : 5)) {
+    if (distance < (this.direction === '' ? 8 : 3)) {
       this.direction = ''
       return
     }

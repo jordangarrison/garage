@@ -32,19 +32,16 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     }
   }
   function position() {
-    base.style.left = stick.x + 'px'
-    base.style.top = stick.y + 'px'
-    knob.style.transform = 'translate(' + stick.dx * 2 + 'px,' + stick.dy * 2 + 'px)'
+    base.style.transform = 'translate(' + stick.x + 'px,' + stick.y + 'px)'
+    knob.style.transform = 'translate(' + stick.dx * 3 + 'px,' + stick.dy * 3 + 'px)'
   }
   function releaseStick() {
     steering = -1
     stick = new Thumbstick(0, 0)
-    base.style.removeProperty('left')
-    base.style.removeProperty('top')
+    base.style.removeProperty('transform')
     knob.style.removeProperty('transform')
     move.classList.remove('held')
   }
-  let radius = 40
   move.onpointerdown = (e) => {
     if (steering !== -1) {
       return
@@ -52,7 +49,6 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     move.setPointerCapture(e.pointerId)
     steering = e.pointerId
     stick = new Thumbstick(e.clientX, e.clientY)
-    radius = Math.min(18, base.offsetWidth * 0.14)
     move.classList.add('held')
     position()
   }
@@ -60,9 +56,9 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     if (e.pointerId !== steering) {
       return
     }
-    stick.move(e.clientX, e.clientY, radius)
-    position()
+    stick.move(e.clientX, e.clientY)
     send()
+    position()
   }
   pump.onpointerdown = (e) => {
     pump.setPointerCapture(e.pointerId)
