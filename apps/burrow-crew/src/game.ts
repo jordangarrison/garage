@@ -2,15 +2,19 @@ import * as Arr from 'effect/Array'
 import * as M from 'effect/MutableHashMap'
 import * as S from 'effect/MutableHashSet'
 import * as Option from 'effect/Option'
+
+import { levels } from './levels'
+import type { Level } from './levels'
+
 export const colors = ['#ffcf44', '#53edff', '#fd86bf', '#acff72', '#bc99ff', '#ff8851', '#fff']
 export const stepMs = 20
 export const walkSteps = 10
-export const patrolSteps = 24
+const powerDuration = 8000 / stepMs
 export const burstSteps = 6
 const graceSteps = 11
 export const width = 19
 export const height = 13
-export const panda = width * 11 + 16
+
 const directions = M.fromIterable<string, number>([
   ['l', -1],
   ['r', 1],
@@ -35,21 +39,25 @@ function miner(id: number) {
     contacts: Array<Slime>(),
   }
 }
+type Kind = Level['enemies'][number]['kind']
 export class Slime {
   at: number
   from: number
-  moved = -patrolSteps
+  moved: number
+  patrolSteps: number
   delta: number
   pressure = 0
   pumps = 0
   capacity: number
-  kind: 'regular' | 'tough'
-  constructor(at: number, delta: number, kind: 'regular' | 'tough' = 'regular') {
+  kind: Kind
+  constructor(at: number, delta: number, kind: Kind = 'regular') {
     this.at = at
     this.from = at
     this.delta = delta
     this.kind = kind
-    this.capacity = kind === 'regular' ? 48 : 84
+    this.capacity = kind === 'tough' ? 84 : 48
+    this.patrolSteps = kind === 'swift' ? 15 : 24
+    this.moved = -this.patrolSteps
   }
 }
 export class Mine {
@@ -57,36 +65,51 @@ export class Mine {
   tunnels = S.empty<number>()
   hoses: Array<{ start: number; end: number }> = []
   pops: Array<{ at: number; tick: number }> = []
-  gems = S.fromIterable([40, 54, 82, 93, 124, 155, 187, 217])
-  slimes = [
-    new Slime(60, 1),
-    new Slime(91, width, 'tough'),
-    new Slime(138, -1),
-    new Slime(178, 1, 'tough'),
-    new Slime(224, -1),
-  ]
+  levelIndex = 0
+  level: Level = levels[0]
+  private startingScore = 0
+  powerTicks = 0
+  powerAvailable = true
+  gems = S.empty<number>()
+  slimes: Array<Slime> = []
   hearts = 3
   score = 0
   ticks = 0
   stage: 'ready' | 'dig' | 'rescue' | 'won' | 'lost' = 'ready'
   constructor() {
-    for (let x = 1; x < 18; x++) {
-      S.add(this.tunnels, width + x)
-    }
-    for (const [row, start, end] of [
-      [3, 1, 6],
-      [7, 2, 9],
-      [9, 5, 11],
-      [11, 12, 17],
-    ] as const) {
-      for (let x = start; x <= end; x++) {
-        S.add(this.tunnels, row * width + x)
-      }
-    }
-    for (let y = 3; y <= 7; y++) {
-      S.add(this.tunnels, y * width + 15)
-    }
     this.join(0)
+    this.resetLevel()
+  }
+  nextLevel() {
+    const nextMine = levels[this.levelIndex + 1]
+    if (this.stage !== 'won' || nextMine === undefined) {
+      return
+    }
+    this.levelIndex++
+    this.level = nextMine
+    this.startingScore = this.score
+    this.resetLevel()
+  }
+  retryLevel() {
+    if (this.stage === 'lost') {
+      this.resetLevel()
+    }
+  }
+  private resetLevel() {
+    this.tunnels = S.fromIterable(this.level.tunnels)
+    this.gems = S.fromIterable(this.level.gems)
+    this.slimes = Arr.map(this.level.enemies, ({ at, delta, kind }) => new Slime(at, delta, kind))
+    this.hoses = []
+    this.pops = []
+    this.powerTicks = 0
+    this.powerAvailable = true
+    this.stage = 'ready'
+    this.ticks = 0
+    this.hearts = 3
+    this.score = this.startingScore
+    for (const [id, p] of this.players) {
+      Object.assign(p, miner(id))
+    }
   }
   join(id: number) {
     if (!M.has(this.players, id)) {
@@ -108,6 +131,7 @@ export class Mine {
       return
     }
     this.ticks++
+    this.powerTicks = Math.max(0, this.powerTicks - 1)
     this.hoses = []
     this.pops = Arr.filter(this.pops, (p) => this.ticks - p.tick < burstSteps)
     for (const s of this.slimes) {
@@ -147,7 +171,7 @@ export class Mine {
         this.hoses.push({ start: p.at, end: at })
         continue
       }
-      if (p.contacts.length > 0 || (this.stage === 'rescue' && p.at === panda)) {
+      if (p.contacts.length > 0 || (this.stage === 'rescue' && p.at === this.level.rescueAt)) {
         continue
       }
       if (travel < walkSteps) {
@@ -180,12 +204,19 @@ export class Mine {
       p.face = move
       p.moved = this.ticks
       S.add(this.tunnels, p.at)
+      if (this.powerAvailable && p.at === this.level.powerAt) {
+        this.powerAvailable = false
+        this.powerTicks = powerDuration
+      }
       if (S.has(this.gems, p.at)) {
         S.remove(this.gems, p.at)
         this.score += 50
       }
     }
     this.slimes = Arr.filter(this.slimes, (s) => {
+      if (this.powerTicks > 0) {
+        s.pumps *= 2
+      }
       s.pressure = Math.max(0, s.pressure + (s.pumps > 0 ? s.pumps : -1))
       if (s.pressure < s.capacity) {
         return true
@@ -207,9 +238,17 @@ export class Mine {
     }
     if (this.stage === 'dig' && this.slimes.length === 0) {
       this.stage = 'rescue'
-      this.slimes = [new Slime(214, 1), new Slime(110, -width, 'tough')]
-      for (let x = 2; x <= 11; x++) {
-        S.add(this.tunnels, 209 + x)
+      if (this.levelIndex === 0) {
+        this.slimes = [new Slime(214, 1), new Slime(110, -width, 'tough')]
+        for (let x = 2; x <= 11; x++) {
+          S.add(this.tunnels, 209 + x)
+        }
+      } else {
+        const guards = Arr.take(
+          Arr.filter(this.level.enemies, (e) => e.at !== this.level.rescueAt),
+          2
+        )
+        this.slimes = Arr.map(guards, ({ at, delta, kind }) => new Slime(at, delta, kind))
       }
       for (const [id, p] of this.players) {
         Object.assign(p, miner(id), { shield: 60 })
@@ -221,7 +260,7 @@ export class Mine {
         continue
       }
       const before = s.at
-      if (this.ticks % patrolSteps === 0) {
+      if (this.ticks % s.patrolSteps === 0) {
         const to = next(s.at, s.delta)
         if (to === s.at || !S.has(this.tunnels, to)) {
           s.delta *= -1
@@ -248,7 +287,7 @@ export class Mine {
       this.stage === 'rescue' &&
       Arr.some(
         [...M.values(this.players)],
-        (p) => p.at === panda && this.ticks - p.moved >= walkSteps && p.contacts.length === 0
+        (p) => p.at === this.level.rescueAt && this.ticks - p.moved >= walkSteps && p.contacts.length === 0
       )
     ) {
       this.score += 500

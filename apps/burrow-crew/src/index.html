@@ -24,9 +24,12 @@
       </header>
       <section>
         <article>
-          <nav><b id="level">Mine 01</b><span id="hearts"></span><strong id="score"></strong></nav>
+          <nav>
+            <div id="mine"><small id="number"></small><b id="level"></b></div>
+            <span id="hearts"></span><strong id="score"></strong>
+          </nav>
           <canvas width="912" height="720" aria-label="Shared mine"></canvas>
-          <footer><span id="goal"></span><button id="play">Start game</button></footer>
+          <footer><span id="goal" role="status"></span><button id="play">Start game</button></footer>
         </article>
         <aside>
           <h2>Keyboard</h2>

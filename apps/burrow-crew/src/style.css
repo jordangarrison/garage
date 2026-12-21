@@ -167,6 +167,13 @@ hr {
 small {
   font-family: monospace;
 }
+html.controller,
+html.controller body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
 #pad {
   --player: #ffda56;
   --diameter: min(37vw, 48dvh, 208px);
@@ -393,4 +400,39 @@ a {
 #networks [aria-pressed="true"] {
   background: #62e4dd;
   color: #16152c;
+}
+#mine {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#number {
+  font: bold 15px monospace;
+  color: #fff5da;
+}
+#hearts,
+#number {
+  white-space: nowrap;
+}
+@media (max-width: 620px) {
+  #mine {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  #number {
+    font-size: 12px;
+  }
+  #score {
+    font-size: 16px;
+  }
+  #hearts {
+    font-size: 14px;
+  }
+  #level {
+    font-size: 16px;
+  }
+  #play {
+    min-width: 108px;
+  }
 }

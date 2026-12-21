@@ -3,7 +3,8 @@ import * as S from 'effect/MutableHashSet'
 import * as Option from 'effect/Option'
 import { expect, it } from 'vitest'
 
-import { Mine, Slime, width, panda, stepMs } from '../src/game'
+import { Mine, Slime, width, stepMs } from '../src/game'
+import { levels } from '../src/levels'
 
 function runFor(m: Mine, ms: number) {
   for (let elapsed = 0; elapsed < ms; elapsed += stepMs) {
@@ -65,7 +66,7 @@ it('unlocks a rescue and lets a phone player reach the panda', () => {
   runFor(m, 600)
   m.input(3, 'd')
   runFor(m, 2020)
-  expect(Option.getOrUndefined(M.get(m.players, 3))?.at).toBe(panda)
+  expect(Option.getOrUndefined(M.get(m.players, 3))?.at).toBe(m.level.rescueAt)
   expect(m.stage).toBe('won')
   expect(m.score).toBeGreaterThanOrEqual(600)
 })
@@ -167,4 +168,89 @@ it('immediately reverses a moving phone player without jumping or waiting for th
   expect(player?.at).toBe(width + 7)
   expect(player?.from).toBe(width + 8)
   expect(player?.moved).toBe(m.ticks - 7)
+})
+
+it('keeps a phone and the team score between mines, retrying from the last rescue', () => {
+  const m = new Mine()
+  m.join(6)
+  m.nextLevel()
+  expect(m.levelIndex).toBe(0)
+  m.stage = 'won'
+  m.score = 850
+  m.nextLevel()
+  expect(m.levelIndex).toBe(1)
+  expect(m.level).toBe(levels[1])
+  expect(m.score).toBe(850)
+  expect(M.has(m.players, 6)).toBe(true)
+  m.input(6, 'l')
+  m.tick()
+  m.score += 50
+  m.hearts = 0
+  m.stage = 'lost'
+  m.retryLevel()
+  expect(m.score).toBe(850)
+  expect(m.hearts).toBe(3)
+  expect(m.levelIndex).toBe(1)
+  expect(m.stage).toBe('ready')
+  expect(Option.getOrUndefined(M.get(m.players, 6))?.keys).toBe('')
+})
+
+it('lets each crew rescue its animal and stops after the last mine', () => {
+  const m = new Mine()
+  for (const level of levels) {
+    expect(m.level).toBe(level)
+    m.input(0, 'l')
+    m.slimes = []
+    m.tick()
+    expect(m.stage).toBe('rescue')
+    expect(m.slimes).toHaveLength(2)
+    for (const guard of m.slimes) {
+      expect(S.has(m.tunnels, guard.at)).toBe(true)
+      expect(guard.at).not.toBe(level.rescueAt)
+    }
+    for (const player of M.values(m.players)) {
+      player.at = level.rescueAt
+    }
+    m.tick()
+    expect(m.stage).toBe('won')
+    m.nextLevel()
+  }
+  expect(m.stage).toBe('won')
+  expect(m.levelIndex).toBe(levels.length - 1)
+  expect(m.score).toBe(500 * levels.length)
+})
+
+it('moves swift slimes after 300 ms while ordinary slimes take 480 ms', () => {
+  const m = new Mine()
+  const swift = new Slime(width + 2, 1, 'swift')
+  const regular = new Slime(width + 13, 1)
+  m.slimes = [swift, regular]
+  m.input(0, 'b')
+  runFor(m, 300)
+  expect(swift.at).toBe(width + 3)
+  expect(regular.at).toBe(width + 13)
+  runFor(m, 180)
+  expect(regular.at).toBe(width + 14)
+})
+
+it('doubles a teammate’s pumping for eight seconds after collecting the bolt', () => {
+  const m = new Mine()
+  m.level = { ...m.level, powerAt: width + 8 }
+  const target = new Slime(width + 12, 1)
+  m.slimes = [target]
+  m.input(1, 'rb')
+  m.input(0, 'l')
+  m.tick()
+  expect(m.powerAvailable).toBe(false)
+  expect(target.pressure).toBe(2)
+  m.input(0, '')
+  m.input(1, '')
+  m.slimes = [new Slime(60, 1)]
+  runFor(m, 7980)
+  expect(m.powerTicks).toBe(1)
+  m.slimes = [new Slime(width + 12, 1)]
+  m.input(1, 'rb')
+  m.tick()
+  expect(m.powerTicks).toBe(0)
+  expect(m.slimes[0]?.pressure).toBe(1)
 })

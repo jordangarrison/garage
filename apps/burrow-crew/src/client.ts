@@ -7,6 +7,8 @@ import qr from 'qrcode-generator'
 
 import { draw } from './art'
 import { Mine, colors, stepMs } from './game'
+import { captureGestures } from './gestures'
+import { levels } from './levels'
 import { Thumbstick } from './stick'
 const el = (id: string) => document.getElementById(id) ?? document.body
 const join = new URL(location.href).searchParams.get('join')
@@ -17,6 +19,8 @@ if (join !== null) {
 }
 const socket = new WebSocket(endpoint)
 function controller() {
+  document.documentElement.classList.add('controller')
+  captureGestures(el('controls'))
   document.querySelector('main')?.remove()
   el('pad').hidden = false
   el('status').textContent = 'Joining…'
@@ -86,7 +90,6 @@ function controller() {
     zone.onpointerup = release
     zone.onpointercancel = release
     zone.onlostpointercapture = release
-    zone.oncontextmenu = (e) => e.preventDefault()
   }
   function reset() {
     releaseStick()
@@ -137,27 +140,47 @@ function host() {
       draw({ c, m, progress: m.stage === 'won' || m.stage === 'lost' ? 1 : elapsed / step })
     }
   }
+  function boostSeconds() {
+    return Math.ceil((m.powerTicks * stepMs) / 1000)
+  }
+  function lastMine() {
+    return m.levelIndex === levels.length - 1
+  }
   function paint() {
     render()
     el('score').textContent = Str.padStart(6, '0')(String(m.score))
     el('hearts').textContent = Str.repeat(m.hearts)('♥ ')
-    el('level').textContent = m.stage === 'rescue' ? 'Bonus' : 'Mine 01'
+    el('level').textContent = m.level.name
+    el('number').textContent = m.levelIndex + 1 + ' / ' + levels.length
+    const animal = m.level.animal
+    const power = m.powerTicks > 0 ? '⚡ Double pump · ' + boostSeconds() + 's · ' : ''
     el('goal').textContent = paused
       ? 'Game paused'
       : {
-          ready: 'Move to dig. Hold Space or Enter to pump!',
-          dig: m.slimes.length + ' left · Hold to pump. Team up on purple!',
-          rescue: 'Bonus! Dig to the panda!',
-          won: 'Panda saved! You win!',
-          lost: 'Out of hearts!',
+          ready:
+            m.levelIndex === 0
+              ? 'Move to dig. Hold Space or Enter to pump!'
+              : 'Clear the mine to rescue the ' + animal + '!',
+          dig:
+            power +
+            m.slimes.length +
+            ' left' +
+            (m.powerTicks > 0 ? '' : m.powerAvailable ? ' · Grab ⚡ for double pump!' : ' · Team up on purple!'),
+          rescue: power + 'Dig to the ' + animal + '!',
+          won: lastMine()
+            ? 'All ' + levels.length + ' animals rescued!'
+            : 'You saved the ' + animal + '! Up next · ' + levels[m.levelIndex + 1]?.name,
+          lost: 'Out of hearts! Try this mine again.',
         }[m.stage]
     play.textContent = paused
       ? 'Resume'
-      : m.stage === 'ready'
-        ? 'Start game'
-        : m.stage === 'lost' || m.stage === 'won'
-          ? 'Play again'
-          : 'Pause'
+      : {
+          ready: m.levelIndex === 0 ? 'Start game' : 'Start mine',
+          dig: 'Pause',
+          rescue: 'Pause',
+          lost: 'Retry mine',
+          won: lastMine() ? 'Play again' : 'Next mine',
+        }[m.stage]
     el('crew').replaceChildren()
     for (const id of M.keys(m.players)) {
       const tag = document.createElement('b')
@@ -167,7 +190,11 @@ function host() {
     }
   }
   play.onclick = () => {
-    if (m.stage === 'lost' || m.stage === 'won') {
+    if (m.stage === 'lost') {
+      m.retryLevel()
+    } else if (m.stage === 'won' && !lastMine()) {
+      m.nextLevel()
+    } else if (m.stage === 'won') {
       const previous = m
       m = new Mine()
       for (const id of M.keys(previous.players)) {
@@ -329,6 +356,7 @@ function host() {
       return
     }
     elapsed += delta
+    const power = boostSeconds()
     const score = m.score
     const hearts = m.hearts
     const stage = m.stage
@@ -336,7 +364,7 @@ function host() {
       elapsed -= step
       advance()
     }
-    if (m.score !== score || m.hearts !== hearts || m.stage !== stage) {
+    if (power !== boostSeconds() || m.score !== score || m.hearts !== hearts || m.stage !== stage) {
       paint()
     } else {
       render()
