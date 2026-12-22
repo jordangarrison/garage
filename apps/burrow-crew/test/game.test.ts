@@ -3,8 +3,9 @@ import * as S from 'effect/MutableHashSet'
 import * as Option from 'effect/Option'
 import { expect, it } from 'vitest'
 
-import { Mine, Slime, width, stepMs, rockKind, digSteps } from '../src/game'
+import { Mine, Slime, colors, width, stepMs, rockKind, digSteps } from '../src/game'
 import { levels } from '../src/levels'
+import { maxPlayers } from '../src/seats'
 
 function runFor(m: Mine, ms: number) {
   for (let elapsed = 0; elapsed < ms; elapsed += stepMs) {
@@ -17,9 +18,9 @@ it('waits for input, digs together and keeps miners inside the mine', () => {
   expect(m.ticks).toBe(0)
   m.input(0, 'u')
   m.input(1, 'd')
-  runFor(m, 800)
+  runFor(m, 1100)
   expect(Option.getOrUndefined(M.get(m.players, 0))?.at).toBe(9)
-  expect(S.has(m.tunnels, width * 3 + 11)).toBe(true)
+  expect(S.has(m.tunnels, width * 3 + 10)).toBe(true)
 })
 it('blocks hoses through soil and requires sustained pumping', () => {
   const m = new Mine()
@@ -68,7 +69,7 @@ it('unlocks a rescue and lets a phone player reach the panda', () => {
   expect(m.stage).toBe('rescue')
   M.remove(m.players, 0)
   m.input(3, 'r')
-  runFor(m, 600)
+  runFor(m, 1000)
   m.input(3, 'd')
   runFor(m, 6000)
   expect(Option.getOrUndefined(M.get(m.players, 3))?.at).toBe(m.level.rescueAt)
@@ -170,8 +171,8 @@ it('immediately reverses a moving phone player without jumping or waiting for th
   m.input(2, 'l')
   m.tick()
   const player = Option.getOrUndefined(M.get(m.players, 2))
-  expect(player?.at).toBe(width + 7)
-  expect(player?.from).toBe(width + 8)
+  expect(player?.at).toBe(width + 8)
+  expect(player?.from).toBe(width + 9)
   expect(player?.moved).toBe(m.ticks - 7)
 })
 
@@ -533,4 +534,102 @@ it('takes longer to dig through harder rock textures and leaves rock intact on m
   m.input(0, 'd')
   runFor(m, digSteps(target) * stepMs + stepMs)
   expect(S.has(m.tunnels, target)).toBe(true)
+})
+
+it('spawns all twelve players on distinct starting-tunnel cells and lets them dig together', () => {
+  expect(colors).toHaveLength(maxPlayers)
+  expect(new Set(colors).size).toBe(maxPlayers)
+
+  const m = new Mine()
+  m.slimes = [new Slime(width * 11 + 1, 1)]
+  const spawns = new Set<number>()
+  for (let id = 0; id < maxPlayers; id++) {
+    m.join(id)
+    const at = playerAt(m, id).at
+    const row = Math.floor(at / width)
+    const col = at % width
+    expect(row).toBe(1)
+    expect(col).toBeGreaterThanOrEqual(1)
+    expect(col).toBeLessThanOrEqual(width - 2)
+    expect(S.has(m.tunnels, at)).toBe(true)
+    spawns.add(at)
+  }
+  expect(spawns.size).toBe(maxPlayers)
+  expect(m.crewSize).toBe(maxPlayers)
+
+  for (let id = 0; id < maxPlayers; id++) {
+    m.input(id, 'd')
+  }
+  runFor(m, 800)
+  for (const at of spawns) {
+    expect(S.has(m.tunnels, at + width)).toBe(true)
+  }
+})
+
+it('places two buried hearts in solid non-tunnel squares on every mine', () => {
+  const m = new Mine()
+  for (const level of levels) {
+    expect(m.level).toBe(level)
+    const hearts = [...m.buriedHearts]
+    expect(hearts).toHaveLength(2)
+    for (const at of hearts) {
+      const row = Math.floor(at / width)
+      const col = at % width
+      expect(row).toBeGreaterThanOrEqual(2)
+      expect(row).toBeLessThanOrEqual(11)
+      expect(col).toBeGreaterThanOrEqual(1)
+      expect(col).toBeLessThanOrEqual(width - 2)
+      expect(S.has(m.tunnels, at)).toBe(false)
+      expect(S.has(m.gems, at)).toBe(false)
+      expect(at).not.toBe(level.powerAt)
+    }
+    m.stage = 'won'
+    m.nextLevel()
+  }
+})
+
+it('heals a hurt miner or revives an eliminated teammate when digging a buried heart', () => {
+  const m = new Mine()
+  m.join(1)
+  m.slimes = [new Slime(width * 11 + 1, 1)]
+  const target = width * 2 + 9
+  const second = width * 2 + 10
+  m.buriedHearts = S.fromIterable([target, second])
+
+  // Hurt miner digs a buried heart and heals themselves.
+  playerAt(m, 0).hearts = 2
+  playerAt(m, 1).hearts = 2
+  m.input(0, 'd')
+  runFor(m, digSteps(target) * stepMs + stepMs)
+  expect(S.has(m.buriedHearts, target)).toBe(false)
+  expect(playerAt(m, 0).hearts).toBe(3)
+  expect(playerAt(m, 0).shield).toBeGreaterThan(0)
+  expect(playerAt(m, 1).hearts).toBe(2)
+  expect(m.heartAvailable).toBe(true)
+
+  // Digging another buried heart revives an eliminated teammate first.
+  playerAt(m, 0).hearts = 0
+  playerAt(m, 1).hearts = 2
+  m.input(0, '')
+  m.input(1, 'd')
+  runFor(m, digSteps(second) * stepMs + stepMs)
+  expect(S.has(m.buriedHearts, second)).toBe(false)
+  expect(playerAt(m, 0).hearts).toBe(1)
+  expect(playerAt(m, 0).shield).toBeGreaterThan(0)
+  expect(playerAt(m, 1).hearts).toBe(2)
+})
+
+it('awards 100 bonus points when digging a buried heart at full crew hearts', () => {
+  const m = new Mine()
+  m.join(1)
+  m.slimes = [new Slime(width * 11 + 1, 1)]
+  const target = width * 2 + 9
+  m.buriedHearts = S.fromIterable([target])
+  const beforeScore = m.score
+  m.input(0, 'd')
+  runFor(m, digSteps(target) * stepMs + stepMs)
+  expect(S.has(m.buriedHearts, target)).toBe(false)
+  expect(m.score).toBe(beforeScore + 100)
+  expect(playerAt(m, 0).hearts).toBe(3)
+  expect(playerAt(m, 1).hearts).toBe(3)
 })

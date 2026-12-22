@@ -6,15 +6,23 @@ import * as Effect from 'effect/Effect'
 import * as M from 'effect/MutableHashMap'
 import * as Option from 'effect/Option'
 import * as Schedule from 'effect/Schedule'
+import * as Str from 'effect/String'
 
 import { randomId } from './identifier'
 import page from './index.html'
 import { phoneAddresses } from './networks'
+import { ColorBook } from './palette'
 import { ReservedSeats } from './seats'
 type Peer = { controller: string; session: string; code: string; id: number; tv: boolean }
 type Socket = ServerWebSocket<Peer>
-type Room = { peers: M.MutableHashMap<number, Socket>; seats: ReservedSeats }
+type Room = { peers: M.MutableHashMap<number, Socket>; seats: ReservedSeats; colors: ColorBook }
 const rooms = M.empty<string, Room>()
+function broadcastColors(room: Room) {
+  const payload = 'colors ' + room.colors.serialize()
+  for (const peer of M.values(room.peers)) {
+    peer.send(payload)
+  }
+}
 let addresses = phoneAddresses(networkInterfaces())
 Effect.runFork(
   Effect.repeat(
@@ -108,11 +116,11 @@ Bun.serve({
   websocket: {
     data: { controller: '', session: '', code: '', id: -1, tv: false },
     idleTimeout: 0,
-    maxPayloadLength: 32,
+    maxPayloadLength: 128,
     open(ws) {
       const { code, id } = ws.data
       if (id === -1) {
-        M.set(rooms, code, { peers: M.empty<number, Socket>(), seats: new ReservedSeats() })
+        M.set(rooms, code, { peers: M.empty<number, Socket>(), seats: new ReservedSeats(), colors: new ColorBook() })
       }
       const room = Option.getOrUndefined(M.get(rooms, code))
       if (room === undefined || M.has(room.peers, id)) {
@@ -128,8 +136,10 @@ Bun.serve({
         ws.send('room ' + code + ' ' + addresses)
       } else {
         room.seats.release(id)
+        room.colors.assign(id, ws.data.controller)
         ws.send('pad ' + id + ' ' + ws.data.session)
         Option.getOrUndefined(M.get(room.peers, -1))?.send('join ' + id + ' ' + ws.data.controller)
+        broadcastColors(room)
       }
     },
     message(ws, msg) {
@@ -146,23 +156,34 @@ Bun.serve({
             room.seats.release(1)
           }
           ws.send('mode ' + msg)
-        } else if (/^free [0-6]$/.test(msg)) {
-          const seat = Number(msg[5])
+        } else if (/^free ([0-9]|1[01])$/.test(msg)) {
+          const seat = Number(Str.slice(5)(msg))
           if (!M.has(room.peers, seat)) {
             room.seats.release(seat)
+            room.colors.release(seat)
             ws.send(msg)
+            broadcastColors(room)
           }
         } else if (
-          /^menu [0-6] [0-3s] (Start game|Start mine|Next mine|Pause|Resume|Retry mine|Play again|hide|won|lost|lastloss|final)$/.test(
+          /^menu ([0-9]|1[01]) [0-9s] (Start game|Start mine|Start zone|Next mine|Next zone|Pause|Resume|Retry mine|Retry zone|Play again|hide|won|lost|lastloss|final)$/.test(
             msg
           )
         ) {
-          Option.getOrUndefined(M.get(room.peers, Number(msg[5])))?.send(msg)
+          const seat = Number(Str.split(msg, ' ')[1])
+          Option.getOrUndefined(M.get(room.peers, seat))?.send(msg)
+        } else if (/^action ([0-9]|1[01]) (Pump|Use)$/.test(msg)) {
+          const seat = Number(Str.split(msg, ' ')[1])
+          Option.getOrUndefined(M.get(room.peers, seat))?.send(msg)
         }
         return
       }
       const host = Option.getOrUndefined(M.get(room.peers, -1))
-      if (/^(play|advance|retry|again)$/.test(msg)) {
+      if (/^color ([0-9]|1[01])$/.test(msg)) {
+        const picked = room.colors.pick(id, ws.data.controller, Number(Str.slice(6)(msg)))
+        if (Option.isSome(picked)) {
+          broadcastColors(room)
+        }
+      } else if (/^(play|advance|retry|again)$/.test(msg)) {
         host?.send(msg + ' ' + id)
       } else if (/^[lrud]?b?$/.test(msg)) {
         host?.send('key ' + id + ' ' + msg)
@@ -185,7 +206,9 @@ Bun.serve({
         if (host?.data.tv === true || id >= 2) {
           room.seats.hold(id, ws.data.controller)
         }
+        room.colors.release(id)
         host?.send('leave ' + id + ' ' + ws.data.controller)
+        broadcastColors(room)
       }
     },
   },

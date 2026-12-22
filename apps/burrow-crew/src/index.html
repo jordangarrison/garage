@@ -10,8 +10,9 @@
   <body>
     <main>
       <header>
-        <h1>Burrow Crew</h1>
+        <h1 id="title">Burrow Crew</h1>
         <form>
+          <button id="games-btn" type="button" aria-expanded="false">Switch game</button>
           <button id="tv" type="button" disabled>TV mode</button>
           <input
             aria-label="Room code"
@@ -29,7 +30,17 @@
             <div id="mine"><small id="number"></small><b id="level"></b></div>
             <span id="hearts"></span><strong id="score"></strong>
           </nav>
-          <canvas width="912" height="720" aria-label="Shared mine"></canvas>
+          <div id="stage">
+            <canvas width="912" height="720" aria-label="Shared game screen"></canvas>
+            <div id="hub" hidden role="region" aria-label="Game Night Hub">
+              <div id="hub-head">
+                <h2>Game Night Hub</h2>
+                <p>Pick a game — everyone stays connected!</p>
+              </div>
+              <div id="hub-cards"></div>
+              <button id="hub-close" type="button">Back to game</button>
+            </div>
+          </div>
           <footer>
             <span id="goal" role="status"></span><button hidden id="skip">Next mine</button
             ><button id="play">Start game</button>
@@ -43,7 +54,7 @@
             <hr />
           </div>
           <div class="tv-only">
-            <h1>Burrow Crew</h1>
+            <h1 id="tv-title">Burrow Crew</h1>
             <h2>Scan to play</h2>
           </div>
           <h2 id="phone-title">Phone players</h2>
@@ -58,7 +69,10 @@
           <div id="crew"></div>
           <div class="tv-only">
             <p id="lead"></p>
-            <button id="exit-tv">Exit TV mode</button>
+            <div class="tv-actions">
+              <button id="tv-games-btn" type="button" aria-expanded="false">Switch game</button>
+              <button id="exit-tv" type="button">Exit TV mode</button>
+            </div>
           </div>
         </aside>
       </section>
@@ -76,7 +90,18 @@
           aria-hidden="true"
           src="./awake.mp4"
         ></video>
-        <button hidden id="remote"></button><a id="leave" href="/">Leave room</a>
+        <div id="pad-actions">
+          <button hidden id="color-btn" type="button" aria-label="Pick color">
+            <span id="color-dot" aria-hidden="true"></span>Color
+          </button>
+          <button hidden id="remote"></button>
+          <a id="leave" href="/">Leave room</a>
+        </div>
+      </div>
+      <div id="picker" hidden role="region" aria-label="Pick your color">
+        <h2>Pick your color!</h2>
+        <div id="swatches"></div>
+        <button id="picker-done" type="button">Play!</button>
       </div>
       <div id="result" hidden>
         <h2 id="outcome" role="status"></h2>

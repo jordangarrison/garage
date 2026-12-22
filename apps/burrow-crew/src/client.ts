@@ -7,9 +7,15 @@ import qr from 'qrcode-generator'
 
 import { draw } from './art'
 import { controller } from './controller'
-import { Mine, colors, stepMs } from './game'
+import { Mine, stepMs } from './game'
+import { actionForGame, games, getGame } from './hub'
+import type { GameId } from './hub'
 import { levels } from './levels'
+import { colorHex, parseColors, playerColors } from './palette'
+import { maxPlayers } from './seats'
 import { loadSession, reconnect, saveSession } from './session'
+import { drawSub } from './sub-art'
+import { Submarine, subLevels } from './sub-game'
 const el = (id: string) => document.getElementById(id) ?? document.body
 const join = new URL(location.href).searchParams.get('join')
 const endpoint = new URL('/room', location.href)
@@ -23,15 +29,98 @@ function host() {
   }
   const socket = new WebSocket(endpoint)
   let m = saved.mine
+  const s = new Submarine()
+  let activeGame: GameId = 'burrow'
+  let hubOpen = false
   let paused = false
   let tv = false
   const phones = S.empty<number>()
   const reserved = S.empty<number>()
+  let seatColors = M.empty<number, number>()
+  function playerColor(id: number): string {
+    return colorHex(Option.getOrElse(M.get(seatColors, id), () => id % playerColors.length))
+  }
   function leader() {
     return Math.min(...phones)
   }
   function emptyTv() {
     return tv && S.size(phones) === 0
+  }
+  function lastZone() {
+    return s.levelIndex === subLevels.length - 1
+  }
+  function sendAction(id: number) {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send('action ' + id + ' ' + actionForGame(activeGame).label)
+    }
+  }
+  const hubCards = el('hub-cards')
+  const cardButtons: Array<{
+    readonly id: GameId
+    readonly button: HTMLButtonElement
+    readonly badge: HTMLSpanElement
+  }> = []
+  for (const game of games) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'game-card'
+    button.dataset.game = game.id
+    button.style.setProperty('--accent', game.accent)
+    const icon = document.createElement('span')
+    icon.className = 'card-icon'
+    icon.textContent = game.icon
+    const title = document.createElement('span')
+    title.className = 'card-title'
+    title.textContent = game.title
+    const desc = document.createElement('span')
+    desc.className = 'card-desc'
+    desc.textContent = game.description
+    const badge = document.createElement('span')
+    badge.className = 'card-badge'
+    button.append(icon, title, desc, badge)
+    button.onclick = () => selectGame(game.id)
+    hubCards.append(button)
+    cardButtons.push({ id: game.id, button, badge })
+  }
+  function selectGame(next: GameId) {
+    if (next !== activeGame) {
+      activeGame = next
+      paused = false
+      elapsed = 0
+      if (!tv && !S.has(phones, 0)) {
+        if (activeGame === 'sub' && !M.has(s.players, 0)) {
+          s.join(0, false)
+        } else if (activeGame === 'burrow' && !M.has(m.players, 0)) {
+          m.join(0, false)
+        }
+      }
+      for (const id of phones) {
+        sendAction(id)
+      }
+      hubOpen = false
+      resetInputs()
+      return
+    }
+    hubOpen = false
+    paint()
+  }
+  function toggleHub() {
+    if (hubOpen) {
+      hubOpen = false
+    } else {
+      const running = activeGame === 'sub' ? s.stage === 'play' : m.stage === 'dig' || m.stage === 'rescue'
+      if (running) {
+        paused = true
+      }
+      hubOpen = true
+    }
+    paint()
+  }
+  el('games-btn').onclick = toggleHub
+  el('tv-games-btn').onclick = toggleHub
+  el('hub-close').onclick = () => {
+    hubOpen = false
+    paint()
   }
   const toggle = document.querySelector<HTMLButtonElement>('#tv')
   if (toggle !== null) {
@@ -58,12 +147,14 @@ function host() {
       if (!S.has(phones, id)) {
         M.remove(pending, id)
         M.remove(m.players, id)
+        M.remove(s.players, id)
       }
     }
     if (!tv) {
       S.remove(reserved, 0)
       S.remove(reserved, 1)
       m.join(0, false)
+      s.join(0, false)
     }
     paint()
   }
@@ -72,11 +163,19 @@ function host() {
   const held = M.empty<string, string>()
   const pending = M.empty<number, string>()
   function input(id: number, keys: string) {
-    if (paused) {
+    if (paused || hubOpen) {
       return
     }
     if (keys !== '') {
       M.set(pending, id, keys)
+    }
+    if (activeGame === 'sub') {
+      const refresh = s.stage === 'ready' || Option.getOrUndefined(M.get(s.players, id))?.active !== true
+      s.input(id, keys)
+      if (refresh) {
+        paint()
+      }
+      return
     }
     const refresh = m.stage === 'ready' || Option.getOrUndefined(M.get(m.players, id))?.active !== true
     m.input(id, keys)
@@ -90,7 +189,16 @@ function host() {
   function render() {
     if (c !== undefined && c !== null) {
       c.setTransform(3, 0, 0, 3, 0, 0)
-      draw({ c, m, progress: m.stage === 'won' || m.stage === 'lost' ? 1 : elapsed / step })
+      if (activeGame === 'sub') {
+        drawSub({
+          c,
+          s,
+          progress: s.stage === 'won' || s.stage === 'lost' ? 1 : elapsed / step,
+          colorFor: playerColor,
+        })
+      } else {
+        draw({ c, m, progress: m.stage === 'won' || m.stage === 'lost' ? 1 : elapsed / step, colorFor: playerColor })
+      }
     }
   }
   function boostSeconds() {
@@ -107,16 +215,101 @@ function host() {
     const countdown = m.bonusCountdown > 0 ? ' · ' + m.bonusCountdown + 's' : ''
     return 'To the ' + m.level.animal + '! · ' + progress + ' · +' + m.rescueBonus + countdown
   }
+  function renderCrewBadges(players: M.MutableHashMap<number, { active: boolean; hearts: number; safe: boolean }>) {
+    el('crew').replaceChildren()
+    for (const [id, player] of players) {
+      if (activeGame === 'burrow' && !player.active && m.stage === 'rescue') {
+        continue
+      }
+      const tag = document.createElement('b')
+      tag.style.background = playerColor(id)
+      tag.textContent = player.safe ? '✓' : player.hearts === 0 ? '×' : String(id + 1)
+      el('crew').append(tag)
+    }
+    for (const id of reserved) {
+      const button = document.createElement('button')
+      button.textContent = 'Free P' + (id + 1)
+      button.style.color = playerColor(id)
+      button.title = 'Release disconnected Player ' + (id + 1) + ' for a new phone'
+      button.onclick = () => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send('free ' + id)
+        }
+      }
+      el('crew').append(button)
+    }
+  }
+  function paintSub() {
+    el('score').textContent = Str.padStart(6, '0')(String(s.score))
+    const hearts = el('hearts')
+    hearts.replaceChildren()
+    const hullBadge = document.createElement('span')
+    hullBadge.style.color = s.hull <= 1 ? '#ff6b6b' : '#53edff'
+    hullBadge.textContent =
+      s.hull === 0 ? 'HULL OUT' : 'HULL ' + Str.repeat(s.hull)('♥') + Str.repeat(Math.max(0, s.maxHull - s.hull))('♡')
+    hearts.append(hullBadge)
+    el('level').textContent = s.level.name
+    el('number').textContent = s.levelIndex + 1 + ' / ' + subLevels.length
+    el('goal').textContent = paused ? 'Game paused' : s.goalText()
+    play.textContent = paused
+      ? 'Resume'
+      : {
+          ready: s.levelIndex === 0 ? 'Start game' : 'Start zone',
+          play: 'Pause',
+          lost: 'Retry zone',
+          won: lastZone() ? 'Play again' : 'Next zone',
+        }[s.stage]
+    play.toggleAttribute('disabled', emptyTv())
+    el('skip').textContent = 'Next zone'
+    el('skip').hidden = s.stage !== 'lost' || lastZone()
+    if (emptyTv()) {
+      el('goal').textContent = 'Scan the code to join with your phone'
+      el('lead').textContent = 'Up to ' + maxPlayers + ' phones'
+    } else if (tv) {
+      el('lead').textContent = 'Player ' + (leader() + 1) + ' controls the game'
+    }
+    if (socket.readyState === WebSocket.OPEN) {
+      const hullLife = Math.max(0, Math.min(9, s.hull))
+      for (const id of phones) {
+        let menu = tv && id === leader() ? play.textContent : 'hide'
+        if (s.stage === 'lost') {
+          menu = lastZone() ? 'lastloss' : 'lost'
+        }
+        if (s.stage === 'won') {
+          menu = lastZone() ? 'final' : 'won'
+        }
+        socket.send('menu ' + id + ' ' + hullLife + ' ' + menu)
+      }
+    }
+    renderCrewBadges(s.players)
+  }
   function paint() {
     saveSession({ session, tv, mine: m })
+    const info = getGame(activeGame)
+    document.title = info.title
+    el('title').textContent = info.title
+    el('tv-title').textContent = info.title
+    el('hub').hidden = !hubOpen
+    el('games-btn').setAttribute('aria-expanded', String(hubOpen))
+    el('tv-games-btn').setAttribute('aria-expanded', String(hubOpen))
+    for (const card of cardButtons) {
+      const current = card.id === activeGame
+      card.button.classList.toggle('active', current)
+      card.button.setAttribute('aria-pressed', String(current))
+      card.badge.textContent = current ? 'Playing now' : 'Play!'
+    }
     render()
+    if (activeGame === 'sub') {
+      paintSub()
+      return
+    }
     el('score').textContent = Str.padStart(6, '0')(String(m.score))
     const hearts = el('hearts')
     hearts.replaceChildren()
     for (const [id, p] of m.players) {
       if (p.active || (!tv && id === 0 && m.crewSize === 0 && m.stage === 'ready')) {
         const badge = document.createElement('span')
-        badge.style.color = colors[id] ?? 'white'
+        badge.style.color = playerColor(id)
         badge.textContent = id + 1 + ' ' + (p.safe ? '✓' : p.hearts === 0 ? 'OUT' : Str.repeat(p.hearts)('♥'))
         hearts.append(badge)
       }
@@ -136,7 +329,7 @@ function host() {
               : power +
                 m.slimes.length +
                 ' left' +
-                (m.crewSize > 1 && Arr.some(m.slimes, (s) => s.kind === 'tough')
+                (m.crewSize > 1 && Arr.some(m.slimes, (slime) => slime.kind === 'tough')
                   ? ' · Two players pump purple together!'
                   : m.powerAvailable
                     ? ' · Grab ⚡ for shields!'
@@ -157,10 +350,11 @@ function host() {
           won: lastMine() ? 'Play again' : 'Next mine',
         }[m.stage]
     play.toggleAttribute('disabled', emptyTv())
+    el('skip').textContent = 'Next mine'
     el('skip').hidden = m.stage !== 'lost' || lastMine()
     if (emptyTv()) {
       el('goal').textContent = 'Scan the code to join with your phone'
-      el('lead').textContent = 'Up to 7 phones'
+      el('lead').textContent = 'Up to ' + maxPlayers + ' phones'
     } else if (tv) {
       el('lead').textContent = 'Player ' + (leader() + 1) + ' controls the game'
     }
@@ -179,30 +373,17 @@ function host() {
         }
       }
     }
-    el('crew').replaceChildren()
-    for (const [id, player] of m.players) {
-      if (!player.active && m.stage === 'rescue') {
-        continue
-      }
-      const tag = document.createElement('b')
-      tag.style.background = colors[id] ?? 'white'
-      tag.textContent = player.safe ? '✓' : player.hearts === 0 ? '×' : String(id + 1)
-      el('crew').append(tag)
-    }
-    for (const id of reserved) {
-      const button = document.createElement('button')
-      button.textContent = 'Free P' + (id + 1)
-      button.style.color = colors[id] ?? 'white'
-      button.title = 'Release disconnected Player ' + (id + 1) + ' for a new phone'
-      button.onclick = () => {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.send('free ' + id)
-        }
-      }
-      el('crew').append(button)
-    }
+    renderCrewBadges(m.players)
   }
   el('skip').onclick = () => {
+    if (activeGame === 'sub') {
+      if (s.stage !== 'lost' || lastZone()) {
+        return
+      }
+      s.nextLevel()
+      resetInputs()
+      return
+    }
     if (m.stage !== 'lost' || lastMine()) {
       return
     }
@@ -210,6 +391,33 @@ function host() {
     resetInputs()
   }
   play.onclick = () => {
+    if (hubOpen) {
+      hubOpen = false
+    }
+    if (activeGame === 'sub') {
+      if (s.stage === 'lost') {
+        s.retryLevel()
+      } else if (s.stage === 'won' && !lastZone()) {
+        s.nextLevel()
+      } else if (s.stage === 'won') {
+        const previous: Array<readonly [number, boolean]> = []
+        for (const [id, player] of s.players) {
+          previous.push([id, player.active])
+        }
+        s.resetCampaign()
+        for (const [id, active] of previous) {
+          if (!M.has(s.players, id)) {
+            s.join(id, active)
+          }
+        }
+      } else if (s.stage === 'ready') {
+        s.stage = 'play'
+      } else {
+        paused = !paused
+      }
+      resetInputs()
+      return
+    }
     if (m.stage === 'lost') {
       m.retryLevel()
     } else if (m.stage === 'won' && !lastMine()) {
@@ -235,6 +443,13 @@ function host() {
     M.clear(pending)
     for (const [id, p] of m.players) {
       if (m.stage === 'ready' && !S.has(phones, id)) {
+        p.active = false
+      }
+      p.keys = ''
+      p.turn = 0
+    }
+    for (const [id, p] of s.players) {
+      if (s.stage === 'ready' && !S.has(phones, id)) {
         p.active = false
       }
       p.keys = ''
@@ -286,10 +501,15 @@ function host() {
       if (S.has(phones, id)) {
         continue
       }
-      const p = Option.getOrUndefined(M.get(m.players, id))
-      if (p !== undefined) {
-        p.keys = ''
-        p.turn = 0
+      const mp = Option.getOrUndefined(M.get(m.players, id))
+      if (mp !== undefined) {
+        mp.keys = ''
+        mp.turn = 0
+      }
+      const sp = Option.getOrUndefined(M.get(s.players, id))
+      if (sp !== undefined) {
+        sp.keys = ''
+        sp.turn = 0
       }
     }
   }
@@ -343,7 +563,13 @@ function host() {
       : 'Scan on the same Wi-Fi to join as a controller.'
   }
   socket.onmessage = (e) => {
-    const [type, value = '', extra = '', tail = ''] = Str.split(String(e.data), ' ')
+    const raw = String(e.data)
+    if (/^colors /.test(raw)) {
+      seatColors = parseColors(Str.slice(7)(raw))
+      paint()
+      return
+    }
+    const [type, value = '', extra = '', tail = ''] = Str.split(raw, ' ')
     const id = Number(value)
     if (type === 'room') {
       if (toggle !== null) {
@@ -359,19 +585,22 @@ function host() {
       if (!S.has(phones, id)) {
         return
       }
-      if (type === 'advance' && m.stage === 'lost') {
+      const stage = activeGame === 'sub' ? s.stage : m.stage
+      const atLast = activeGame === 'sub' ? lastZone() : lastMine()
+      if (type === 'advance' && stage === 'lost') {
         el('skip').click()
       } else if (
-        (type === 'retry' && m.stage === 'lost') ||
-        (type === 'advance' && m.stage === 'won' && !lastMine()) ||
-        (type === 'again' && m.stage === 'won' && lastMine())
+        (type === 'retry' && stage === 'lost') ||
+        (type === 'advance' && stage === 'won' && !atLast) ||
+        (type === 'again' && stage === 'won' && atLast)
       ) {
         play.click()
       }
       return
     }
     if (type === 'play') {
-      if (tv && id === leader() && m.stage !== 'won' && m.stage !== 'lost') {
+      const stage = activeGame === 'sub' ? s.stage : m.stage
+      if (tv && id === leader() && (hubOpen || (stage !== 'won' && stage !== 'lost'))) {
         play.click()
       }
       return
@@ -382,6 +611,8 @@ function host() {
     if (type === 'join') {
       S.add(phones, id)
       m.joinController(id, extra)
+      s.joinController(id, extra)
+      sendAction(id)
     }
     if (type === 'leave') {
       if (tv || id >= 2) {
@@ -389,6 +620,7 @@ function host() {
       }
       S.remove(phones, id)
       m.leaveController(id, extra)
+      s.leaveController(id, extra)
       M.remove(pending, id)
     }
     if (type === 'key') {
@@ -398,7 +630,7 @@ function host() {
     paint()
   }
   socket.onclose = () => {
-    paused = m.stage === 'dig' || m.stage === 'rescue'
+    paused = activeGame === 'sub' ? s.stage === 'play' : m.stage === 'dig' || m.stage === 'rescue'
     resetInputs()
     el('room').textContent = 'Reconnecting…'
     reconnect({
@@ -420,6 +652,21 @@ function host() {
   setMode(saved.tv)
   function advance() {
     const released = S.empty<number>()
+    if (activeGame === 'sub') {
+      for (const [id, keys] of pending) {
+        const p = Option.getOrUndefined(M.get(s.players, id))
+        if (p?.keys === '') {
+          S.add(released, id)
+          p.keys = keys
+        }
+      }
+      M.clear(pending)
+      s.tick()
+      for (const id of released) {
+        s.input(id, '')
+      }
+      return
+    }
     for (const [id, keys] of pending) {
       const p = Option.getOrUndefined(M.get(m.players, id))
       if (p?.keys === '') {
@@ -437,7 +684,37 @@ function host() {
     window.requestAnimationFrame(frame)
     const delta = Math.min(100, Math.max(0, now - last))
     last = now
-    if (emptyTv() || paused || m.stage === 'ready' || m.stage === 'won' || m.stage === 'lost') {
+    if (hubOpen || emptyTv() || paused) {
+      return
+    }
+    if (activeGame === 'sub') {
+      if (s.stage === 'ready' || s.stage === 'won' || s.stage === 'lost') {
+        return
+      }
+      elapsed += delta
+      const score = s.score
+      const hull = s.hull
+      const stage = s.stage
+      const goal = s.goalText()
+      const levelIndex = s.levelIndex
+      while (elapsed >= step) {
+        elapsed -= step
+        advance()
+      }
+      if (
+        s.score !== score ||
+        s.hull !== hull ||
+        s.stage !== stage ||
+        s.levelIndex !== levelIndex ||
+        s.goalText() !== goal
+      ) {
+        paint()
+      } else {
+        render()
+      }
+      return
+    }
+    if (m.stage === 'ready' || m.stage === 'won' || m.stage === 'lost') {
       return
     }
     elapsed += delta

@@ -1,9 +1,14 @@
+import * as Arr from 'effect/Array'
+import * as M from 'effect/MutableHashMap'
 import * as S from 'effect/MutableHashSet'
+import * as Option from 'effect/Option'
 import * as Str from 'effect/String'
 
 import { keepAwake } from './awake'
-import { colors } from './game'
 import { captureGestures } from './gestures'
+import { actionForGame, parseAction } from './hub'
+import type { GameAction } from './hub'
+import { colorHex, parseColors, playerColors } from './palette'
 import { reconnect } from './session'
 import { Thumbstick, toPadPoint } from './stick'
 const el = (id: string) => document.getElementById(id) ?? document.body
@@ -164,29 +169,112 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
   const result = el('result')
   const proceed = el('proceed')
   const retry = el('retry')
+  const picker = el('picker')
+  const swatches = el('swatches')
+  const colorBtn = el('color-btn')
+  const pickerDone = el('picker-done')
   retry.onclick = () => socket.send('retry')
   remote.onclick = () => socket.send('play')
   let session = ''
   let seat = -1
+  let pickingColor = false
+  let controlsBlocked = false
+  let seatColors = M.empty<number, number>()
+  let currentAction: GameAction = actionForGame('burrow')
+  function syncVisibility() {
+    el('controls').hidden = controlsBlocked || pickingColor
+    picker.hidden = controlsBlocked || !pickingColor
+    result.hidden = !controlsBlocked
+  }
+  function renderSwatches() {
+    const myColor = Option.getOrElse(M.get(seatColors, seat), () => (seat >= 0 ? seat % playerColors.length : 0))
+    el('pad').style.setProperty('--player', colorHex(myColor))
+    const takenByOther = S.empty<number>()
+    for (const [otherSeat, colorId] of seatColors) {
+      if (otherSeat !== seat) {
+        S.add(takenByOther, colorId)
+      }
+    }
+    swatches.replaceChildren()
+    for (const swatch of playerColors) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'swatch' + (swatch.id === myColor ? ' selected' : '')
+      btn.style.background = swatch.hex
+      btn.setAttribute('aria-label', swatch.name)
+      btn.disabled = S.has(takenByOther, swatch.id)
+      btn.onclick = () => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send('color ' + swatch.id)
+        }
+      }
+      swatches.append(btn)
+    }
+  }
+  colorBtn.onclick = () => {
+    pickingColor = !pickingColor
+    if (pickingColor) {
+      reset()
+    }
+    syncVisibility()
+  }
+  pickerDone.onclick = () => {
+    pickingColor = false
+    syncVisibility()
+  }
+  function applyAction(action: GameAction) {
+    currentAction = action
+    el('cap').textContent = action.label
+    const hint = pump.querySelector('.hint')
+    if (hint !== null) {
+      hint.textContent = action.hint
+    }
+    pump.setAttribute('aria-label', action.hint)
+  }
   socket.onmessage = (e) => {
-    if (/^menu /.test(String(e.data))) {
-      const life = String(e.data)[7]
-      const label = Str.slice(9)(String(e.data))
+    const raw = String(e.data)
+    if (/^colors /.test(raw)) {
+      seatColors = parseColors(Str.slice(7)(raw))
+      renderSwatches()
+      return
+    }
+    if (/^action /.test(raw)) {
+      const parts = Str.split(raw, ' ')
+      const parsed = parseAction(parts[2] ?? '')
+      if (Option.isSome(parsed)) {
+        applyAction(parsed.value)
+      }
+      return
+    }
+    if (/^menu /.test(raw)) {
+      const parts = Str.split(raw, ' ')
+      const life = parts[2] ?? '0'
+      const label = Arr.join(Arr.drop(parts, 3), ' ')
       const waiting = life === '0' || life === 's'
       const status = waiting ? (life === 's' ? 'Safe!' : 'Out') : Str.repeat(Number(life))('♥')
       el('status').textContent = 'Player ' + (seat + 1) + ' · ' + status
       const lost = label === 'lost' || label === 'lastloss'
       const finished = lost || label === 'won' || label === 'final'
-      if ((finished || waiting) && el('controls').hidden === false) {
+      const isSub = currentAction.label === 'Use'
+      controlsBlocked = finished || waiting
+      if (controlsBlocked && el('controls').hidden === false) {
         reset()
       }
-      el('controls').hidden = finished || waiting
-      result.hidden = !finished && !waiting
+      syncVisibility()
       retry.hidden = !lost
+      retry.textContent = isSub ? 'Retry zone' : 'Retry mine'
       proceed.hidden = !finished || label === 'lastloss'
-      proceed.textContent = label === 'final' ? 'Play again' : 'Next mine'
+      proceed.textContent = label === 'final' ? 'Play again' : isSub ? 'Next zone' : 'Next mine'
       proceed.onclick = () => socket.send(label === 'final' ? 'again' : 'advance')
-      el('outcome').textContent = lost ? 'Out of hearts!' : label === 'final' ? 'Campaign complete!' : 'Animal rescued!'
+      el('outcome').textContent = lost
+        ? isSub
+          ? 'Hull breached!'
+          : 'Out of hearts!'
+        : label === 'final'
+          ? 'Campaign complete!'
+          : isSub
+            ? 'Zone clear!'
+            : 'Animal rescued!'
       if (!finished && waiting) {
         el('outcome').textContent =
           life === 's' ? 'You made it! Cheer on your crew!' : 'Back next mine or with a heart!'
@@ -198,13 +286,16 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
     if (video !== null) {
       socket.addEventListener('close', keepAwake(video), { once: true })
     }
-    const parts = Str.split(String(e.data), ' ')
+    const parts = Str.split(raw, ' ')
     const id = Number(parts[1])
     seat = id
     session = parts[2] ?? ''
     send()
     el('status').textContent = 'Player ' + (id + 1) + ' · Room ' + join
-    el('pad').style.setProperty('--player', colors[id] ?? 'white')
+    colorBtn.hidden = false
+    pickingColor = new URL(location.href).searchParams.get('session') === null
+    renderSwatches()
+    syncVisibility()
   }
   socket.onclose = () => {
     if (leaving) {
@@ -224,6 +315,8 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
       })
     }
     result.hidden = true
+    picker.hidden = true
+    colorBtn.hidden = true
     remote.hidden = true
     el('controls').hidden = true
   }

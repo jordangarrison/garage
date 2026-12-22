@@ -147,7 +147,17 @@ function paintTerrain(index: number) {
     }
   }
 }
-export function draw({ c, m, progress }: { c: CanvasRenderingContext2D; m: Mine; progress: number }): void {
+export function draw({
+  c,
+  m,
+  progress,
+  colorFor = (id) => colors[id] ?? 'white',
+}: {
+  c: CanvasRenderingContext2D
+  m: Mine
+  progress: number
+  colorFor?: (id: number) => string
+}): void {
   function box(x: number, y: number, w: number, h: number, color: string) {
     c.fillStyle = color
     c.fillRect(x, y, w, h)
@@ -240,7 +250,7 @@ export function draw({ c, m, progress }: { c: CanvasRenderingContext2D; m: Mine;
       '#ff4265'
     )
   }
-  if (m.powerAvailable) {
+  if (m.powerAvailable && S.has(m.tunnels, m.level.powerAt)) {
     sprite(m.level.powerAt, bolt, '#ffe050')
   }
   const powered = m.powerTicks > 0
@@ -310,7 +320,7 @@ export function draw({ c, m, progress }: { c: CanvasRenderingContext2D; m: Mine;
       c.arc((p.at % width) * 16 + 8, Math.floor(p.at / width) * 16 + 40, 9, 0, Math.PI * 2)
       c.stroke()
     }
-    sprite(p.at, miner, colors[id] ?? 'white')
+    sprite(p.at, miner, colorFor(id))
     c.restore()
     c.globalAlpha = 1
   }

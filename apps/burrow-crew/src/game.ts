@@ -6,7 +6,20 @@ import * as Option from 'effect/Option'
 import { levels } from './levels'
 import type { Level } from './levels'
 
-export const colors = ['#ffcf44', '#53edff', '#fd86bf', '#acff72', '#bc99ff', '#ff8851', '#fff']
+export const colors = [
+  '#ffcf44',
+  '#53edff',
+  '#fd86bf',
+  '#acff72',
+  '#bc99ff',
+  '#ff8851',
+  '#fff',
+  '#ff5469',
+  '#3ee8b5',
+  '#ffd1a9',
+  '#78a6ff',
+  '#e6ff5c',
+]
 export const stepMs = 20
 export const walkSteps = 10
 export type RockKind = 'dirt' | 'clay' | 'bedrock' | 'boulder'
@@ -52,7 +65,8 @@ function next(at: number, delta: number): number {
   return to < 0 || to >= width * height || Math.abs((to % width) - (at % width)) > 1 ? at : to
 }
 function miner(id: number, active = true) {
-  const at = width + 9 + (id % 2 === 0 ? -id : id + 1)
+  const offset = id === 0 ? 0 : Math.ceil(id / 2) * (id % 2 === 1 ? 1 : -1)
+  const at = width + 9 + offset
   return {
     at,
     from: at,
@@ -104,6 +118,7 @@ export class Mine {
   heartAvailable = true
   powerAvailable = true
   gems = S.empty<number>()
+  buriedHearts = S.empty<number>()
   slimes: Array<Slime> = []
   rescued = 0
   score = 0
@@ -170,6 +185,7 @@ export class Mine {
     this.waitingTicks = 0
     this.tunnels = S.fromIterable(this.level.tunnels)
     this.gems = S.fromIterable(this.level.gems)
+    this.buriedHearts = this.placeBuriedHearts()
     this.slimes = Arr.map(this.level.enemies, ({ at, delta, kind }) => new Slime(at, delta, kind))
     this.hoses = []
     this.pops = []
@@ -206,6 +222,62 @@ export class Mine {
       total += p.hearts
     }
     return total
+  }
+  private placeBuriedHearts() {
+    const chosen = S.empty<number>()
+    const bands: ReadonlyArray<readonly [number, number]> = [
+      [2, 6],
+      [7, 11],
+    ]
+    for (const [bandIndex, [minRow, maxRow]] of bands.entries()) {
+      const candidates: Array<number> = []
+      for (let row = minRow; row <= maxRow; row++) {
+        for (let col = 1; col < width - 1; col++) {
+          const at = row * width + col
+          if (!S.has(this.tunnels, at) && !S.has(this.gems, at) && at !== this.level.powerAt && !S.has(chosen, at)) {
+            candidates.push(at)
+          }
+        }
+      }
+      if (candidates.length > 0) {
+        const pick = candidates[(this.levelIndex * 17 + bandIndex * 11 + 5) % candidates.length]
+        if (pick !== undefined) {
+          S.add(chosen, pick)
+        }
+      }
+    }
+    return chosen
+  }
+  private collectBuriedHeart(p: ReturnType<typeof miner>) {
+    if (!S.has(this.buriedHearts, p.at)) {
+      return
+    }
+    S.remove(this.buriedHearts, p.at)
+    this.pops.push({ at: p.at, tick: this.ticks })
+    let fewest = 3
+    for (const player of M.values(this.players)) {
+      if (player.active && !player.safe) {
+        fewest = Math.min(fewest, player.hearts)
+      }
+    }
+    if (fewest >= 3) {
+      this.score += 100
+      return
+    }
+    const target =
+      p.active && !p.safe && p.hearts === fewest
+        ? p
+        : Option.getOrUndefined(
+            Arr.findFirst(
+              [...M.values(this.players)],
+              (player) => player.active && !player.safe && player.hearts === fewest
+            )
+          )
+    if (target !== undefined) {
+      target.hearts++
+      target.shield = 96
+      target.contacts = []
+    }
   }
   private healCrew() {
     let fewest = 3
@@ -390,6 +462,7 @@ export class Mine {
           S.remove(this.gems, p.at)
           this.score += 50
         }
+        this.collectBuriedHeart(p)
       }
       const move = dir ?? p.turn
       p.turn = 0
@@ -421,6 +494,7 @@ export class Mine {
           S.remove(this.gems, p.at)
           this.score += 50
         }
+        this.collectBuriedHeart(p)
       }
     }
     const teamDig = this.stage === 'dig' && this.crewSize > 1

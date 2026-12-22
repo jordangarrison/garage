@@ -2,6 +2,8 @@ import * as Arr from 'effect/Array'
 import * as M from 'effect/MutableHashMap'
 import * as Option from 'effect/Option'
 
+export const maxPlayers = 12
+
 export function phoneSeat({
   tv,
   occupied,
@@ -11,7 +13,8 @@ export function phoneSeat({
   tv: boolean
   occupied: (id: number) => boolean
 }): Option.Option<number> {
-  const seats = tv ? [0, 1, 2, 3, 4, 5, 6] : [2, 3, 4, 5, 6]
+  const start = tv ? 0 : 2
+  const seats = Arr.makeBy(maxPlayers - start, (i) => start + i)
   return Arr.findFirst(
     preferred !== undefined && Arr.contains(seats, preferred) ? [preferred, ...seats] : seats,
     (id) => !occupied(id)
