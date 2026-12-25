@@ -6,7 +6,7 @@ import * as Str from 'effect/String'
 
 import { keepAwake } from './awake'
 import { captureGestures } from './gestures'
-import { actionForGame, parseAction } from './hub'
+import { actionForGame, islandIcons, parseAction } from './hub'
 import type { GameAction } from './hub'
 import { colorHex, parseColors, playerColors } from './palette'
 import { reconnect } from './session'
@@ -225,6 +225,11 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
   function applyAction(action: GameAction) {
     currentAction = action
     el('cap').textContent = action.label
+    if (action.label === 'Use' || action.label === 'Pump') {
+      el('cap').removeAttribute('data-icon')
+    } else {
+      el('cap').dataset.icon = islandIcons[action.label]
+    }
     const hint = pump.querySelector('.hint')
     if (hint !== null) {
       hint.textContent = action.hint
@@ -252,7 +257,7 @@ export function controller({ socket, join }: { socket: WebSocket; join: string }
       const label = Arr.join(Arr.drop(parts, 3), ' ')
       const waiting = life === '0' || life === 's'
       const status = waiting ? (life === 's' ? 'Safe!' : 'Out') : Str.repeat(Number(life))('♥')
-      el('status').textContent = 'Player ' + (seat + 1) + ' · ' + status
+      el('status').textContent = 'Player ' + (seat + 1) + ' · ' + (el('cap').hasAttribute('data-icon') ? '🏕️' : status)
       const lost = label === 'lost' || label === 'lastloss'
       const finished = lost || label === 'won' || label === 'final'
       const isSub = currentAction.label === 'Use'

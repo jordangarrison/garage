@@ -7,7 +7,37 @@ If automatic address selection picks another adapter, open the game on the
 computer using its Wi-Fi IPv4 address instead of localhost.
 
 The host tab runs the mine and saves a checkpoint in session storage. By default,
-players 1 and 2 use the keyboard and phones join as players 3 through 7.
+players 1 and 2 use the keyboard and phones join as players 3 through 12.
+
+## Campfire Island
+
+Pick **Switch game → Campfire Island** on the shared screen. Each phone shows
+the action near its camper. Keyboard players use WASD and Space or the arrow
+keys and Enter. Campers can explore independently. The TV splits into up
+to four views and reunites nearby groups. Colored dots on the small map
+show campers. Flashing marks show objectives.
+
+Tap near a tree or rock to gather shared supplies. Each spot takes a minute
+to recover. On open grass, tap Craft, choose a direction, then tap again.
+Up builds a cabin, right a lamp, down a fence and left flowers. Tap Pack
+on a building to recover supplies. Tap Craft twice to cancel.
+
+Pip is lost at sea. Follow the gold arrows to build the bridge. The puppy
+leads to the missing lamp. Forge a pickaxe to cut crystals for its lens.
+Plant carrots near camp and water them or wait for them to grow. Tap Fish
+at the shore and tap again when the exclamation mark appears. The dock
+doubles the catch. Cook a carrot and fish at the fire. Use logs and shells
+at the dock to launch boats. Walk into southern waters to sail.
+
+Dive for pearls to power the lamp. Ring the bells and light the lighthouse
+to guide Pip home. Feed the animals and cook dinner for his welcome party.
+Each star hunt hides one star in each region. More sparks around your
+camper mean you are getting closer. Tap Unearth to collect a star. Finding
+all five starts another hunt. The book at camp opens the shared scrapbook.
+
+The shared screen saves one island per browser profile and origin in local
+storage. Each port has its own save. The tab remembers the game on reload.
+Campers start back at camp. Supplies, crops and discoveries persist.
 
 ## Local releases
 
@@ -33,11 +63,27 @@ failure during the user session. They do not start at boot. Binaries stay in
 If the new play server fails its startup check, promotion tries the prior
 binary. Closing the host tab or clearing its storage ends the session.
 
+## Start the live game at boot on NixOS
+
+After the first promotion, install the launcher from this directory.
+
+```sh
+install -Dm644 burrow-crew-boot.service ~/.config/systemd/user/burrow-crew-boot.service
+systemctl --user daemon-reload
+systemctl --user enable --now burrow-crew-boot.service
+```
+
+For startup before login, enable lingering for the game account with
+`loginctl enable-linger "$USER"`. The launcher skips an already running
+game. It starts only the last promoted binary. Promotion still manages
+the play unit and checks for active rooms. Configure Wi-Fi access on the
+host for trusted networks only.
+
 ## TV mode
 
 Connect the laptop to the TV. Select TV mode before scanning to give
 the first phone Player 1. The browser requests fullscreen and shows a
-larger QR code. Up to seven phones can play. The lowest numbered phone
+larger QR code. Up to twelve phones can play. The lowest numbered phone
 can start, pause and resume. Any phone can choose the next mine or retry. When the last phone
 leaves, the simulation waits for another phone.
 

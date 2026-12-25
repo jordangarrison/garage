@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the last promoted Burrow Crew release
+ConditionFileIsExecutable=%S/burrow-crew/current
+
+[Service]
+Type=oneshot
+ExecCondition=/run/current-system/sw/bin/bash -c '! /run/current-system/sw/bin/systemctl --user is-active --quiet burrow-crew-play.service'
+ExecStart=/run/current-system/sw/bin/systemd-run --user --collect --unit=burrow-crew-play --property=Restart=on-failure %S/burrow-crew/current
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target

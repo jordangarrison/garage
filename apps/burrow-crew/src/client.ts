@@ -10,6 +10,8 @@ import { controller } from './controller'
 import { Mine, stepMs } from './game'
 import { actionForGame, games, getGame } from './hub'
 import type { GameId } from './hub'
+import { Island } from './island'
+import { drawIsland } from './island-art'
 import { levels } from './levels'
 import { colorHex, parseColors, playerColors } from './palette'
 import { maxPlayers } from './seats'
@@ -30,7 +32,23 @@ function host() {
   const socket = new WebSocket(endpoint)
   let m = saved.mine
   const s = new Submarine()
-  let activeGame: GameId = 'burrow'
+  const islandKey = 'campfire-island-v1'
+  const island = new Island(
+    Option.getOrElse(Option.liftThrowable(() => localStorage.getItem(islandKey) ?? '')(), () => '')
+  )
+  const labels = M.empty<number, string>()
+  function saveIsland() {
+    Option.liftThrowable(() => localStorage.setItem(islandKey, island.save()))()
+  }
+  window.addEventListener('pagehide', () => {
+    if (activeGame === 'island') {
+      saveIsland()
+    }
+  })
+  let activeGame: GameId =
+    Option.getOrUndefined(Option.liftThrowable(() => sessionStorage.getItem('island-active'))()) === 'yes'
+      ? 'island'
+      : 'burrow'
   let hubOpen = false
   let paused = false
   let tv = false
@@ -51,7 +69,11 @@ function host() {
   }
   function sendAction(id: number) {
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send('action ' + id + ' ' + actionForGame(activeGame).label)
+      const label = activeGame === 'island' ? island.action(id) : actionForGame(activeGame).label
+      if (Option.getOrUndefined(M.get(labels, id)) !== label) {
+        socket.send('action ' + id + ' ' + label)
+        M.set(labels, id, label)
+      }
     }
   }
   const hubCards = el('hub-cards')
@@ -85,6 +107,7 @@ function host() {
   function selectGame(next: GameId) {
     if (next !== activeGame) {
       activeGame = next
+      Option.liftThrowable(() => sessionStorage.setItem('island-active', next === 'island' ? 'yes' : 'no'))()
       paused = false
       elapsed = 0
       if (!tv && !S.has(phones, 0)) {
@@ -108,7 +131,9 @@ function host() {
     if (hubOpen) {
       hubOpen = false
     } else {
-      const running = activeGame === 'sub' ? s.stage === 'play' : m.stage === 'dig' || m.stage === 'rescue'
+      const running =
+        activeGame === 'island' ||
+        (activeGame === 'sub' ? s.stage === 'play' : m.stage === 'dig' || m.stage === 'rescue')
       if (running) {
         paused = true
       }
@@ -148,6 +173,7 @@ function host() {
         M.remove(pending, id)
         M.remove(m.players, id)
         M.remove(s.players, id)
+        M.remove(island.players, id)
       }
     }
     if (!tv) {
@@ -155,6 +181,7 @@ function host() {
       S.remove(reserved, 1)
       m.join(0, false)
       s.join(0, false)
+      island.join(0)
     }
     paint()
   }
@@ -168,6 +195,14 @@ function host() {
     }
     if (keys !== '') {
       M.set(pending, id, keys)
+    }
+    if (activeGame === 'island') {
+      const fresh = !M.has(island.players, id)
+      island.input(id, keys)
+      if (fresh) {
+        paint()
+      }
+      return
     }
     if (activeGame === 'sub') {
       const refresh = s.stage === 'ready' || Option.getOrUndefined(M.get(s.players, id))?.active !== true
@@ -189,7 +224,9 @@ function host() {
   function render() {
     if (c !== undefined && c !== null) {
       c.setTransform(3, 0, 0, 3, 0, 0)
-      if (activeGame === 'sub') {
+      if (activeGame === 'island') {
+        drawIsland({ c, island, progress: elapsed / step, colorFor: playerColor })
+      } else if (activeGame === 'sub') {
         drawSub({
           c,
           s,
@@ -287,6 +324,7 @@ function host() {
     saveSession({ session, tv, mine: m })
     const info = getGame(activeGame)
     document.title = info.title
+    document.body.classList.toggle('island', activeGame === 'island')
     el('title').textContent = info.title
     el('tv-title').textContent = info.title
     el('hub').hidden = !hubOpen
@@ -299,6 +337,25 @@ function host() {
       card.badge.textContent = current ? 'Playing now' : 'Play!'
     }
     render()
+    if (activeGame === 'island') {
+      el('level').textContent = island.mission()
+      el('number').textContent = '🏕️'
+      el('hearts').textContent = '🪵 ' + island.wood + '   🪨 ' + island.stone + '   🐟 ' + island.fish
+      el('score').textContent = '🥕 ' + island.carrots + ' 🐚 ' + island.shells
+      el('goal').textContent = emptyTv() ? 'Scan to join' : paused ? 'Game paused' : island.goal()
+      el('lead').textContent = emptyTv() ? 'Scan to join' : 'Player ' + (leader() + 1) + ' controls the game'
+      el('skip').hidden = true
+      play.textContent = paused ? 'Resume' : 'Pause'
+      play.toggleAttribute('disabled', emptyTv())
+      renderCrewBadges(island.players)
+      if (socket.readyState === WebSocket.OPEN) {
+        for (const id of phones) {
+          sendAction(id)
+          socket.send('menu ' + id + ' 1 ' + (tv && id === leader() ? play.textContent : 'hide'))
+        }
+      }
+      return
+    }
     if (activeGame === 'sub') {
       paintSub()
       return
@@ -394,6 +451,11 @@ function host() {
     if (hubOpen) {
       hubOpen = false
     }
+    if (activeGame === 'island') {
+      paused = !paused
+      resetInputs()
+      return
+    }
     if (activeGame === 'sub') {
       if (s.stage === 'lost') {
         s.retryLevel()
@@ -455,6 +517,13 @@ function host() {
       p.keys = ''
       p.turn = 0
     }
+    for (const p of M.values(island.players)) {
+      p.keys = ''
+      p.busy = false
+      p.tap = false
+      p.choosing = false
+      p.casting = 0
+    }
     play.blur()
     paint()
   }
@@ -500,6 +569,14 @@ function host() {
     for (const id of [0, 1]) {
       if (S.has(phones, id)) {
         continue
+      }
+      const cp = Option.getOrUndefined(M.get(island.players, id))
+      if (cp !== undefined) {
+        cp.keys = ''
+        cp.busy = false
+        cp.tap = false
+        cp.choosing = false
+        cp.casting = 0
       }
       const mp = Option.getOrUndefined(M.get(m.players, id))
       if (mp !== undefined) {
@@ -582,7 +659,7 @@ function host() {
       return
     }
     if (type === 'advance' || type === 'retry' || type === 'again') {
-      if (!S.has(phones, id)) {
+      if (activeGame === 'island' || !S.has(phones, id)) {
         return
       }
       const stage = activeGame === 'sub' ? s.stage : m.stage
@@ -600,7 +677,7 @@ function host() {
     }
     if (type === 'play') {
       const stage = activeGame === 'sub' ? s.stage : m.stage
-      if (tv && id === leader() && (hubOpen || (stage !== 'won' && stage !== 'lost'))) {
+      if (tv && id === leader() && (activeGame === 'island' || hubOpen || (stage !== 'won' && stage !== 'lost'))) {
         play.click()
       }
       return
@@ -610,6 +687,8 @@ function host() {
     }
     if (type === 'join') {
       S.add(phones, id)
+      island.join(id)
+      M.remove(labels, id)
       m.joinController(id, extra)
       s.joinController(id, extra)
       sendAction(id)
@@ -619,6 +698,7 @@ function host() {
         S.add(reserved, id)
       }
       S.remove(phones, id)
+      M.remove(island.players, id)
       m.leaveController(id, extra)
       s.leaveController(id, extra)
       M.remove(pending, id)
@@ -685,6 +765,36 @@ function host() {
     const delta = Math.min(100, Math.max(0, now - last))
     last = now
     if (hubOpen || emptyTv() || paused) {
+      return
+    }
+    if (activeGame === 'island') {
+      elapsed += delta
+      const revision = island.revision
+      while (elapsed >= step) {
+        elapsed -= step
+        const released = S.empty<number>()
+        for (const [id, keys] of pending) {
+          const p = Option.getOrUndefined(M.get(island.players, id))
+          if (p?.keys === '') {
+            S.add(released, id)
+            p.keys = keys
+          }
+        }
+        island.tick()
+        for (const id of released) {
+          island.input(id, '')
+        }
+        M.clear(pending)
+      }
+      if (revision !== island.revision) {
+        saveIsland()
+        paint()
+      } else {
+        render()
+        for (const id of phones) {
+          sendAction(id)
+        }
+      }
       return
     }
     if (activeGame === 'sub') {

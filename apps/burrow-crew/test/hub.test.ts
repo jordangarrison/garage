@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 import { actionForGame, games, getGame, isGameId, nextGame, parseAction } from '../src/hub'
 
 it('lists Burrow Crew and Submarine Crew with distinct ids and descriptions', () => {
-  expect(Arr.map(games, (g) => g.id)).toEqual(['burrow', 'sub'])
+  expect(Arr.map(games, (g) => g.id)).toEqual(['burrow', 'sub', 'island'])
   expect(getGame('burrow')).toMatchObject({
     id: 'burrow',
     title: 'Burrow Crew',
@@ -23,7 +23,8 @@ it('validates game ids and cycles between games', () => {
   expect(isGameId('sub')).toBe(true)
   expect(isGameId('other')).toBe(false)
   expect(nextGame('burrow')).toBe('sub')
-  expect(nextGame('sub')).toBe('burrow')
+  expect(nextGame('sub')).toBe('island')
+  expect(nextGame('island')).toBe('burrow')
 })
 
 it('returns dynamic phone action labels and hints for each game', () => {

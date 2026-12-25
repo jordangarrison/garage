@@ -8,6 +8,7 @@ import * as Option from 'effect/Option'
 import * as Schedule from 'effect/Schedule'
 import * as Str from 'effect/String'
 
+import { parseAction } from './hub'
 import { randomId } from './identifier'
 import page from './index.html'
 import { phoneAddresses } from './networks'
@@ -171,7 +172,10 @@ Bun.serve({
         ) {
           const seat = Number(Str.split(msg, ' ')[1])
           Option.getOrUndefined(M.get(room.peers, seat))?.send(msg)
-        } else if (/^action ([0-9]|1[01]) (Pump|Use)$/.test(msg)) {
+        } else if (
+          /^action ([0-9]|1[01]) [a-zA-Z]+$/.test(msg) &&
+          Option.isSome(parseAction(Str.split(msg, ' ')[2] ?? ''))
+        ) {
           const seat = Number(Str.split(msg, ' ')[1])
           Option.getOrUndefined(M.get(room.peers, seat))?.send(msg)
         }
