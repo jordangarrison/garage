@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="data:," />
+    <title>Burrow Crew</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 id="title">Burrow Crew</h1>
+        <form>
+          <button id="games-btn" type="button" aria-expanded="false">Switch game</button>
+          <button id="tv" type="button" disabled>TV mode</button>
+          <input
+            aria-label="Room code"
+            placeholder="Room code"
+            maxlength="4"
+            pattern="[0-9]{4}"
+            inputmode="numeric"
+            required
+          /><button>Join on phone</button>
+        </form>
+      </header>
+      <section>
+        <article>
+          <nav>
+            <div id="mine"><small id="number"></small><b id="level"></b></div>
+            <span id="hearts"></span><strong id="score"></strong>
+          </nav>
+          <div id="stage">
+            <canvas width="912" height="720" aria-label="Shared game screen"></canvas>
+            <div id="hub" hidden role="region" aria-label="Game Night Hub">
+              <div id="hub-head">
+                <h2>Game Night Hub</h2>
+                <p>Pick a game — everyone stays connected!</p>
+              </div>
+              <div id="hub-cards"></div>
+              <button id="hub-close" type="button">Back to game</button>
+            </div>
+          </div>
+          <footer>
+            <span id="goal" role="status"></span><button hidden id="skip">Next mine</button
+            ><button id="play">Start game</button>
+          </footer>
+        </article>
+        <aside>
+          <div id="keys">
+            <h2>Keyboard</h2>
+            <p><b>1</b> <kbd>W A S D</kbd> + <kbd>Space</kbd></p>
+            <p><b>2</b> <kbd>← ↑ ↓ →</kbd> + <kbd>Enter</kbd></p>
+            <hr />
+          </div>
+          <div class="tv-only">
+            <h1 id="tv-title">Burrow Crew</h1>
+            <h2>Scan to play</h2>
+          </div>
+          <h2 id="phone-title">Phone players</h2>
+          <div id="networks" role="group" aria-label="Phone connection" hidden>
+            <button id="wifi">Wi-Fi</button>
+            <button id="tailscale">Tailscale</button>
+          </div>
+          <div id="qr"></div>
+          <div id="room">Connecting…</div>
+          <small><a id="url" target="_blank" rel="noopener"></a></small>
+          <p id="hint"></p>
+          <div id="crew"></div>
+          <div class="tv-only">
+            <p id="lead"></p>
+            <div class="tv-actions">
+              <button id="tv-games-btn" type="button" aria-expanded="false">Switch game</button>
+              <button id="exit-tv" type="button">Exit TV mode</button>
+            </div>
+          </div>
+        </aside>
+      </section>
+    </main>
+    <div id="pad" hidden>
+      <div id="pad-bar">
+        <h2 id="status"></h2>
+        <video
+          id="awake"
+          muted
+          loop
+          playsinline
+          preload="none"
+          disablepictureinpicture
+          aria-hidden="true"
+          src="./awake.mp4"
+        ></video>
+        <div id="pad-actions">
+          <button hidden id="color-btn" type="button" aria-label="Pick color">
+            <span id="color-dot" aria-hidden="true"></span>Color
+          </button>
+          <button hidden id="remote"></button>
+          <a id="leave" href="/">Leave room</a>
+        </div>
+      </div>
+      <div id="picker" hidden role="region" aria-label="Pick your color">
+        <h2>Pick your color!</h2>
+        <div id="swatches"></div>
+        <button id="picker-done" type="button">Play!</button>
+      </div>
+      <div id="result" hidden>
+        <h2 id="outcome" role="status"></h2>
+        <button id="proceed">Next mine</button>
+        <button id="retry">Retry mine</button>
+      </div>
+      <div id="controls">
+        <div id="move" aria-label="Drag anywhere on the left to move">
+          <div id="base" aria-hidden="true">
+            <span>▲</span><span>▶</span><span>▼</span><span>◀</span>
+            <div id="knob"></div>
+          </div>
+          <span class="hint">Drag to move</span>
+        </div>
+        <button id="pump" aria-label="Hold to pump">
+          <span id="cap">Pump</span>
+          <span class="hint">Hold to pump</span>
+        </button>
+      </div>
+    </div>
+    <script type="module" src="./client.ts"></script>
+  </body>
+</html>

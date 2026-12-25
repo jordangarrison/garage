@@ -27,6 +27,14 @@
         "vitest": "5.1.0",
       },
     },
+    "apps/burrow-crew": {
+      "name": "@garage/burrow-crew",
+      "dependencies": {
+        "@fontsource/changa-one": "5.2.7",
+        "effect": "4.1.5",
+        "qrcode-generator": "2.0.4",
+      },
+    },
     "apps/cube": {
       "name": "@garage/cube-app",
       "dependencies": {
@@ -440,7 +448,11 @@
 
     "@fallow-cli/win32-x64-msvc": ["@fallow-cli/win32-x64-msvc@3.38.1", "", { "os": "win32", "cpu": "x64" }, "sha512-27HnShKI58XPYMLUIwMstf2DDhOGQAorSIJk1kZy0HRrB3RBhTfee3Mh9nHKi7GCFjPp4XjQ2YtdTyifX0jHfg=="],
 
+    "@fontsource/changa-one": ["@fontsource/changa-one@5.2.7", "", {}, "sha512-4fgZa3EWbckdPGApnABXdklBXWJKvpMuigE2UO7NJCcVwQCty09CRbsVsPgmmmAgvwKe1XycfalWEd/3NlVuSA=="],
+
     "@garage/app-switcher": ["@garage/app-switcher@workspace:packages/app-switcher"],
+
+    "@garage/burrow-crew": ["@garage/burrow-crew@workspace:apps/burrow-crew"],
 
     "@garage/calendar": ["@garage/calendar@workspace:packages/calendar"],
 
@@ -1273,6 +1285,8 @@
     "punycode": ["punycode@2.3.1", "", {}, "sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg=="],
 
     "qified": ["qified@0.10.1", "", { "dependencies": { "hookified": "^2.1.1" } }, "sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA=="],
+
+    "qrcode-generator": ["qrcode-generator@2.0.4", "", {}, "sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g=="],
 
     "queue-microtask": ["queue-microtask@1.2.3", "", {}, "sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A=="],
 
