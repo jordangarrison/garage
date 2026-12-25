@@ -1,5 +1,6 @@
 import { Command } from '@effect/ui'
-import { AuthStatus, CubeRpcGroup, DrillId, LessonId, ProfileProgress, PuzzleId } from '@garage/cube'
+import { CubeState, AuthStatus, CubeRpcGroup, DrillId, LessonId, ProfileProgress, PuzzleId } from '@garage/cube'
+import * as Arr from 'effect/Array'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
@@ -11,7 +12,12 @@ import * as Schema from 'effect/Schema'
 
 import { CubeWebApiError } from './errors.js'
 
-export const PuzzleProgress = Schema.Struct({ '2x2': ProfileProgress, '3x3': ProfileProgress })
+export const PuzzleProgress = Schema.Struct({
+  '2x2': ProfileProgress,
+  '3x3': ProfileProgress,
+  '4x4': ProfileProgress,
+  '5x5': ProfileProgress,
+})
 
 const ErrorBody = Schema.Struct({
   error: Schema.optional(Schema.String),
@@ -71,6 +77,8 @@ export class CubeWebApi extends Context.Service<CubeWebApi>()('@garage/cube-web/
         {
           '2x2': rpc('cube.getProgress', { puzzleId: '2x2' }),
           '3x3': rpc('cube.getProgress', { puzzleId: '3x3' }),
+          '4x4': rpc('cube.getProgress', { puzzleId: '4x4' }),
+          '5x5': rpc('cube.getProgress', { puzzleId: '5x5' }),
         },
         { concurrency: 2 }
       ).pipe(Effect.mapError(mapErr('Could not load progress')), Effect.withSpan('cubeWeb.getProgress')),
@@ -226,7 +234,35 @@ export class SyncDeleteSolve extends Command.Service<SyncDeleteSolve>()('cube/Sy
   )
 }
 
+export class SolveBookmark extends Command.Service<SolveBookmark>()('cube/SolveBookmark', {
+  args: { puzzleId: PuzzleId, cube: Schema.NullOr(CubeState) },
+  success: Schema.NullOr(CubeState),
+  error: CubeWebApiError,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ puzzleId, cube }) => {
+      const key = `cube-coach:bookmark:${puzzleId}`
+      const failure = mapErr('Could not access saved position')
+      if (cube !== null) {
+        return Effect.try({
+          try: () => {
+            localStorage.setItem(key, Arr.join(cube, ''))
+            return null
+          },
+          catch: failure,
+        })
+      }
+      return Effect.try({ try: () => Array.from(localStorage.getItem(key) ?? ''), catch: failure }).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(CubeState)),
+        Effect.mapError(failure)
+      )
+    })
+  )
+}
+
 export const CubeCommandsLayer = Layer.mergeAll(
+  SolveBookmark.layer,
   LoadSyncSession.layer,
   ConnectSyncProfile.layer,
   DisconnectSyncProfile.layer,

@@ -33,6 +33,9 @@ import {
   SOLVED_CUBE,
   PUZZLE_2X2,
   PUZZLE_3X3,
+  PUZZLE_4X4,
+  PUZZLE_5X5,
+  moveDepth,
   PuzzleId,
   solvedCube,
   StickerColor,
@@ -62,6 +65,7 @@ import {
   ConnectSyncProfile,
   DisconnectSyncProfile,
   LoadSyncSession,
+  SolveBookmark,
   PuzzleProgress,
   SyncCompleteLesson,
   SyncDeleteSolve,
@@ -97,7 +101,7 @@ const FACE_GRID_MOVES: ReadonlyArray<Move> = [
 const makePuzzle = (spec: PuzzleSpec) => {
   const cells = spec.size ** 2
   const solved = solvedCube(spec.size)
-  const editable = (i: number) => spec.size === 2 || i % cells !== 4
+  const editable = (i: number) => cells % 2 === 0 || i % cells !== Math.floor(cells / 2)
   const order = Arr.filter(
     Arr.flatMap([0, 2, 1, 5, 4, 3], (face) => Arr.makeBy(cells, (i) => face * cells + i)),
     editable
@@ -114,7 +118,12 @@ const makePuzzle = (spec: PuzzleSpec) => {
       generateScrambleFromSeed({ seed, length: spec.scrambleLength, pool: spec.scrambleMoves }),
   }
 }
-const puzzles = { '2x2': makePuzzle(PUZZLE_2X2), '3x3': makePuzzle(PUZZLE_3X3) }
+const puzzles = {
+  '2x2': makePuzzle(PUZZLE_2X2),
+  '3x3': makePuzzle(PUZZLE_3X3),
+  '4x4': makePuzzle(PUZZLE_4X4),
+  '5x5': makePuzzle(PUZZLE_5X5),
+}
 const puzzleFor = (model: Model) => puzzles[model.puzzleId]
 
 interface PaintCamera {
@@ -178,6 +187,8 @@ const Message = UiSchema.TaggedEnum({
   LessonPlayTick: {},
   MarkLessonDone: { lessonId: LessonId },
   ApplyManualMove: { move: Move },
+  Bookmark: { save: Schema.Boolean },
+  BookmarkResult: { puzzleId: PuzzleId, cube: Schema.NullOr(CubeState), notice: Schema.String },
   ScrambleCoach: {},
   ResetCoachCube: {},
   CoachApplyNextMove: {},
@@ -238,6 +249,7 @@ const Model = Schema.Struct({
   lessonId: LessonId,
   lessonCursor: Schema.Finite,
   lessonPlaying: Schema.Boolean,
+  bookmarkNotice: Schema.String,
   coachCube: CubeState,
   coachLastMove: Schema.NullOr(Move),
   coachHistory: Schema.Array(Move),
@@ -351,6 +363,7 @@ const practice = (puzzleId: PuzzleId, seed: number) => {
     lessonId: puzzle.curriculum.lessons[0]?.id ?? 'notation',
     lessonCursor: 0,
     lessonPlaying: false,
+    bookmarkNotice: '',
     coachCube: initialCoachCube,
     coachLastMove: null,
     coachHistory: [],
@@ -389,7 +402,12 @@ export const App = Html.component({
       ...practice('2x2', $.props.initialSeed),
       tab: 'learn',
       theme,
-      progress: { '2x2': defaultProgress(), '3x3': defaultProgress() },
+      progress: {
+        '2x2': defaultProgress(),
+        '3x3': defaultProgress(),
+        '4x4': defaultProgress(),
+        '5x5': defaultProgress(),
+      },
       auth: { syncCode: '', authenticated: false, hasPin: false },
       syncPanelOpen: false,
       shortcutsOpen: false,
@@ -531,10 +549,54 @@ export const App = Html.component({
       )
     },
 
+    Bookmark: ($, { save }) => {
+      const { puzzleId, coachCube } = $.model
+      return $.evolve({ bookmarkNotice: '' }).run(
+        SolveBookmark.make({ puzzleId, cube: save ? coachCube : null }).pipe(
+          Command.match({
+            onSuccess: (cube) =>
+              Message.BookmarkResult({
+                puzzleId,
+                cube,
+                notice: save ? 'Saved on this device.' : 'Restored. Check your cube before the next turn.',
+              }),
+            onFailure: () =>
+              Message.BookmarkResult({
+                puzzleId,
+                cube: null,
+                notice: save ? 'Could not save in this browser.' : 'No saved solve for this size on this device.',
+              }),
+          })
+        )
+      )
+    },
+    BookmarkResult: ($, { puzzleId, cube, notice }) => {
+      if (puzzleId !== $.model.puzzleId) {
+        return $.model
+      }
+      if (cube === null) {
+        return $.evolve({ bookmarkNotice: notice })
+      }
+      const puzzle = puzzleFor($.model)
+      const normalized = puzzle.size === 5 && cube[12] === 'W' ? applyMove(cube, '3L2') : cube
+      if (!puzzle.validator.validate(normalized).valid) {
+        return $.evolve({ bookmarkNotice: 'This saved position is invalid.' })
+      }
+      return $.evolve({
+        bookmarkNotice: notice,
+        coachCube: cube,
+        coachHistory: [],
+        coachCursor: 0,
+        coachLastMove: null,
+        turnAnim: null,
+        coachStep: puzzle.coach.getStep(cube),
+      })
+    },
     ApplyManualMove: ($, { move }) => {
       const nextCube = applyMove($.model.coachCube, move)
       const seq = $.model.turnSeq + 1
       return $.evolve({
+        bookmarkNotice: '',
         coachCube: nextCube,
         coachLastMove: move,
         coachHistory: [...$.model.coachHistory, move],
@@ -549,6 +611,7 @@ export const App = Html.component({
       const moves = puzzleFor($.model).scramble(seed)
       const nextCube = applyMoves(puzzleFor($.model).solved, moves)
       return $.evolve({
+        bookmarkNotice: '',
         coachCube: nextCube,
         coachLastMove: null,
         coachHistory: [],
@@ -560,6 +623,7 @@ export const App = Html.component({
     },
     ResetCoachCube: ($) =>
       $.evolve({
+        bookmarkNotice: '',
         coachCube: puzzleFor($.model).solved,
         coachLastMove: null,
         coachHistory: [],
@@ -578,6 +642,7 @@ export const App = Html.component({
       const finishedStep = nextCursor >= step.moves.length
       const seq = $.model.turnSeq + 1
       return $.evolve({
+        bookmarkNotice: '',
         coachCube: nextCube,
         coachLastMove: move,
         coachHistory: [...$.model.coachHistory, move],
@@ -598,6 +663,7 @@ export const App = Html.component({
       const seq = $.model.turnSeq + 1
       if ($.model.coachCursor > 0) {
         return $.evolve({
+          bookmarkNotice: '',
           coachCube: nextCube,
           coachLastMove: inv,
           coachHistory: nextHistory,
@@ -607,6 +673,7 @@ export const App = Html.component({
         })
       }
       return $.evolve({
+        bookmarkNotice: '',
         coachCube: nextCube,
         coachLastMove: inv,
         coachHistory: nextHistory,
@@ -624,6 +691,7 @@ export const App = Html.component({
       const nextCube = applyMoves($.model.coachCube, remaining)
       const last = Option.getOrNull(Arr.last(remaining))
       return $.evolve({
+        bookmarkNotice: '',
         coachCube: nextCube,
         coachLastMove: last,
         coachHistory: [...$.model.coachHistory, ...remaining],
@@ -724,6 +792,7 @@ export const App = Html.component({
         return $.model
       }
       return $.evolve({
+        bookmarkNotice: '',
         coachCube: full.value,
         coachLastMove: null,
         coachHistory: [],
@@ -851,7 +920,11 @@ export const App = Html.component({
       }
       const isDoubleExpected = moveDirection(expected) === 'double'
       const isQuarterOnExpectedFace =
-        isDoubleExpected && moveFace(move) === moveFace(expected) && moveDirection(move) !== 'double'
+        isDoubleExpected &&
+        moveDepth(expected) === 0 &&
+        moveDepth(move) === 0 &&
+        moveFace(move) === moveFace(expected) &&
+        moveDirection(move) !== 'double'
 
       if (isQuarterOnExpectedFace && !$.model.drillHalfPending) {
         const nextCube = applyMove($.model.drillCube, move)
@@ -1184,7 +1257,11 @@ export const App = Html.component({
       coach: { stages },
       curriculum: { lessons, drills },
     } = puzzle
-    const size = puzzle.size === 3 ? '3×3' : '2×2'
+    const size = `${puzzle.size}×${puzzle.size}`
+    const movePad =
+      puzzle.size > 3
+        ? [...FACE_GRID_MOVES, ...Arr.filter(puzzle.allowedMoves, (m) => moveDepth(m) > 0)]
+        : FACE_GRID_MOVES
     const activeLesson = findLesson(model)
     const activeDrill = findDrill(model)
 
@@ -1249,13 +1326,13 @@ export const App = Html.component({
           .attr('role', 'group')
           .attr('aria-label', 'Cube size')
           .children(
-            ...Arr.map([PUZZLE_2X2, PUZZLE_3X3], (spec) =>
+            ...Arr.map([PUZZLE_2X2, PUZZLE_3X3, PUZZLE_4X4, PUZZLE_5X5], (spec) =>
               h.button
                 .attr('type', 'button')
                 .class('size-option')
                 .attr('aria-pressed', spec.id === model.puzzleId ? 'true' : 'false')
                 .on('click', () => Message.SelectPuzzle({ puzzleId: spec.id }))
-                .children(spec.size === 2 ? '2×2' : '3×3')
+                .children(`${spec.size}×${spec.size}`)
             )
           ),
         h.nav
@@ -1530,7 +1607,7 @@ export const App = Html.component({
               h.h2.class('section-title').children(activeLesson.title),
               h.p.class('muted').children(activeLesson.goal),
               h.div.class('callout').children(activeLesson.keyRule),
-              activeLesson.id === 'notation' || activeLesson.id === 'white-cross'
+              activeLesson.id === 'notation' || activeLesson.id === 'white-cross' || activeLesson.id === 'parity'
                 ? h.div
                     .class('cheat-grid')
                     .children(
@@ -1538,7 +1615,10 @@ export const App = Html.component({
                       h.div.class('cheat-chip').children(h.strong.children('U'), 'Top face'),
                       h.div.class('cheat-chip').children(h.strong.children('F'), 'Front face'),
                       h.div.class('cheat-chip').children(h.strong.children("'"), 'Counter-CW'),
-                      h.div.class('cheat-chip').children(h.strong.children('2'), '180° turn')
+                      h.div.class('cheat-chip').children(h.strong.children('R2'), 'Right half turn'),
+                      puzzle.size >= 4
+                        ? h.div.class('cheat-chip').children(h.strong.children('2R'), 'Second layer only')
+                        : undefined
                     )
                 : undefined,
               h.div.class('step-card').children(
@@ -1641,9 +1721,11 @@ export const App = Html.component({
                 h.div
                   .class('how-bar')
                   .children(
-                    puzzle.size === 3
-                      ? 'Hold yellow up and green toward you. Centers are fixed. Enter each pulsing sticker with a color button or key.'
-                      : 'Rapid-fire entry: type W, Y, G, O, B, R (or tap a color below) for the pulsing sticker. The 3D cube rotates face-by-face and auto-fills the last color!'
+                    puzzle.size === 4
+                      ? 'Keep one orientation throughout. Choose any top and front. Enter each face row by row as shown.'
+                      : puzzle.size % 2 === 1
+                        ? 'Hold yellow up and green toward you. Centers are fixed. Enter each pulsing sticker with a color button or key.'
+                        : 'Rapid-fire entry: type W, Y, G, O, B, R (or tap a color below) for the pulsing sticker. The 3D cube rotates face-by-face and auto-fills the last color!'
                   ),
                 h.div
                   .class('row')
@@ -1656,6 +1738,34 @@ export const App = Html.component({
                       .on('click', () => Message.ClosePaintMode())
                       .children('Cancel')
                   ),
+                puzzle.size >= 4
+                  ? h.p
+                      .class('muted')
+                      .children(
+                        `Read left to right. The top of this grid touches the ${['back', 'top', 'top', 'front', 'top', 'top'][Math.floor(targetIdx / cells)]} face.`
+                      )
+                  : undefined,
+                puzzle.size >= 4
+                  ? h.div
+                      .class('paint-face')
+                      .style({ '--cube-n': String(puzzle.size) })
+                      .children(
+                        ...Arr.makeBy(cells, (offset) => {
+                          const i = Math.floor(targetIdx / cells) * cells + offset
+                          const color = model.paintCube[i] ?? '_'
+                          return h.button
+                            .attr('type', 'button')
+                            .attr(
+                              'aria-label',
+                              `Row ${Math.floor(offset / puzzle.size) + 1}, column ${(offset % puzzle.size) + 1}, ${color === '_' ? 'empty' : COLOR_NAMES[color]}`
+                            )
+                            .class(`paint-cell sticker--${color}${i === targetIdx ? ' paint-cell--cursor' : ''}`)
+                            .prop('disabled', !puzzle.editable(i))
+                            .on('click', () => Message.PaintSelectSticker({ index: i }))
+                            .children(color === '_' ? '' : color)
+                        })
+                      )
+                  : undefined,
                 h.div.class('paint-palette').children(
                   ...Arr.map(ALL_COLORS, (color) => {
                     const count = counts[color]
@@ -1726,7 +1836,9 @@ export const App = Html.component({
               h.div
                 .class('how-bar')
                 .children(
-                  'Practice a full solve step-by-step: click Apply Next Move to watch one turn at a time, or tap the move buttons below.'
+                  puzzle.size >= 4
+                    ? 'Keep the cube facing the same way. 2R turns only the second layer from the right. R2 turns the outer right face twice. Tap Apply Next Move and copy each turn.'
+                    : 'Practice a full solve step-by-step: click Apply Next Move to watch one turn at a time, or tap the move buttons below.'
                 ),
               h.div
                 .class('stage-strip')
@@ -1754,6 +1866,21 @@ export const App = Html.component({
                       .children('Reset Solved')
                   )
                 ),
+              puzzle.size >= 4
+                ? h.div.class('row').children(
+                    h.button
+                      .class('btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.Bookmark({ save: true }))
+                      .children('Save my place'),
+                    h.button
+                      .class('btn')
+                      .attr('type', 'button')
+                      .on('click', () => Message.Bookmark({ save: false }))
+                      .children('Resume saved solve'),
+                    h.span.class('muted').children(model.bookmarkNotice)
+                  )
+                : undefined,
               h.div
                 .class('coach-teach-grid')
                 .children(
@@ -1839,9 +1966,13 @@ export const App = Html.component({
                 h.div
                   .class('muted')
                   .style({ marginBottom: '6px' })
-                  .children('Turn any face (or press R U F L D B; Shift + key or Shift + click to invert):'),
+                  .children(
+                    puzzle.size >= 4
+                      ? 'Outer turns first, then inner slices. Tap a move to change the cube.'
+                      : 'Turn any face (or press R U F L D B; Shift + key or Shift + click to invert):'
+                  ),
                 h.div.class('move-pad').children(
-                  ...Arr.map(FACE_GRID_MOVES, (move) =>
+                  ...Arr.map(movePad, (move) =>
                     h.button
                       .class('btn btn--mono')
                       .attr('type', 'button')
@@ -1906,7 +2037,7 @@ export const App = Html.component({
                     .children('Clean rep! Keep going to build muscle memory.')
                 : undefined,
               h.div.class('move-pad').children(
-                ...Arr.map(FACE_GRID_MOVES, (move) =>
+                ...Arr.map(movePad, (move) =>
                   h.button
                     .class('btn btn--mono')
                     .attr('type', 'button')

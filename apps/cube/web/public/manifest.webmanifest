@@ -1,7 +1,7 @@
 {
   "name": "Cube Coach",
   "short_name": "Cube Coach",
-  "description": "Interactive visual 2x2 and 3x3 Rubik's Cube beginner trainer with cloud sync",
+  "description": "Interactive visual 2x2 through 5x5 Rubik's Cube beginner trainer with cloud sync",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

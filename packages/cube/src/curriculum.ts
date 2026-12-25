@@ -1,13 +1,27 @@
 import * as Schema from 'effect/Schema'
 
-import { STAGES_3X3, SUNE_MOVES, T_PERM_MOVES } from './coach.js'
+import { REDUCTION_STAGES, STAGES_3X3, SUNE_MOVES, T_PERM_MOVES } from './coach.js'
 import { applyMoves, invertMoves, SOLVED_CUBE } from './cube.js'
 import type { CubeState, Move } from './cube.js'
 
-export const LessonId = Schema.Literals([...STAGES_3X3, 'notation', 'white-layer', 'yellow-face', 'final-corners'])
+export const LessonId = Schema.Literals([
+  ...REDUCTION_STAGES,
+  ...STAGES_3X3,
+  'notation',
+  'white-layer',
+  'yellow-face',
+  'final-corners',
+])
 export type LessonId = typeof LessonId.Type
 
-export const DrillId = Schema.Literals([...STAGES_3X3, 'right-trigger', 'left-trigger', 'sune', 't-perm'])
+export const DrillId = Schema.Literals([
+  ...REDUCTION_STAGES,
+  ...STAGES_3X3,
+  'right-trigger',
+  'left-trigger',
+  'sune',
+  't-perm',
+])
 export type DrillId = typeof DrillId.Type
 
 export interface Lesson {

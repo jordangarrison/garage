@@ -9,10 +9,11 @@ import type { CubeState, Move } from './cube.js'
 import { DRILLS, LESSONS } from './curriculum.js'
 import type { AlgorithmDrill, Lesson } from './curriculum.js'
 import { validate3 } from './pieces3.js'
+import { reductionPuzzle } from './reduction.js'
 import { autoFillRemainingColor, validateCubeState } from './validate.js'
 import type { CubeValidation, PaintColor } from './validate.js'
 
-export const PuzzleId = Schema.Literals(['2x2', '3x3'])
+export const PuzzleId = Schema.Literals(['2x2', '3x3', '4x4', '5x5'])
 export type PuzzleId = typeof PuzzleId.Type
 
 export interface PuzzleValidator {
@@ -80,3 +81,5 @@ export const PUZZLE_3X3: PuzzleSpec = {
   coach: { stages: stages3, detectStage: detect3, getStep: coach3 },
   curriculum: { lessons: lessons3, drills: drills3 },
 }
+export const PUZZLE_4X4 = reductionPuzzle(4)
+export const PUZZLE_5X5 = reductionPuzzle(5)

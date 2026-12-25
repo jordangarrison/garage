@@ -118,6 +118,7 @@ const renderCubie = <Msg>({
   cubie,
   stickers,
   highlightFace,
+  innerTurn,
   highlightStickers,
   selectedSticker,
   onSelectSticker,
@@ -125,6 +126,7 @@ const renderCubie = <Msg>({
   readonly h: Html.H<Msg>
   readonly cubie: CubieSpec
   readonly stickers: ReadonlyArray<PaintColor>
+  readonly innerTurn: boolean
   readonly highlightFace: Option.Option<Face>
   readonly highlightStickers: ReadonlyArray<number>
   readonly selectedSticker: Option.Option<number>
@@ -138,7 +140,7 @@ const renderCubie = <Msg>({
     .children(
       ...Arr.map(ALL_SIX_FACES, (face) => {
         const stickerIdx = cubie.stickers[face]
-        const isHighlighted = Option.isSome(highlightFace) && highlightFace.value === face
+        const isHighlighted = innerTurn || (Option.isSome(highlightFace) && highlightFace.value === face)
         if (stickerIdx === undefined) {
           return h.div.class(`cubie-face cubie-face--${face} cubie-face--inner`)
         }
@@ -210,7 +212,11 @@ export const renderCube3D = <Msg>({
     onSome: (anim) => Option.some(anim.move),
   })
   const moveInfo = Option.map(bannerMove, describeMove)
-  const highlightFace = Option.map(moveInfo, (info) => info.face)
+  const highlighted = Option.flatMap(bannerMove, parseMoveToken)
+  const highlightFace = Option.map(
+    Option.filter(highlighted, (m) => m.layerStart === 0),
+    (m) => m.face
+  )
 
   const turningParsed = Option.flatMap(turnAnim, (anim) => parseMoveToken(anim.move))
   const staticCubies = Option.match(turningParsed, {
@@ -248,6 +254,10 @@ export const renderCube3D = <Msg>({
                 cubie,
                 stickers: displayStickers,
                 highlightFace,
+                innerTurn:
+                  Option.isSome(highlighted) &&
+                  highlighted.value.layerStart > 0 &&
+                  isCubieInMove(cubie, n, highlighted.value),
                 highlightStickers,
                 selectedSticker,
                 onSelectSticker,
@@ -267,6 +277,7 @@ export const renderCube3D = <Msg>({
                         cubie,
                         stickers: displayStickers,
                         highlightFace,
+                        innerTurn: Option.isSome(highlighted) && highlighted.value.layerStart > 0,
                         highlightStickers: [],
                         selectedSticker: Option.none(),
                         onSelectSticker: Option.none(),
@@ -274,7 +285,7 @@ export const renderCube3D = <Msg>({
                     )
                   ),
             }),
-            Option.isNone(selectedSticker)
+            Option.isNone(selectedSticker) && Option.isSome(highlightFace)
               ? Option.match(moveInfo, {
                   onNone: () => undefined,
                   onSome: (info) =>

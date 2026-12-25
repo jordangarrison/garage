@@ -15,7 +15,10 @@ export type StickerColor = typeof StickerColor.Type
 export const Face = Schema.Literals(['U', 'R', 'F', 'D', 'L', 'B'])
 export type Face = typeof Face.Type
 
+export const INNER_MOVES = ['2R', '2U', '2F', '2L', '2D', '2B', "2R'", "2U'", "2F'", "2L'", "2D'", "2B'"] as const
 export const Move = Schema.Literals([
+  ...INNER_MOVES,
+  '3L2',
   'R',
   "R'",
   'R2',
@@ -199,7 +202,7 @@ const ADJACENT_STRIPS: Readonly<Record<Face, readonly [StripSpec, StripSpec, Str
   ],
 }
 
-const applyLayerCw = (state: CubeState, size: number, face: Face, depth: number): CubeState => {
+const applyLayerCw = <A>(state: ReadonlyArray<A>, size: number, face: Face, depth: number): ReadonlyArray<A> => {
   const next = [...state]
   const n = size
 
@@ -255,7 +258,7 @@ const applyLayerCw = (state: CubeState, size: number, face: Face, depth: number)
 }
 
 export const moveFace = (move: Move): Face => {
-  const first = Str.slice(0, 1)(move)
+  const first = Str.slice(0, 1)(Str.replace(/^[23]/, '')(move))
   switch (first) {
     case 'U':
       return 'U'
@@ -300,6 +303,13 @@ export const parseMoveToken = (token: string): Option.Option<ParsedMove> => {
     return Option.some({ token: trimmed, face: 'F', layerStart: 1, layerEnd: 1, direction })
   }
 
+  if (Str.startsWith('2')(core) || core === '3L') {
+    const face = Str.slice(1)(core)
+    const depth = core === '3L' ? 2 : 1
+    return Schema.is(Face)(face)
+      ? Option.some({ token: trimmed, face, layerStart: depth, layerEnd: depth, direction })
+      : Option.none()
+  }
   const wide = Str.endsWith('w')(core)
   const faceStr = wide ? Str.slice(0, -1)(core) : core
   if (!Schema.is(Face)(faceStr)) {
@@ -337,6 +347,7 @@ export const applyParsedMove: {
 export const describeMove = (move: Move): MoveInfo => {
   const face = moveFace(move)
   const direction = moveDirection(move)
+  const layer = Str.startsWith('2')(move) ? 'second layer from ' : ''
   const dirText = Match.value(direction).pipe(
     Match.when('cw', () => 'clockwise 90°'),
     Match.when('ccw', () => 'counter-clockwise 90°'),
@@ -347,9 +358,37 @@ export const describeMove = (move: Move): MoveInfo => {
     move,
     face,
     direction,
-    label: `${FACE_NAMES[face]} ${dirText}`,
-    hint: `Turn the ${FACE_NAMES[face]} face ${dirText} (looking directly at that face).`,
+    label: move === '3L2' ? 'Middle slice · 180°' : `${layer}${FACE_NAMES[face]} ${dirText}`,
+    hint:
+      move === '3L2'
+        ? 'Turn only the middle vertical slice halfway (180°).'
+        : `Turn the ${layer}${FACE_NAMES[face]} face ${dirText} (looking directly at that face).`,
   }
+}
+
+export const moveDepth = (move: Move) => (move === '3L2' ? 2 : Number(Str.startsWith('2')(move)))
+
+// Map each source sticker to its new position with the same turns as the renderer.
+export const stickerDestinations = ({
+  size,
+  moves,
+}: {
+  readonly size: number
+  readonly moves: ReadonlyArray<Move>
+}) => {
+  let indices: ReadonlyArray<number> = Arr.range(0, 6 * size * size - 1)
+  for (const move of moves) {
+    const direction = moveDirection(move)
+    const count = { cw: 1, double: 2, ccw: 3 }[direction]
+    for (let i = 0; i < count; i++) {
+      indices = applyLayerCw(indices, size, moveFace(move), moveDepth(move))
+    }
+  }
+  const destinations: Array<number> = []
+  for (const [target, source] of indices.entries()) {
+    destinations[source] = target
+  }
+  return destinations
 }
 
 export const applyMove: {
@@ -359,8 +398,8 @@ export const applyMove: {
   applyParsedMove(state, {
     token: move,
     face: moveFace(move),
-    layerStart: 0,
-    layerEnd: 0,
+    layerStart: moveDepth(move),
+    layerEnd: moveDepth(move),
     direction: moveDirection(move),
   })
 )
@@ -378,6 +417,12 @@ export const invertMove = (move: Move): Move => {
   if (dir === 'double') {
     return move
   }
+  if (moveDepth(move) === 1) {
+    return Option.getOrElse(
+      Arr.findFirst(INNER_MOVES, (m) => moveFace(m) === face && moveDirection(m) !== dir),
+      () => move
+    )
+  }
   if (dir === 'cw') {
     return `${face}'`
   }
@@ -388,7 +433,8 @@ export const invertMoves = (moves: ReadonlyArray<Move>): ReadonlyArray<Move> => 
 
 export const formatMoves = (moves: ReadonlyArray<Move>): string => Arr.join(moves, ' ')
 
-const isMoveToken = (token: string): Option.Option<Move> => Arr.findFirst(ALL_MOVES, (candidate) => candidate === token)
+const isMoveToken = (token: string): Option.Option<Move> =>
+  Arr.findFirst([...ALL_MOVES, ...INNER_MOVES, '3L2'] as const, (candidate) => candidate === token)
 
 export const parseMoves = (input: string): Effect.Effect<ReadonlyArray<Move>, CubeInvalidMoveError> => {
   const trimmed = Str.trim(input)

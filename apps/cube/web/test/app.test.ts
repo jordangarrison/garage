@@ -1,12 +1,13 @@
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { it } from '@effect/vitest'
-import { defaultProgress, markLessonComplete } from '@garage/cube'
+import { applyMoves, applyMove, solvedCube, defaultProgress, markLessonComplete } from '@garage/cube'
 import { ApplyTheme } from '@garage/theme'
 import * as Effect from 'effect/Effect'
+import * as Str from 'effect/String'
 import { describe } from 'vitest'
 
-import { LoadSyncSession, SyncCompleteLesson } from '../src/api.js'
+import { SolveBookmark, LoadSyncSession, SyncCompleteLesson } from '../src/api.js'
 import { App } from '../src/App.js'
 
 describe('CubeCoachApp UI', () => {
@@ -161,7 +162,12 @@ it.effect('keeps a late 3×3 sync response out of the 2×2 profile', () =>
     scene.resolve(ApplyTheme, undefined)
     scene.resolve(LoadSyncSession, {
       auth: { syncCode: 'tester', authenticated: true, hasPin: false },
-      progress: { '2x2': defaultProgress(), '3x3': defaultProgress() },
+      progress: {
+        '2x2': defaultProgress(),
+        '3x3': defaultProgress(),
+        '4x4': defaultProgress(),
+        '5x5': defaultProgress(),
+      },
     })
     const click = (name: string) => scene.click(HtmlLocator.role('button', { name }))
     click('3×3')
@@ -171,5 +177,63 @@ it.effect('keeps a late 3×3 sync response out of the 2×2 profile', () =>
     scene.expect(HtmlLocator.role('button', { name: 'Mark Complete' })).toHaveAttribute('type', 'button')
     click('3×3')
     scene.expect(HtmlLocator.role('button', { name: '✓ Completed' })).toHaveAttribute('type', 'button')
+  })
+)
+
+it.effect('matches a 5×5, restores a saved position, then switches to the 4×4 timer', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(App, { initialSeed: 23 })
+    scene.resolve(ApplyTheme, undefined)
+    scene.resolve(LoadSyncSession, { auth: { syncCode: '', authenticated: false, hasPin: false }, progress: null })
+    const click = (name: string) => scene.click(HtmlLocator.role('button', { name }))
+    const heading = (name: string) => scene.expect(HtmlLocator.role('heading', { name })).toHaveText(name)
+    click('5×5')
+    click('2. Guided Solve')
+    click('Match My Cube (M)')
+    for (const key of ['Y', 'G', 'O', 'B', 'R']) {
+      scene.fireDocument('keydown', { key, shift: true })
+    }
+    click('Solve My Cube →')
+    heading('Cube Solved!')
+    click('2R')
+    heading('Wing parity')
+    click('Save my place')
+    scene.resolve(SolveBookmark, null)
+    click('Reset Solved')
+    click('Resume saved solve')
+    scene.resolve(SolveBookmark, applyMove(solvedCube(5), "2R'"))
+    heading('Wing parity')
+    click('Apply Next Move (.)')
+    heading('Cube Solved!')
+    click('4×4')
+    click('4. Timer')
+    heading('4×4 Practice Timer')
+  })
+)
+
+it.effect('solves a scrambled 5×5 entered face by face without a scramble history', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(App, { initialSeed: 9 })
+    scene.resolve(ApplyTheme, undefined)
+    scene.resolve(LoadSyncSession, { auth: { syncCode: '', authenticated: false, hasPin: false }, progress: null })
+    const click = (name: string) => scene.click(HtmlLocator.role('button', { name }))
+    click('5×5')
+    click('2. Guided Solve')
+    click('Match My Cube (M)')
+    const painted = applyMoves(solvedCube(5), ['2U', 'R', 'F2', "2B'", 'L', '2D', 'U2'])
+    for (const face of [0, 2, 1, 5, 4, 3]) {
+      for (let i = 0; i < 25; i++) {
+        const color = painted[face * 25 + i]
+        if (i !== 12 && color !== undefined) {
+          scene.fireDocument('keydown', { key: Str.toLowerCase(color), shift: false })
+        }
+      }
+    }
+    click('Solve My Cube →')
+    const solved = HtmlLocator.role('heading', { name: 'Cube Solved!' })
+    for (let i = 0; i < 80 && scene.query(solved) === undefined; i++) {
+      click('Apply Full Step')
+    }
+    scene.expect(solved).toHaveText('Cube Solved!')
   })
 )

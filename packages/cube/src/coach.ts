@@ -16,6 +16,7 @@ import {
 } from './cube.js'
 import type { CubeState, StickerColor } from './cube.js'
 
+export const REDUCTION_STAGES = ['centers', 'bars', 'wings', 'parity'] as const
 export const STAGES_3X3 = [
   'white-cross',
   'white-corners',
@@ -26,10 +27,18 @@ export const STAGES_3X3 = [
   'position-edges',
 ] as const
 
-export const CoachStage = Schema.Literals([...STAGES_3X3, 'white-layer', 'yellow-face', 'final-corners', 'solved'])
+export const CoachStage = Schema.Literals([
+  ...REDUCTION_STAGES,
+  ...STAGES_3X3,
+  'white-layer',
+  'yellow-face',
+  'final-corners',
+  'solved',
+])
 export type CoachStage = typeof CoachStage.Type
 
 export const CoachPatternId = Schema.Literals([
+  ...REDUCTION_STAGES,
   ...STAGES_3X3,
   'white-anchor',
   'white-facing-side-r',

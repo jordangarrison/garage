@@ -68,7 +68,7 @@ export const countColors = (stickers: ReadonlyArray<PaintColor>): Record<Sticker
 }
 
 export const toCubeState = (stickers: ReadonlyArray<PaintColor>): Option.Option<CubeState> => {
-  if (stickers.length !== 24 && stickers.length !== 54) {
+  if (!Arr.contains([24, 54, 96, 150], stickers.length)) {
     return Option.none()
   }
   const out: Array<StickerColor> = []
