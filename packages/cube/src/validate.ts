@@ -68,7 +68,7 @@ export const countColors = (stickers: ReadonlyArray<PaintColor>): Record<Sticker
 }
 
 export const toCubeState = (stickers: ReadonlyArray<PaintColor>): Option.Option<CubeState> => {
-  if (stickers.length !== 24) {
+  if (!Arr.contains([24, 54, 96, 150], stickers.length)) {
     return Option.none()
   }
   const out: Array<StickerColor> = []
@@ -135,14 +135,15 @@ export const validateCubeState = (state: CubeState): CubeValidation => {
 }
 
 /**
- * If only one color has fewer than 4 stickers left (e.g. 5 colors are at 4/4),
+ * If only one color has fewer than a full face of stickers,
  * fills all remaining blank ('_') slots with that last color.
  */
 export const autoFillRemainingColor = (
   stickers: ReadonlyArray<PaintColor>
 ): Option.Option<ReadonlyArray<PaintColor>> => {
   const counts = countColors(stickers)
-  const incomplete = Arr.filter(ALL_COLORS, (color) => counts[color] < 4)
+  const capacity = stickers.length / 6
+  const incomplete = Arr.filter(ALL_COLORS, (color) => counts[color] < capacity)
   if (incomplete.length !== 1) {
     return Option.none()
   }
@@ -151,7 +152,7 @@ export const autoFillRemainingColor = (
     return Option.none()
   }
   const blanks = Arr.filter(stickers, (s) => s === '_').length
-  if (blanks === 0 || blanks !== 4 - counts[lastColor]) {
+  if (blanks === 0 || blanks !== capacity - counts[lastColor]) {
     return Option.none()
   }
   return Option.some(Arr.map(stickers, (s) => (s === '_' ? lastColor : s)))

@@ -4,8 +4,11 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 
+import { CubeState, Move, applyMove, solvedCube } from './cube.js'
 import { LessonId } from './curriculum.js'
 import type { DrillId } from './curriculum.js'
+import type { PuzzleSpec } from './puzzle.js'
+import { PaintColor } from './validate.js'
 
 export const SolveRecord = Schema.Struct({
   id: Schema.String,
@@ -20,11 +23,72 @@ export const DrillCounts = Schema.Struct({
   'right-trigger': Schema.Finite,
   'left-trigger': Schema.Finite,
   sune: Schema.Finite,
+  centers: Schema.optionalKey(Schema.Finite),
+  bars: Schema.optionalKey(Schema.Finite),
+  wings: Schema.optionalKey(Schema.Finite),
+  parity: Schema.optionalKey(Schema.Finite),
+  'white-cross': Schema.optionalKey(Schema.Finite),
+  'white-corners': Schema.optionalKey(Schema.Finite),
+  'middle-edges': Schema.optionalKey(Schema.Finite),
+  'yellow-cross': Schema.optionalKey(Schema.Finite),
+  'yellow-top': Schema.optionalKey(Schema.Finite),
+  'position-corners': Schema.optionalKey(Schema.Finite),
+  'position-edges': Schema.optionalKey(Schema.Finite),
   't-perm': Schema.Finite,
 })
 export type DrillCounts = typeof DrillCounts.Type
 
+export const GuidedSolve = Schema.Struct({
+  cube: CubeState.check(Schema.isMaxLength(150)),
+  history: Schema.Array(Move).check(Schema.isMaxLength(10_000)),
+  algorithm: Schema.Array(Move).check(Schema.isMaxLength(128)),
+  cursor: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 128 })),
+  painting: Schema.NullOr(
+    Schema.Struct({
+      stickers: Schema.Array(PaintColor).check(Schema.isMaxLength(150)),
+      position: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 149 })),
+    })
+  ),
+  rotX: Schema.Finite,
+  rotY: Schema.Finite,
+  showNet: Schema.Boolean,
+})
+export type GuidedSolve = typeof GuidedSolve.Type
+
+export const validGuidedSolve = ({ puzzle, solve }: { readonly puzzle: PuzzleSpec; readonly solve: GuidedSolve }) => {
+  const { cube, history, algorithm, cursor, painting } = solve
+  const cells = puzzle.size ** 2
+  if (cube.length !== 6 * cells || cursor > history.length || cursor > algorithm.length) {
+    return false
+  }
+  if (!Arr.every([...history, ...algorithm], (move) => Arr.contains(puzzle.allowedMoves, move))) {
+    return false
+  }
+  if (!Arr.every(Arr.take(algorithm, cursor), (move, i) => move === history[history.length - cursor + i])) {
+    return false
+  }
+  if (painting !== null) {
+    const fixed = cells % 2 === 1
+    if (painting.stickers.length !== cube.length || painting.position >= cube.length - (fixed ? 6 : 0)) {
+      return false
+    }
+    if (
+      fixed &&
+      !Arr.every(
+        solvedCube(puzzle.size),
+        (color, i) => i % cells !== Math.floor(cells / 2) || painting.stickers[i] === color
+      )
+    ) {
+      return false
+    }
+  }
+  // A 5×5 center-bar cycle can pause between the two middle half turns.
+  const normalized = puzzle.size === 5 && cube[12] === 'W' ? applyMove(cube, '3L2') : cube
+  return puzzle.validator.validate(normalized).valid
+}
+
 export const ProfileProgress = Schema.Struct({
+  guidedSolve: Schema.optionalKey(GuidedSolve),
   completedLessons: Schema.Array(LessonId),
   drillReps: DrillCounts,
   solves: Schema.Array(SolveRecord),
@@ -69,7 +133,7 @@ export const incrementDrillRep: {
   ...progress,
   drillReps: {
     ...progress.drillReps,
-    [drillId]: progress.drillReps[drillId] + 1,
+    [drillId]: (progress.drillReps[drillId] ?? 0) + 1,
   },
   updatedAtMs: nowMs,
 }))

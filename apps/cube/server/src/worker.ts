@@ -77,10 +77,19 @@ const forwardToProfile = (
   })
 }
 
+export const workerUrl = (href: string): URL => {
+  const url = new URL(href)
+  // Effect RPC appends a slash when it posts to an empty relative path.
+  if (url.pathname === '/api/rpc/') {
+    url.pathname = '/api/rpc'
+  }
+  return url
+}
+
 export default {
   // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch entry point.
   async fetch(request: Request, env: Env): Promise<Awaited<ReturnType<Fetcher['fetch']>> | Response> {
-    const url = new URL(request.url)
+    const url = workerUrl(request.url)
 
     if (!Str.startsWith('/api/')(url.pathname)) {
       return env.ASSETS.fetch(request)

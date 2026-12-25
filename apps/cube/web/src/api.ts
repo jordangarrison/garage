@@ -1,15 +1,33 @@
 import { Command } from '@effect/ui'
-import { AuthStatus, CubeRpcGroup, DrillId, LessonId, ProfileProgress } from '@garage/cube'
+import {
+  GuidedSolve,
+  CubeState,
+  AuthStatus,
+  CubeRpcGroup,
+  DrillId,
+  LessonId,
+  ProfileProgress,
+  PuzzleId,
+} from '@garage/cube'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientRequest from 'effect/http/HttpClientRequest'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as RpcClient from 'effect/rpc/RpcClient'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 
 import { CubeWebApiError } from './errors.js'
+
+export const PuzzleProgress = Schema.Struct({
+  '2x2': ProfileProgress,
+  '3x3': ProfileProgress,
+  '4x4': ProfileProgress,
+  '5x5': ProfileProgress,
+})
 
 const ErrorBody = Schema.Struct({
   error: Schema.optional(Schema.String),
@@ -65,27 +83,48 @@ export class CubeWebApi extends Context.Service<CubeWebApi>()('@garage/cube-web/
       authStatus,
       connectSync,
       disconnectSync,
-      getProgress: rpc('cube.getProgress', {}).pipe(
-        Effect.mapError(mapErr('Could not load progress')),
-        Effect.withSpan('cubeWeb.getProgress')
-      ),
-      completeLesson: (lessonId: LessonId) =>
-        rpc('cube.completeLesson', { lessonId }).pipe(
+      saveGuidedSolve: (puzzleId: PuzzleId, solve: GuidedSolve) =>
+        rpc('cube.saveGuidedSolve', { puzzleId, solve }).pipe(
+          Effect.as(null),
+          Effect.mapError(mapErr('Could not save guided solve')),
+          Effect.withSpan('cubeWeb.saveGuidedSolve')
+        ),
+      loadGuidedSolve: (puzzleId: PuzzleId) =>
+        rpc('cube.getProgress', { puzzleId }).pipe(
+          Effect.mapBoth({ onSuccess: (p) => p.guidedSolve ?? null, onFailure: mapErr('Could not load guided solve') }),
+          Effect.withSpan('cubeWeb.loadGuidedSolve')
+        ),
+      getProgress: Effect.all(
+        {
+          '2x2': rpc('cube.getProgress', { puzzleId: '2x2' }),
+          '3x3': rpc('cube.getProgress', { puzzleId: '3x3' }),
+          '4x4': rpc('cube.getProgress', { puzzleId: '4x4' }),
+          '5x5': rpc('cube.getProgress', { puzzleId: '5x5' }),
+        },
+        { concurrency: 2 }
+      ).pipe(Effect.mapError(mapErr('Could not load progress')), Effect.withSpan('cubeWeb.getProgress')),
+      completeLesson: (puzzleId: PuzzleId, lessonId: LessonId) =>
+        rpc('cube.completeLesson', { puzzleId, lessonId }).pipe(
           Effect.mapError(mapErr('Could not save lesson')),
           Effect.withSpan('cubeWeb.completeLesson')
         ),
-      recordDrillRep: (drillId: DrillId) =>
-        rpc('cube.recordDrillRep', { drillId }).pipe(
+      recordDrillRep: (puzzleId: PuzzleId, drillId: DrillId) =>
+        rpc('cube.recordDrillRep', { puzzleId, drillId }).pipe(
           Effect.mapError(mapErr('Could not save drill rep')),
           Effect.withSpan('cubeWeb.recordDrillRep')
         ),
-      recordSolve: (payload: { readonly scramble: string; readonly durationMs: number; readonly dnf: boolean }) =>
+      recordSolve: (payload: {
+        readonly puzzleId: PuzzleId
+        readonly scramble: string
+        readonly durationMs: number
+        readonly dnf: boolean
+      }) =>
         rpc('cube.recordSolve', payload).pipe(
           Effect.mapError(mapErr('Could not save solve')),
           Effect.withSpan('cubeWeb.recordSolve')
         ),
-      deleteSolve: (solveId: string) =>
-        rpc('cube.deleteSolve', { solveId }).pipe(
+      deleteSolve: (puzzleId: PuzzleId, solveId: string) =>
+        rpc('cube.deleteSolve', { puzzleId, solveId }).pipe(
           Effect.mapError(mapErr('Could not delete solve')),
           Effect.withSpan('cubeWeb.deleteSolve')
         ),
@@ -99,7 +138,7 @@ export class LoadSyncSession extends Command.Service<LoadSyncSession>()('cube/Lo
   args: {},
   success: Schema.Struct({
     auth: AuthStatus,
-    progress: Schema.NullOr(ProfileProgress),
+    progress: Schema.NullOr(PuzzleProgress),
   }),
   error: CubeWebApiError,
   mode: 'queue',
@@ -127,7 +166,7 @@ export class ConnectSyncProfile extends Command.Service<ConnectSyncProfile>()('c
   },
   success: Schema.Struct({
     auth: AuthStatus,
-    progress: ProfileProgress,
+    progress: PuzzleProgress,
   }),
   error: CubeWebApiError,
   mode: 'queue',
@@ -155,7 +194,7 @@ export class DisconnectSyncProfile extends Command.Service<DisconnectSyncProfile
 }
 
 export class SyncCompleteLesson extends Command.Service<SyncCompleteLesson>()('cube/SyncCompleteLesson', {
-  args: { lessonId: LessonId },
+  args: { puzzleId: PuzzleId, lessonId: LessonId },
   success: ProfileProgress,
   error: CubeWebApiError,
   mode: 'queue',
@@ -164,14 +203,14 @@ export class SyncCompleteLesson extends Command.Service<SyncCompleteLesson>()('c
     Effect.map(
       CubeWebApi,
       (api) =>
-        ({ lessonId }) =>
-          api.completeLesson(lessonId)
+        ({ puzzleId, lessonId }) =>
+          api.completeLesson(puzzleId, lessonId)
     )
   )
 }
 
 export class SyncRecordDrillRep extends Command.Service<SyncRecordDrillRep>()('cube/SyncRecordDrillRep', {
-  args: { drillId: DrillId },
+  args: { puzzleId: PuzzleId, drillId: DrillId },
   success: ProfileProgress,
   error: CubeWebApiError,
   mode: 'queue',
@@ -180,14 +219,15 @@ export class SyncRecordDrillRep extends Command.Service<SyncRecordDrillRep>()('c
     Effect.map(
       CubeWebApi,
       (api) =>
-        ({ drillId }) =>
-          api.recordDrillRep(drillId)
+        ({ puzzleId, drillId }) =>
+          api.recordDrillRep(puzzleId, drillId)
     )
   )
 }
 
 export class SyncRecordSolve extends Command.Service<SyncRecordSolve>()('cube/SyncRecordSolve', {
   args: {
+    puzzleId: PuzzleId,
     scramble: Schema.String,
     durationMs: Schema.Finite,
     dnf: Schema.Boolean,
@@ -200,7 +240,7 @@ export class SyncRecordSolve extends Command.Service<SyncRecordSolve>()('cube/Sy
 }
 
 export class SyncDeleteSolve extends Command.Service<SyncDeleteSolve>()('cube/SyncDeleteSolve', {
-  args: { solveId: Schema.String },
+  args: { puzzleId: PuzzleId, solveId: Schema.String },
   success: ProfileProgress,
   error: CubeWebApiError,
   mode: 'queue',
@@ -209,13 +249,66 @@ export class SyncDeleteSolve extends Command.Service<SyncDeleteSolve>()('cube/Sy
     Effect.map(
       CubeWebApi,
       (api) =>
-        ({ solveId }) =>
-          api.deleteSolve(solveId)
+        ({ puzzleId, solveId }) =>
+          api.deleteSolve(puzzleId, solveId)
     )
   )
 }
 
+const SavedPosition = Schema.NullOr(GuidedSolve)
+const bookmarkJson = Schema.fromJsonString(GuidedSolve)
+
+const localBookmark = Effect.fn('cubeWeb.localBookmark')(
+  function* (puzzleId: PuzzleId, solve: typeof SavedPosition.Type) {
+    const key = `cube-coach:bookmark:${puzzleId}`
+    if (solve !== null) {
+      const value = yield* Schema.encodeEffect(bookmarkJson)(solve)
+      yield* Effect.try({ try: () => localStorage.setItem(key, value), catch: mapErr('Could not save position') })
+      return Option.none<GuidedSolve>()
+    }
+    const stored = yield* Effect.try({ try: () => localStorage.getItem(key), catch: mapErr('Could not read position') })
+    if (stored === null) {
+      return Option.none<GuidedSolve>()
+    }
+    if (Str.startsWith('{')(stored)) {
+      return yield* Schema.decodeEffect(bookmarkJson)(stored).pipe(Effect.asSome)
+    }
+    // Original bookmarks stored only the sticker colors.
+    const cube = yield* Schema.decodeUnknownEffect(CubeState)(Array.from(stored))
+    return Option.some(
+      GuidedSolve.make({
+        cube,
+        history: [],
+        cursor: 0,
+        algorithm: [],
+        painting: null,
+        rotX: -26,
+        rotY: -36,
+        showNet: false,
+      })
+    )
+  },
+  Effect.mapBoth({ onSuccess: Option.getOrNull, onFailure: mapErr('Could not access saved position') })
+)
+
+export class SolveBookmark extends Command.Service<SolveBookmark>()('cube/SolveBookmark', {
+  args: { puzzleId: PuzzleId, cloud: Schema.Boolean, solve: SavedPosition },
+  success: SavedPosition,
+  error: CubeWebApiError,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(CubeWebApi, (api) => ({ puzzleId, cloud, solve }) => {
+      if (!cloud) {
+        return localBookmark(puzzleId, solve)
+      }
+      return solve === null ? api.loadGuidedSolve(puzzleId) : api.saveGuidedSolve(puzzleId, solve)
+    })
+  )
+}
+
 export const CubeCommandsLayer = Layer.mergeAll(
+  SolveBookmark.layer,
   LoadSyncSession.layer,
   ConnectSyncProfile.layer,
   DisconnectSyncProfile.layer,

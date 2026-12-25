@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest'
+import { defaultProgress, ProfileProgress } from '@garage/cube'
 import * as Effect from 'effect/Effect'
 import * as HttpRouter from 'effect/http/HttpRouter'
 import * as HttpServer from 'effect/http/HttpServer'
@@ -9,6 +10,7 @@ import { describe } from 'vitest'
 
 import { CubeRoutes } from '../src/routes.js'
 import { CubeProfileStore } from '../src/store.js'
+import { workerUrl } from '../src/worker.js'
 
 const AuthStatusResponse = Schema.Struct({
   syncCode: Schema.String,
@@ -69,6 +71,35 @@ describe('Cube Worker routes and auth', () => {
       assert.strictEqual(authed.authenticated, true)
       assert.strictEqual(authed.syncCode, 'jordan')
       assert.strictEqual(authed.hasPin, true)
+
+      yield* Effect.forEach(
+        ['/api/rpc/', '/api/rpc'],
+        (path) =>
+          Effect.gen(function* () {
+            assert.strictEqual(workerUrl(`http://localhost${path}`).pathname, '/api/rpc')
+            const response = yield* Effect.promise(() =>
+              app.handler(
+                new Request(workerUrl(`http://localhost${path}`), {
+                  method: 'POST',
+                  headers: { cookie: cookiePair, 'content-type': 'application/json' },
+                  body: '{"_tag":"Request","id":"1","tag":"cube.getProgress","payload":{"puzzleId":"5x5"},"headers":[]}',
+                })
+              )
+            )
+            assert.strictEqual(response.status, 200)
+            const result = yield* Effect.promise(() => response.json())
+            const replies = yield* Schema.decodeUnknownEffect(
+              Schema.Array(
+                Schema.TaggedStruct('Exit', {
+                  requestId: Schema.Literal('1'),
+                  exit: Schema.TaggedStruct('Success', { value: ProfileProgress }),
+                })
+              )
+            )(result)
+            assert.deepEqual(replies[0]?.exit.value, defaultProgress())
+          }),
+        { concurrency: 1 }
+      )
 
       const wrongPinBody = yield* Schema.encodeEffect(ConnectPayloadJson)({ syncCode: 'jordan', pin: '9999' })
       const wrongPinRes = yield* Effect.promise(() =>
