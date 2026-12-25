@@ -2,6 +2,9 @@ import {
   appendSolve,
   CubeAuthError,
   CubeRpcGroup,
+  CubeSyncError,
+  PUZZLES,
+  validGuidedSolve,
   defaultProgress,
   incrementDrillRep,
   markLessonComplete,
@@ -148,6 +151,17 @@ export const CubeRoutes = HttpRouter.use((router) =>
 
         const handlers = CubeRpcGroup.toLayer({
           'cube.getProgress': ({ puzzleId }) => requireAuth(store.getProgress(puzzleId ?? '2x2')),
+          'cube.saveGuidedSolve': ({ puzzleId, solve }) =>
+            Effect.gen(function* () {
+              if (!authorized) {
+                return yield* CubeAuthError.make({ reason: 'Connect a sync profile first.' })
+              }
+              if (!validGuidedSolve({ puzzle: PUZZLES[puzzleId], solve })) {
+                return yield* CubeSyncError.make({ message: 'Invalid guided solve for this cube size.' })
+              }
+              const updatedAtMs = yield* Clock.currentTimeMillis
+              yield* store.updateProgress((current) => ({ ...current, guidedSolve: solve, updatedAtMs }), puzzleId)
+            }),
           'cube.completeLesson': ({ puzzleId, lessonId }) =>
             requireAuth(
               Effect.gen(function* () {

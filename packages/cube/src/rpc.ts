@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema'
 
 import { DrillId, LessonId } from './curriculum.js'
 import { CubeAuthError, CubeSyncError } from './errors.js'
-import { ProfileProgress } from './progress.js'
+import { GuidedSolve, ProfileProgress } from './progress.js'
 import { PuzzleId } from './puzzle.js'
 
 export const CubeRpcGroup = RpcGroup.make(
@@ -13,6 +13,11 @@ export const CubeRpcGroup = RpcGroup.make(
       puzzleId: Schema.optional(PuzzleId),
     },
     success: ProfileProgress,
+    error: Schema.Union([CubeAuthError, CubeSyncError]),
+  }),
+  Rpc.make('cube.saveGuidedSolve', {
+    payload: { puzzleId: PuzzleId, solve: GuidedSolve },
+    success: Schema.Void,
     error: Schema.Union([CubeAuthError, CubeSyncError]),
   }),
   Rpc.make('cube.completeLesson', {

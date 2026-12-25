@@ -83,3 +83,10 @@ export const PUZZLE_3X3: PuzzleSpec = {
 }
 export const PUZZLE_4X4 = reductionPuzzle(4)
 export const PUZZLE_5X5 = reductionPuzzle(5)
+
+export const PUZZLES: Readonly<Record<PuzzleId, PuzzleSpec>> = {
+  '2x2': PUZZLE_2X2,
+  '3x3': PUZZLE_3X3,
+  '4x4': PUZZLE_4X4,
+  '5x5': PUZZLE_5X5,
+}

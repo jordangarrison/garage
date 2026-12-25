@@ -1,14 +1,24 @@
 import { Command } from '@effect/ui'
-import { CubeState, AuthStatus, CubeRpcGroup, DrillId, LessonId, ProfileProgress, PuzzleId } from '@garage/cube'
-import * as Arr from 'effect/Array'
+import {
+  GuidedSolve,
+  CubeState,
+  AuthStatus,
+  CubeRpcGroup,
+  DrillId,
+  LessonId,
+  ProfileProgress,
+  PuzzleId,
+} from '@garage/cube'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientRequest from 'effect/http/HttpClientRequest'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as RpcClient from 'effect/rpc/RpcClient'
 import * as Schema from 'effect/Schema'
+import * as Str from 'effect/String'
 
 import { CubeWebApiError } from './errors.js'
 
@@ -73,6 +83,17 @@ export class CubeWebApi extends Context.Service<CubeWebApi>()('@garage/cube-web/
       authStatus,
       connectSync,
       disconnectSync,
+      saveGuidedSolve: (puzzleId: PuzzleId, solve: GuidedSolve) =>
+        rpc('cube.saveGuidedSolve', { puzzleId, solve }).pipe(
+          Effect.as(null),
+          Effect.mapError(mapErr('Could not save guided solve')),
+          Effect.withSpan('cubeWeb.saveGuidedSolve')
+        ),
+      loadGuidedSolve: (puzzleId: PuzzleId) =>
+        rpc('cube.getProgress', { puzzleId }).pipe(
+          Effect.mapBoth({ onSuccess: (p) => p.guidedSolve ?? null, onFailure: mapErr('Could not load guided solve') }),
+          Effect.withSpan('cubeWeb.loadGuidedSolve')
+        ),
       getProgress: Effect.all(
         {
           '2x2': rpc('cube.getProgress', { puzzleId: '2x2' }),
@@ -234,29 +255,54 @@ export class SyncDeleteSolve extends Command.Service<SyncDeleteSolve>()('cube/Sy
   )
 }
 
+const SavedPosition = Schema.NullOr(GuidedSolve)
+const bookmarkJson = Schema.fromJsonString(GuidedSolve)
+
+const localBookmark = Effect.fn('cubeWeb.localBookmark')(
+  function* (puzzleId: PuzzleId, solve: typeof SavedPosition.Type) {
+    const key = `cube-coach:bookmark:${puzzleId}`
+    if (solve !== null) {
+      const value = yield* Schema.encodeEffect(bookmarkJson)(solve)
+      yield* Effect.try({ try: () => localStorage.setItem(key, value), catch: mapErr('Could not save position') })
+      return Option.none<GuidedSolve>()
+    }
+    const stored = yield* Effect.try({ try: () => localStorage.getItem(key), catch: mapErr('Could not read position') })
+    if (stored === null) {
+      return Option.none<GuidedSolve>()
+    }
+    if (Str.startsWith('{')(stored)) {
+      return yield* Schema.decodeEffect(bookmarkJson)(stored).pipe(Effect.asSome)
+    }
+    // Original bookmarks stored only the sticker colors.
+    const cube = yield* Schema.decodeUnknownEffect(CubeState)(Array.from(stored))
+    return Option.some(
+      GuidedSolve.make({
+        cube,
+        history: [],
+        cursor: 0,
+        algorithm: [],
+        painting: null,
+        rotX: -26,
+        rotY: -36,
+        showNet: false,
+      })
+    )
+  },
+  Effect.mapBoth({ onSuccess: Option.getOrNull, onFailure: mapErr('Could not access saved position') })
+)
+
 export class SolveBookmark extends Command.Service<SolveBookmark>()('cube/SolveBookmark', {
-  args: { puzzleId: PuzzleId, cube: Schema.NullOr(CubeState) },
-  success: Schema.NullOr(CubeState),
+  args: { puzzleId: PuzzleId, cloud: Schema.Boolean, solve: SavedPosition },
+  success: SavedPosition,
   error: CubeWebApiError,
   mode: 'queue',
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ puzzleId, cube }) => {
-      const key = `cube-coach:bookmark:${puzzleId}`
-      const failure = mapErr('Could not access saved position')
-      if (cube !== null) {
-        return Effect.try({
-          try: () => {
-            localStorage.setItem(key, Arr.join(cube, ''))
-            return null
-          },
-          catch: failure,
-        })
+    Effect.map(CubeWebApi, (api) => ({ puzzleId, cloud, solve }) => {
+      if (!cloud) {
+        return localBookmark(puzzleId, solve)
       }
-      return Effect.try({ try: () => Array.from(localStorage.getItem(key) ?? ''), catch: failure }).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(CubeState)),
-        Effect.mapError(failure)
-      )
+      return solve === null ? api.loadGuidedSolve(puzzleId) : api.saveGuidedSolve(puzzleId, solve)
     })
   )
 }

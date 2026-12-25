@@ -20,6 +20,9 @@ import {
   generateScrambleFromSeed,
   incrementDrillRep,
   invertMove,
+  invertMoves,
+  GuidedSolve,
+  validGuidedSolve,
   isCubeSolved,
   LessonId,
   markLessonComplete,
@@ -187,8 +190,13 @@ const Message = UiSchema.TaggedEnum({
   LessonPlayTick: {},
   MarkLessonDone: { lessonId: LessonId },
   ApplyManualMove: { move: Move },
-  Bookmark: { save: Schema.Boolean },
-  BookmarkResult: { puzzleId: PuzzleId, cube: Schema.NullOr(CubeState), notice: Schema.String },
+  Bookmark: { save: Schema.Boolean, local: Schema.optionalKey(Schema.Boolean) },
+  BookmarkResult: {
+    puzzleId: PuzzleId,
+    syncCode: Schema.String,
+    solve: Schema.NullOr(GuidedSolve),
+    notice: Schema.String,
+  },
   ScrambleCoach: {},
   ResetCoachCube: {},
   CoachApplyNextMove: {},
@@ -430,7 +438,14 @@ export const App = Html.component({
     SelectPuzzle: ($, { puzzleId }) =>
       puzzleId === $.model.puzzleId ? $.model : $.evolve(practice(puzzleId, $.model.scrambleSeed)),
     SelectTab: ($, { tab }) =>
-      $.evolve({ tab, paintMode: false, lessonPlaying: false, timerRunning: false, turnAnim: null }),
+      $.evolve({
+        tab,
+        bookmarkNotice: '',
+        paintMode: false,
+        lessonPlaying: false,
+        timerRunning: false,
+        turnAnim: null,
+      }),
     CycleTheme: ($) => {
       const theme = { ...$.model.theme, preference: nextThemePreference($.model.theme.preference) }
       return $.evolve({ theme }).run(
@@ -549,47 +564,89 @@ export const App = Html.component({
       )
     },
 
-    Bookmark: ($, { save }) => {
-      const { puzzleId, coachCube } = $.model
-      return $.evolve({ bookmarkNotice: '' }).run(
-        SolveBookmark.make({ puzzleId, cube: save ? coachCube : null }).pipe(
+    Bookmark: ($, { save, local }) => {
+      const {
+        auth,
+        puzzleId,
+        coachCube,
+        coachHistory,
+        coachStep,
+        coachCursor,
+        paintMode,
+        paintCube,
+        paintPos,
+        rotX,
+        rotY,
+        showNet,
+      } = $.model
+      const cloud = auth.authenticated && local !== true
+      const destination = cloud ? 'your sync profile' : 'this device'
+      const solve = save
+        ? {
+            cube: coachCube,
+            history: coachHistory,
+            algorithm: coachStep.moves,
+            cursor: coachCursor,
+            painting: paintMode ? { stickers: paintCube, position: paintPos } : null,
+            rotX,
+            rotY,
+            showNet,
+          }
+        : null
+      const context = { puzzleId, syncCode: auth.syncCode }
+      return $.evolve({ bookmarkNotice: save ? 'Saving…' : 'Loading…' }).run(
+        SolveBookmark.make({ puzzleId, cloud, solve }).pipe(
           Command.match({
-            onSuccess: (cube) =>
+            onSuccess: (restored) =>
               Message.BookmarkResult({
-                puzzleId,
-                cube,
-                notice: save ? 'Saved on this device.' : 'Restored. Check your cube before the next turn.',
+                ...context,
+                solve: restored,
+                notice: save ? `Saved to ${destination}.` : `No saved solve for this size on ${destination}.`,
               }),
             onFailure: () =>
               Message.BookmarkResult({
-                puzzleId,
-                cube: null,
-                notice: save ? 'Could not save in this browser.' : 'No saved solve for this size on this device.',
+                ...context,
+                solve: null,
+                notice: `Could not ${save ? 'save to' : 'load from'} ${destination}. Please try again.`,
               }),
           })
         )
       )
     },
-    BookmarkResult: ($, { puzzleId, cube, notice }) => {
-      if (puzzleId !== $.model.puzzleId) {
+    BookmarkResult: ($, { puzzleId, syncCode, solve, notice }) => {
+      if (
+        puzzleId !== $.model.puzzleId ||
+        syncCode !== $.model.auth.syncCode ||
+        $.model.tab !== 'coach' ||
+        $.model.bookmarkNotice === ''
+      ) {
         return $.model
       }
-      if (cube === null) {
+      if (solve === null) {
         return $.evolve({ bookmarkNotice: notice })
       }
       const puzzle = puzzleFor($.model)
-      const normalized = puzzle.size === 5 && cube[12] === 'W' ? applyMove(cube, '3L2') : cube
-      if (!puzzle.validator.validate(normalized).valid) {
+      if (!validGuidedSolve({ puzzle, solve })) {
         return $.evolve({ bookmarkNotice: 'This saved position is invalid.' })
       }
+      const { cube, history, algorithm, cursor, painting, rotX, rotY, showNet } = solve
+      // Rebuild the explanation from the cube before the active algorithm began.
+      const start = applyMoves(cube, invertMoves(Arr.take(algorithm, cursor)))
+      const step = puzzle.coach.getStep(start)
       return $.evolve({
-        bookmarkNotice: notice,
+        bookmarkNotice: 'Restored. Check your cube before the next turn.',
         coachCube: cube,
-        coachHistory: [],
-        coachCursor: 0,
-        coachLastMove: null,
+        coachHistory: history,
+        coachLastMove: Option.getOrNull(Arr.last(history)),
+        coachCursor: cursor,
+        coachStep: algorithm.length === 0 ? step : { ...step, moves: algorithm },
+        paintMode: painting !== null,
+        paintCube: painting?.stickers ?? puzzle.blank,
+        paintPos: painting?.position ?? 0,
+        rotX,
+        rotY,
+        showNet,
         turnAnim: null,
-        coachStep: puzzle.coach.getStep(cube),
       })
     },
     ApplyManualMove: ($, { move }) => {
@@ -705,6 +762,7 @@ export const App = Html.component({
 
       const cam = paintCameraForSticker(order[0] ?? 0, cells)
       return $.evolve({
+        bookmarkNotice: '',
         tab: 'coach',
         paintMode: true,
         paintCube: puzzleFor($.model).blank,
@@ -714,7 +772,7 @@ export const App = Html.component({
         rotY: cam.rotY,
       })
     },
-    ClosePaintMode: ($) => $.evolve({ paintMode: false, rotX: -26, rotY: -36 }),
+    ClosePaintMode: ($) => $.evolve({ bookmarkNotice: '', paintMode: false, rotX: -26, rotY: -36 }),
     PaintSelectSticker: ($, { index }) => {
       const { order, cells } = puzzleFor($.model)
 
@@ -726,7 +784,7 @@ export const App = Html.component({
         () => $.model.paintPos
       )
       const cam = paintCameraForSticker(index, cells)
-      return $.evolve({ paintPos: pos, rotX: cam.rotX, rotY: cam.rotY })
+      return $.evolve({ bookmarkNotice: '', paintPos: pos, rotX: cam.rotX, rotY: cam.rotY })
     },
     PaintColorAtCursor: ($, { color }) => {
       const { order, cells } = puzzleFor($.model)
@@ -737,6 +795,7 @@ export const App = Html.component({
       const nextPos = nextUnpaintedPos(withAutoFill, $.model.paintPos, order)
       const cam = paintCameraForSticker(order[nextPos] ?? 0, cells)
       return $.evolve({
+        bookmarkNotice: '',
         paintCube: withAutoFill,
         paintPos: nextPos,
         rotX: cam.rotX,
@@ -755,6 +814,7 @@ export const App = Html.component({
       const nextPos = nextUnpaintedPos(withAutoFill, $.model.paintPos, order)
       const cam = paintCameraForSticker(order[nextPos] ?? 0, cells)
       return $.evolve({
+        bookmarkNotice: '',
         paintCube: withAutoFill,
         paintPos: nextPos,
         rotX: cam.rotX,
@@ -768,20 +828,21 @@ export const App = Html.component({
       const prevIdx = order[prevPos] ?? 0
       const updated = Arr.map($.model.paintCube, (c, i) => (i === prevIdx ? ('_' as const) : c))
       const cam = paintCameraForSticker(prevIdx, cells)
-      return $.evolve({
-        paintCube: updated,
-        paintPos: prevPos,
-        rotX: cam.rotX,
-        rotY: cam.rotY,
-      })
+      return $.evolve({ bookmarkNotice: '', paintCube: updated, paintPos: prevPos, rotX: cam.rotX, rotY: cam.rotY })
     },
     PaintResetBlank: ($) => {
       const { order, cells } = puzzleFor($.model)
 
       const cam = paintCameraForSticker(order[0] ?? 0, cells)
-      return $.evolve({ paintCube: puzzleFor($.model).blank, paintPos: 0, rotX: cam.rotX, rotY: cam.rotY })
+      return $.evolve({
+        bookmarkNotice: '',
+        paintCube: puzzleFor($.model).blank,
+        paintPos: 0,
+        rotX: cam.rotX,
+        rotY: cam.rotY,
+      })
     },
-    PaintLoadSolved: ($) => $.evolve({ paintCube: puzzleFor($.model).solved, paintPos: 0 }),
+    PaintLoadSolved: ($) => $.evolve({ bookmarkNotice: '', paintCube: puzzleFor($.model).solved, paintPos: 0 }),
     PaintApplyToCoach: ($) => {
       const full = toCubeState($.model.paintCube)
       if (Option.isNone(full)) {
@@ -1107,12 +1168,14 @@ export const App = Html.component({
     SyncSessionLoaded: ($, { auth, progress }) =>
       $.evolve({
         auth,
+        bookmarkNotice: '',
         progress: progress ?? $.model.progress,
         syncCodeInput: auth.authenticated ? auth.syncCode : $.model.syncCodeInput,
       }),
     SyncConnected: ($, { auth, progress }) =>
       $.evolve({
         auth,
+        bookmarkNotice: '',
         progress,
         syncBusy: false,
         syncError: '',
@@ -1122,6 +1185,7 @@ export const App = Html.component({
     SyncDisconnected: ($, { auth }) =>
       $.evolve({
         auth,
+        bookmarkNotice: '',
         syncBusy: false,
         syncError: '',
         syncPinInput: '',
@@ -1503,7 +1567,7 @@ export const App = Html.component({
               h.p
                 .class('muted')
                 .children(
-                  'Use the same sync code on another phone or laptop to pick up lessons, drill reps, and solve times.'
+                  'Use the same sync code on another phone or laptop to resume saved solves, lessons, drill reps, and solve times.'
                 )
             )
         : undefined,
@@ -1704,6 +1768,37 @@ export const App = Html.component({
           }),
 
           Match.when('coach', () => {
+            const bookmarks = h.div.class('row').children(
+              h.button
+                .class('btn')
+                .attr('type', 'button')
+                .prop('disabled', h.isRunning(SolveBookmark))
+                .on('click', () => Message.Bookmark({ save: true }))
+                .children('Save my place'),
+              h.button
+                .class('btn')
+                .attr('type', 'button')
+                .prop('disabled', h.isRunning(SolveBookmark))
+                .on('click', () => Message.Bookmark({ save: false }))
+                .children('Resume saved solve'),
+              model.auth.authenticated
+                ? h.button
+                    .class('btn')
+                    .attr('type', 'button')
+                    .prop('disabled', h.isRunning(SolveBookmark))
+                    .on('click', () => Message.Bookmark({ save: false, local: true }))
+                    .children('Load device save')
+                : undefined,
+              h.span
+                .class('muted')
+                .attr('role', 'status')
+                .children(
+                  model.bookmarkNotice ||
+                    (model.auth.authenticated
+                      ? `One ${size} save on your sync profile.`
+                      : 'Saves on this device. Connect a sync profile to save across devices.')
+                )
+            )
             if (model.paintMode) {
               const targetIdx = order[model.paintPos] ?? 0
               const faceInfo = paintCameraForSticker(targetIdx, cells)
@@ -1766,6 +1861,7 @@ export const App = Html.component({
                         })
                       )
                   : undefined,
+                bookmarks,
                 h.div.class('paint-palette').children(
                   ...Arr.map(ALL_COLORS, (color) => {
                     const count = counts[color]
@@ -1866,21 +1962,7 @@ export const App = Html.component({
                       .children('Reset Solved')
                   )
                 ),
-              puzzle.size >= 4
-                ? h.div.class('row').children(
-                    h.button
-                      .class('btn')
-                      .attr('type', 'button')
-                      .on('click', () => Message.Bookmark({ save: true }))
-                      .children('Save my place'),
-                    h.button
-                      .class('btn')
-                      .attr('type', 'button')
-                      .on('click', () => Message.Bookmark({ save: false }))
-                      .children('Resume saved solve'),
-                    h.span.class('muted').children(model.bookmarkNotice)
-                  )
-                : undefined,
+              bookmarks,
               h.div
                 .class('coach-teach-grid')
                 .children(
