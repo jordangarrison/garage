@@ -1,4 +1,5 @@
 import './index.css'
+import './mobile.css'
 import { BrowserHost } from '@effect/ui/html'
 import { initialBrowserTheme } from '@garage/theme'
 import * as DateTime from 'effect/DateTime'

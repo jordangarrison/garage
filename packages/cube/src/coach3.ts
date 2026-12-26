@@ -143,14 +143,34 @@ export const lessons3 = Arr.map(stages, (stage, i) => ({
   moves: stage.moves,
   demoStart: applyMoves(solved3, invertMoves(stage.moves)),
 }))
-export const drills3 = Arr.map(stages, (stage) => ({
-  id: stage.id,
-  name: stage.name,
-  category: stage.label,
-  description: stage.rule,
-  moves: stage.moves,
-  targetReps: 5,
-}))
+export const drills3 = [
+  ...Arr.map(stages, (stage) => ({
+    id: stage.id,
+    name: stage.name,
+    category: stage.label,
+    description: stage.rule,
+    moves: stage.moves,
+    targetReps: 5,
+  })),
+  {
+    id: 'left-middle',
+    name: 'Left edge insert',
+    category: 'Middle edges',
+    description:
+      'Find the edge above the front center. Its second color belongs on the left. Turn the top away from that slot, insert the edge and restore the white corner.',
+    moves: leftInsert,
+    targetReps: 5,
+  },
+  {
+    id: 'reverse-cycle',
+    name: 'Reverse edge cycle',
+    category: 'Position edges',
+    description:
+      'Find the single matching edge. Compare the other three side colors with their destinations. This cycle travels in the opposite direction to the edge cycle lesson.',
+    moves: invertMoves(cycleEdges),
+    targetReps: 5,
+  },
+] as const
 
 const placed = (state: CubeState, stage: Stage, piece: Piece) =>
   stage.id === 'yellow-cross' || stage.id === 'yellow-top' ? state[piece[0] ?? 0] === 'Y' : matches(state, piece)

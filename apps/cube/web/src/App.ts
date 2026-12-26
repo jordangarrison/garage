@@ -2,6 +2,10 @@ import { Command, Subscription, UiSchema } from '@effect/ui'
 import { Html, HtmlSubscription } from '@effect/ui/html'
 import {
   ALL_COLORS,
+  practiceForLesson,
+  practiceCase,
+  traceSequence,
+  stickerLocation,
   ao5Ms,
   appendSolve,
   applyMove,
@@ -77,6 +81,7 @@ import {
 } from './api.js'
 import { ScanCube } from './camera.js'
 import { renderCube3D } from './components/Cube3D.js'
+import { renderGuide } from './components/SequenceGuide.js'
 
 const AppTab = Schema.Literals(['learn', 'coach', 'drills', 'timer'])
 
@@ -215,6 +220,12 @@ const Message = UiSchema.TaggedEnum({
   PaintLoadSolved: {},
   PaintApplyToCoach: {},
   SelectDrill: { drillId: DrillId },
+  ChangeCase: {},
+  ToggleRecall: {},
+  TogglePrediction: {},
+  GuessFace: { face: Schema.Int },
+  ConfirmStep: {},
+  CorrectPosition: {},
   DrillInputMove: { move: Move },
   DrillStepNext: {},
   DrillStepBack: {},
@@ -272,6 +283,11 @@ const Model = Schema.Struct({
   scrambleSeed: Schema.Finite,
   drillId: DrillId,
   drillCube: CubeState,
+  variant: Schema.Int,
+  recall: Schema.Boolean,
+  predict: Schema.Boolean,
+  guess: Schema.Int,
+  checkpoint: Schema.NullOr(CoachStep),
   drillCursor: Schema.Finite,
   drillHalfPending: Schema.Boolean,
   drillLastMove: Schema.NullOr(Move),
@@ -318,11 +334,31 @@ const findLesson = (model: Model): Lesson =>
     () => FALLBACK_LESSON
   )
 
-const findDrill = (model: Model): AlgorithmDrill =>
+const baseDrill = (model: Model): AlgorithmDrill =>
   Option.getOrElse(
     Arr.findFirst(puzzleFor(model).curriculum.drills, (drill) => drill.id === model.drillId),
     () => FALLBACK_DRILL
   )
+
+const findDrill = (model: Model) => {
+  const drill = baseDrill(model)
+  return { ...drill, ...practiceCase({ size: puzzleFor(model).size, variant: model.variant, moves: drill.moves }) }
+}
+const startDrill = (model: Model, id: DrillId, variant = 0) => {
+  const drill = findDrill({ ...model, drillId: id, variant })
+  return {
+    drillId: id,
+    variant,
+    drillCube: drill.start,
+    drillCursor: 0,
+    drillHalfPending: false,
+    drillLastMove: null,
+    drillMistake: '',
+    drillJustCompleted: false,
+    turnAnim: null,
+    guess: -1,
+  }
+}
 
 const preventDragScroll = (event: TouchEvent) => {
   if (event.cancelable) {
@@ -385,7 +421,12 @@ const practice = (puzzleId: PuzzleId, seed: number) => {
     paintPos: 0,
     scrambleSeed: seed + 1,
     drillId: puzzle.curriculum.drills[0]?.id ?? 'right-trigger',
-    drillCube: puzzle.solved,
+    variant: 0,
+    recall: false,
+    predict: false,
+    guess: -1,
+    checkpoint: null,
+    drillCube: practiceCase({ size: puzzle.size, moves: puzzle.curriculum.drills[0]?.moves ?? [], variant: 0 }).start,
     drillCursor: 0,
     drillHalfPending: false,
     drillLastMove: null,
@@ -443,6 +484,7 @@ export const App = Html.component({
     SelectTab: ($, { tab }) =>
       $.evolve({
         tab,
+        guess: -1,
         bookmarkNotice: '',
         paintMode: false,
         lessonPlaying: false,
@@ -495,7 +537,8 @@ export const App = Html.component({
       $.model.turnAnim !== null && $.model.turnAnim.seq === seq ? $.evolve({ turnAnim: null }) : $.model,
     ToggleNet: ($) => $.evolve({ showNet: !$.model.showNet }),
 
-    SelectLesson: ($, { lessonId }) => $.evolve({ lessonId, lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
+    SelectLesson: ($, { lessonId }) =>
+      $.evolve({ lessonId, guess: -1, lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
     LessonStepForward: ($) => {
       const lesson = findLesson($.model)
       const move = lesson.moves[$.model.lessonCursor]
@@ -527,7 +570,7 @@ export const App = Html.component({
         turnAnim: undone !== undefined ? { move: invertMove(undone), beforeCube, seq } : null,
       })
     },
-    LessonReset: ($) => $.evolve({ lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
+    LessonReset: ($) => $.evolve({ guess: -1, lessonCursor: 0, lessonPlaying: false, turnAnim: null }),
     LessonTogglePlay: ($) => {
       const lesson = findLesson($.model)
       const restart = $.model.lessonCursor >= lesson.moves.length
@@ -638,6 +681,8 @@ export const App = Html.component({
       const step = puzzle.coach.getStep(start)
       return $.evolve({
         bookmarkNotice: 'Restored. Check your cube before the next turn.',
+        checkpoint: null,
+        guess: -1,
         coachCube: cube,
         coachHistory: history,
         coachLastMove: Option.getOrNull(Arr.last(history)),
@@ -657,6 +702,8 @@ export const App = Html.component({
       const seq = $.model.turnSeq + 1
       return $.evolve({
         bookmarkNotice: '',
+        checkpoint: null,
+        guess: -1,
         coachCube: nextCube,
         coachLastMove: move,
         coachHistory: [...$.model.coachHistory, move],
@@ -672,6 +719,8 @@ export const App = Html.component({
       const nextCube = applyMoves(puzzleFor($.model).solved, moves)
       return $.evolve({
         bookmarkNotice: '',
+        checkpoint: null,
+        guess: -1,
         coachCube: nextCube,
         coachLastMove: null,
         coachHistory: [],
@@ -684,6 +733,8 @@ export const App = Html.component({
     ResetCoachCube: ($) =>
       $.evolve({
         bookmarkNotice: '',
+        checkpoint: null,
+        guess: -1,
         coachCube: puzzleFor($.model).solved,
         coachLastMove: null,
         coachHistory: [],
@@ -703,6 +754,8 @@ export const App = Html.component({
       const seq = $.model.turnSeq + 1
       return $.evolve({
         bookmarkNotice: '',
+        checkpoint: finishedStep ? step : null,
+        guess: finishedStep ? -1 : $.model.guess,
         coachCube: nextCube,
         coachLastMove: move,
         coachHistory: [...$.model.coachHistory, move],
@@ -724,6 +777,8 @@ export const App = Html.component({
       if ($.model.coachCursor > 0) {
         return $.evolve({
           bookmarkNotice: '',
+          checkpoint: null,
+          guess: -1,
           coachCube: nextCube,
           coachLastMove: inv,
           coachHistory: nextHistory,
@@ -734,6 +789,8 @@ export const App = Html.component({
       }
       return $.evolve({
         bookmarkNotice: '',
+        checkpoint: null,
+        guess: -1,
         coachCube: nextCube,
         coachLastMove: inv,
         coachHistory: nextHistory,
@@ -752,6 +809,8 @@ export const App = Html.component({
       const last = Option.getOrNull(Arr.last(remaining))
       return $.evolve({
         bookmarkNotice: '',
+        checkpoint: $.model.coachStep,
+        guess: -1,
         coachCube: nextCube,
         coachLastMove: last,
         coachHistory: [...$.model.coachHistory, ...remaining],
@@ -891,6 +950,8 @@ export const App = Html.component({
       }
       return $.evolve({
         bookmarkNotice: '',
+        checkpoint: null,
+        guess: -1,
         coachCube: full.value,
         coachLastMove: null,
         coachHistory: [],
@@ -903,38 +964,45 @@ export const App = Html.component({
       })
     },
 
+    ConfirmStep: ($) => $.evolve({ checkpoint: null }),
+    CorrectPosition: ($) => {
+      const puzzle = puzzleFor($.model)
+      const cam = paintCameraForSticker(puzzle.order[0] ?? 0, puzzle.cells)
+      return $.evolve({
+        paintMode: true,
+        paintCube: $.model.coachCube,
+        paintPos: 0,
+        showNet: true,
+        bookmarkNotice: 'Compare the expected stickers with your cube. Tap a sticker to correct it.',
+        rotX: cam.rotX,
+        rotY: cam.rotY,
+        turnAnim: null,
+      })
+    },
+    TogglePrediction: ($) => $.evolve({ predict: !$.model.predict, guess: -1, lessonPlaying: false }),
+    GuessFace: ($, { face }) => $.evolve({ guess: face }),
+    ToggleRecall: ($) => $.evolve({ recall: !$.model.recall, drillMistake: '' }),
+    ChangeCase: ($) => $.evolve(startDrill($.model, $.model.drillId, ($.model.variant + 1) % 4)),
     SelectDrill: ($, { drillId }) =>
-      $.evolve({
-        drillId,
-        drillCube: puzzleFor($.model).solved,
-        drillCursor: 0,
-        drillHalfPending: false,
-        drillLastMove: null,
-        drillMistake: '',
-        drillJustCompleted: false,
-        turnAnim: null,
-      }),
-    ResetDrill: ($) =>
-      $.evolve({
-        drillCube: puzzleFor($.model).solved,
-        drillCursor: 0,
-        drillHalfPending: false,
-        drillLastMove: null,
-        drillMistake: '',
-        drillJustCompleted: false,
-        turnAnim: null,
-      }),
+      $.evolve({ ...startDrill($.model, drillId), tab: 'drills', lessonPlaying: false, paintMode: false }),
+    ResetDrill: ($) => $.evolve(startDrill($.model, $.model.drillId, $.model.variant)),
     DrillStepNext: ($) => {
+      if ($.model.recall) {
+        return $.evolve({
+          drillMistake: 'Use the move buttons or letter keys from memory. Show the sequence for a hint.',
+        })
+      }
       const drill = findDrill($.model)
       const expected = drill.moves[$.model.drillCursor]
       if (expected === undefined) {
         return $.model
       }
-      const move = $.model.drillHalfPending ? moveFace(expected) : expected
-      const nextCube = applyMove($.model.drillCube, move)
+      const move = $.model.drillHalfPending ? ($.model.drillLastMove ?? moveFace(expected)) : expected
+      const beforeCube = $.model.drillJustCompleted ? drill.start : $.model.drillCube
+      const nextCube = applyMove(beforeCube, move)
       const nextCursor = $.model.drillCursor + 1
       const seq = $.model.turnSeq + 1
-      const turnAnim = { move, beforeCube: $.model.drillCube, seq }
+      const turnAnim = { move, beforeCube, seq }
       if (nextCursor < drill.moves.length) {
         return $.evolve({
           drillCube: nextCube,
@@ -959,6 +1027,7 @@ export const App = Html.component({
         drillLastMove: move,
         drillMistake: '',
         drillJustCompleted: true,
+        guess: -1,
         turnSeq: seq,
         turnAnim,
         progress: { ...$.model.progress, [$.model.puzzleId]: nextProgress },
@@ -979,7 +1048,7 @@ export const App = Html.component({
         if (expected === undefined) {
           return $.model
         }
-        const inv = invertMove(moveFace(expected))
+        const inv = invertMove($.model.drillLastMove ?? moveFace(expected))
         const seq = $.model.turnSeq + 1
         return $.evolve({
           drillCube: applyMove($.model.drillCube, inv),
@@ -1025,7 +1094,8 @@ export const App = Html.component({
         moveDirection(move) !== 'double'
 
       if (isQuarterOnExpectedFace && !$.model.drillHalfPending) {
-        const nextCube = applyMove($.model.drillCube, move)
+        const beforeCube = $.model.drillJustCompleted ? drill.start : $.model.drillCube
+        const nextCube = applyMove(beforeCube, move)
         const seq = $.model.turnSeq + 1
         return $.evolve({
           drillCube: nextCube,
@@ -1034,24 +1104,28 @@ export const App = Html.component({
           drillMistake: '',
           drillJustCompleted: false,
           turnSeq: seq,
-          turnAnim: { move, beforeCube: $.model.drillCube, seq },
+          turnAnim: { move, beforeCube, seq },
         })
       }
 
-      const matches = expected === move || (isQuarterOnExpectedFace && $.model.drillHalfPending)
+      const matches = $.model.drillHalfPending
+        ? isQuarterOnExpectedFace && move === $.model.drillLastMove
+        : expected === move
       if (!matches) {
         return $.evolve({
-          drillMistake: $.model.drillHalfPending
-            ? `Press ${moveFace(expected)} one more time to finish ${expected}`
-            : `Expected ${expected}, got ${move}`,
-          drillJustCompleted: false,
+          drillMistake: $.model.recall
+            ? 'Try another turn or show the sequence.'
+            : $.model.drillHalfPending
+              ? `Press ${$.model.drillLastMove} one more time to finish ${expected}`
+              : `Expected ${expected}, got ${move}`,
         })
       }
 
-      const nextCube = applyMove($.model.drillCube, move)
+      const beforeCube = $.model.drillJustCompleted ? drill.start : $.model.drillCube
+      const nextCube = applyMove(beforeCube, move)
       const nextCursor = $.model.drillCursor + 1
       const seq = $.model.turnSeq + 1
-      const turnAnim = { move, beforeCube: $.model.drillCube, seq }
+      const turnAnim = { move, beforeCube, seq }
       if (nextCursor < drill.moves.length) {
         return $.evolve({
           drillCube: nextCube,
@@ -1076,6 +1150,7 @@ export const App = Html.component({
         drillLastMove: move,
         drillMistake: '',
         drillJustCompleted: true,
+        guess: -1,
         turnSeq: seq,
         turnAnim,
         progress: { ...$.model.progress, [$.model.puzzleId]: nextProgress },
@@ -1154,7 +1229,7 @@ export const App = Html.component({
       )
       const next = lessons[(idx + delta + lessons.length) % lessons.length]
       return next !== undefined
-        ? $.evolve({ lessonId: next.id, lessonCursor: 0, lessonPlaying: false, turnAnim: null })
+        ? $.evolve({ lessonId: next.id, guess: -1, lessonCursor: 0, lessonPlaying: false, turnAnim: null })
         : $.model
     },
     StepDrillBy: ($, { delta }) => {
@@ -1164,18 +1239,7 @@ export const App = Html.component({
         () => 0
       )
       const next = drills[(idx + delta + drills.length) % drills.length]
-      return next !== undefined
-        ? $.evolve({
-            drillId: next.id,
-            drillCube: puzzleFor($.model).solved,
-            drillCursor: 0,
-            drillHalfPending: false,
-            drillLastMove: null,
-            drillMistake: '',
-            drillJustCompleted: false,
-            turnAnim: null,
-          })
-        : $.model
+      return next === undefined ? $.model : $.evolve(startDrill($.model, next.id))
     },
     ChangeSyncCode: ($, { value }) => $.evolve({ syncCodeInput: value, syncError: '' }),
     ChangeSyncPin: ($, { value }) => $.evolve({ syncPinInput: value, syncError: '' }),
@@ -1366,18 +1430,15 @@ export const App = Html.component({
     const activeLesson = findLesson(model)
     const activeDrill = findDrill(model)
 
+    const lessonCube =
+      model.tab === 'learn'
+        ? applyMoves(activeLesson.demoStart, Arr.take(activeLesson.moves, model.lessonCursor))
+        : activeLesson.demoStart
     const visual = Match.value(model.tab).pipe(
-      Match.when('learn', () => {
-        const applied = Arr.take(activeLesson.moves, model.lessonCursor)
-        const nextOrCurrent =
-          model.lessonCursor > 0
-            ? Option.fromNullishOr(activeLesson.moves[model.lessonCursor - 1])
-            : Arr.head(activeLesson.moves)
-        return {
-          cube: applyMoves(activeLesson.demoStart, applied),
-          activeMove: nextOrCurrent,
-        }
-      }),
+      Match.when('learn', () => ({
+        cube: lessonCube,
+        activeMove: Option.fromNullishOr(activeLesson.moves[model.lessonCursor]),
+      })),
       Match.when('coach', () => {
         if (model.paintMode) {
           return {
@@ -1388,12 +1449,15 @@ export const App = Html.component({
         const nextMove = Option.fromNullishOr(model.coachStep.moves[model.coachCursor])
         return {
           cube: model.coachCube,
-          activeMove: Option.isSome(nextMove) ? nextMove : Option.fromNullishOr(model.coachLastMove),
+          activeMove: nextMove,
         }
       }),
       Match.when('drills', () => ({
         cube: model.drillCube,
-        activeMove: Option.fromNullishOr(activeDrill.moves[model.drillCursor]),
+        activeMove:
+          model.recall || model.drillJustCompleted
+            ? Option.none<Move>()
+            : Option.fromNullishOr(activeDrill.moves[model.drillCursor]),
       })),
       Match.when('timer', () => ({
         cube: applyMoves(puzzle.solved, model.timerScramble),
@@ -1403,6 +1467,60 @@ export const App = Html.component({
     )
 
     const { coachStep } = model
+    const last =
+      model.tab === 'coach' && model.checkpoint !== null && !model.paintMode
+        ? traceSequence({
+            cube: model.coachCube,
+            moves: model.checkpoint.moves,
+            cursor: model.checkpoint.moves.length,
+            topic: model.checkpoint.stage,
+            highlights: model.checkpoint.highlightIndices,
+          })
+        : undefined
+    const sequence =
+      model.tab === 'learn'
+        ? {
+            cube: lessonCube,
+            moves: activeLesson.moves,
+            cursor: model.lessonCursor,
+            topic: activeLesson.id,
+            setup: false,
+          }
+        : model.tab === 'coach' && !model.paintMode
+          ? {
+              cube: model.coachCube,
+              moves: coachStep.moves,
+              cursor: model.coachCursor,
+              topic: coachStep.stage,
+              setup: model.coachCursor < coachStep.setupMoveCount,
+              highlights: coachStep.highlightIndices,
+            }
+          : model.tab === 'drills' && !model.drillHalfPending
+            ? {
+                cube: model.drillCube,
+                moves: activeDrill.moves,
+                cursor: model.drillJustCompleted ? activeDrill.moves.length : model.drillCursor,
+                topic: activeDrill.id,
+                setup: model.variant !== 0 && model.drillCursor === 0,
+              }
+            : undefined
+    const trace = sequence === undefined || sequence.moves.length === 0 ? undefined : traceSequence(sequence)
+    const guide =
+      trace === undefined || sequence === undefined
+        ? undefined
+        : renderGuide({
+            h,
+            trace,
+            cube: sequence.cube,
+            remaining: Arr.drop(sequence.moves, sequence.cursor),
+            setup: sequence.setup,
+            predict: model.predict,
+            guess: model.guess,
+            onGuess: (face) => Message.GuessFace({ face }),
+            onToggle: () => Message.TogglePrediction(),
+            recall: model.tab === 'drills' && model.recall,
+          })
+    const workspace = h.main.class('workspace').attr('data-mode', model.paintMode ? 'paint' : model.tab)
     const lessonCompleted = Arr.contains(progress.completedLessons, activeLesson.id)
 
     return h.div.class('cube-shell').children(
@@ -1609,7 +1727,7 @@ export const App = Html.component({
             )
         : undefined,
 
-      h.main.class('workspace').children(
+      workspace.children(
         h.section.class('card stage-card').children(
           renderCube3D({
             h,
@@ -1621,7 +1739,12 @@ export const App = Html.component({
             turnAnim: model.paintMode ? Option.none() : Option.fromNullishOr(model.turnAnim),
             showNet: model.showNet,
             highlightStickers:
-              model.tab === 'coach' && !model.paintMode && model.coachCursor === 0 ? coachStep.highlightIndices : [],
+              trace === undefined
+                ? []
+                : [
+                    trace.current,
+                    ...(model.tab === 'coach' && model.coachCursor === 0 ? coachStep.highlightIndices : []),
+                  ],
             selectedSticker:
               model.tab === 'coach' && model.paintMode ? Option.some(order[model.paintPos] ?? 0) : Option.none(),
             onSelectSticker:
@@ -1671,7 +1794,18 @@ export const App = Html.component({
               .children(model.showNet ? 'Hide 2D Net' : '2D Net')
           ),
           Option.match(visual.activeMove, {
-            onNone: () => h.p.class('muted').children('Use camera presets to peek at the bottom White layer anytime.'),
+            onNone: () =>
+              h.p
+                .class('muted')
+                .children(
+                  model.tab === 'drills' && model.recall
+                    ? 'Recall the sequence. Tap a move below.'
+                    : model.tab === 'learn' || model.tab === 'drills'
+                      ? 'Sequence complete. Check your cube against the finish.'
+                      : model.tab === 'coach' && !model.paintMode
+                        ? 'Check all six faces against your cube.'
+                        : 'Use camera presets to peek at the bottom White layer anytime.'
+                ),
             onSome: (move) => h.p.class('muted').children(describeMove(move).hint),
           })
         ),
@@ -1708,6 +1842,12 @@ export const App = Html.component({
               h.h2.class('section-title').children(activeLesson.title),
               h.p.class('muted').children(activeLesson.goal),
               h.div.class('callout').children(activeLesson.keyRule),
+              guide,
+              h.button
+                .class('btn')
+                .attr('type', 'button')
+                .on('click', () => Message.SelectDrill({ drillId: practiceForLesson(activeLesson.id) }))
+                .children('Practice this skill'),
               activeLesson.id === 'notation' || activeLesson.id === 'white-cross' || activeLesson.id === 'parity'
                 ? h.div
                     .class('cheat-grid')
@@ -1758,7 +1898,7 @@ export const App = Html.component({
                   })
                 )
               ),
-              h.div.class('row').children(
+              h.div.class('row lesson-controls').children(
                 h.button
                   .class('btn')
                   .attr('type', 'button')
@@ -1987,7 +2127,7 @@ export const App = Html.component({
                 .style({ justifyContent: 'space-between' })
                 .children(
                   h.h2.class('section-title').children(coachStep.title),
-                  h.div.class('row').children(
+                  h.div.class('row coach-actions').children(
                     scanButton,
                     h.button
                       .class('btn')
@@ -2007,6 +2147,27 @@ export const App = Html.component({
                   )
                 ),
               bookmarks,
+              model.checkpoint !== null && last !== undefined
+                ? h.div.class('callout').children(
+                    h.strong.children(`Check your cube · ${model.checkpoint.algorithmName}`),
+                    h.p.children(
+                      `Look for ${COLOR_NAMES[last.color]} on ${stickerLocation({ index: last.destination, size: puzzle.size }).label}. ${last.checkpoint}`
+                    ),
+                    h.div.class('row').children(
+                      h.button
+                        .class('btn')
+                        .attr('type', 'button')
+                        .on('click', () => Message.ConfirmStep())
+                        .children('Mine matches'),
+                      h.button
+                        .class('btn')
+                        .attr('type', 'button')
+                        .on('click', () => Message.CorrectPosition())
+                        .children('Mine looks different')
+                    )
+                  )
+                : undefined,
+              guide,
               h.div
                 .class('coach-teach-grid')
                 .children(
@@ -2016,7 +2177,7 @@ export const App = Html.component({
                       h.div
                         .class('coach-card-head')
                         .children(
-                          h.span.class('coach-kicker').children('What I see on your cube'),
+                          h.span.class('coach-kicker').children('What to look for'),
                           h.span
                             .class('row')
                             .children(
@@ -2066,7 +2227,7 @@ export const App = Html.component({
                     )
                   )
                 : undefined,
-              h.div.class('row').children(
+              h.div.class('row turn-controls').children(
                 h.button
                   .class('btn')
                   .attr('type', 'button')
@@ -2144,23 +2305,61 @@ export const App = Html.component({
                     .children('Reset Cube')
                 ),
               h.p.class('muted').children(activeDrill.description),
-              h.div.class('seq-row').children(
-                ...Arr.map(activeDrill.moves, (move, index) => {
-                  const cls =
-                    index < model.drillCursor
-                      ? 'seq-pill seq-pill--done'
-                      : index === model.drillCursor
-                        ? 'seq-pill seq-pill--current'
-                        : 'seq-pill'
-                  return h.span.class(cls).children(move)
-                })
+              !model.recall && model.drillCursor === 0 && !model.drillHalfPending
+                ? h.p
+                    .class('muted')
+                    .children(
+                      'To set up a real cube, start solved and turn ',
+                      h.strong.children(formatMoves(invertMoves(activeDrill.moves))),
+                      '.'
+                    )
+                : undefined,
+              h.div.class('row').children(
+                h.strong.children(`Case ${model.variant + 1} of 4`),
+                h.button
+                  .class('btn')
+                  .attr('type', 'button')
+                  .on('click', () => Message.ChangeCase())
+                  .children('Next case'),
+                h.button
+                  .class('btn')
+                  .attr('type', 'button')
+                  .on('click', () => Message.ToggleRecall())
+                  .children(model.recall ? 'Show sequence' : 'Try from memory')
               ),
+              model.variant !== 0
+                ? h.p
+                    .class('muted')
+                    .children('One setup turn brings the pattern back to the starting position for this drill.')
+                : undefined,
+              model.drillHalfPending
+                ? h.p
+                    .class('callout')
+                    .children('Complete the half turn with another quarter turn in the same direction.')
+                : guide,
+              model.recall
+                ? h.p
+                    .class('muted')
+                    .children(
+                      `From memory · ${model.drillJustCompleted ? activeDrill.moves.length : model.drillCursor} of ${activeDrill.moves.length} turns`
+                    )
+                : h.div.class('seq-row').children(
+                    ...Arr.map(activeDrill.moves, (move, index) => {
+                      const cls =
+                        model.drillJustCompleted || index < model.drillCursor
+                          ? 'seq-pill seq-pill--done'
+                          : index === model.drillCursor
+                            ? 'seq-pill seq-pill--current'
+                            : 'seq-pill'
+                      return h.span.class(cls).children(move)
+                    })
+                  ),
               model.drillMistake !== '' ? h.p.class('error-text').children(model.drillMistake) : undefined,
               model.drillJustCompleted
                 ? h.div
                     .class('callout')
                     .style({ borderLeftColor: 'var(--ok)' })
-                    .children('Clean rep! Keep going to build muscle memory.')
+                    .children('Sequence complete. Compare the finish, then repeat or try the next case.')
                 : undefined,
               h.div.class('move-pad').children(
                 ...Arr.map(movePad, (move) =>

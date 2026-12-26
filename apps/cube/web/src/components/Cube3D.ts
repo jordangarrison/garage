@@ -152,7 +152,7 @@ const renderCubie = <Msg>({
             isTarget
               ? `sticker sticker--${color} sticker--target`
               : isCue
-                ? `sticker sticker--${color} sticker--cue`
+                ? `sticker sticker--${color} sticker--cue${highlightStickers[0] === stickerIdx ? ' sticker--tracked' : ''}`
                 : Option.isSome(onSelectSticker)
                   ? `sticker sticker--${color} sticker--clickable`
                   : `sticker sticker--${color}`
@@ -316,7 +316,7 @@ export const renderCube3D = <Msg>({
                     isTarget
                       ? `net-sticker sticker--${color} sticker--target`
                       : isCue
-                        ? `net-sticker sticker--${color} sticker--cue`
+                        ? `net-sticker sticker--${color} sticker--cue${highlightStickers[0] === idx ? ' sticker--tracked' : ''}`
                         : `net-sticker sticker--${color}`
                   )
                   return Option.match(onSelectSticker, {
