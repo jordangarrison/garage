@@ -10,6 +10,7 @@ import * as RpcSerialization from 'effect/rpc/RpcSerialization'
 
 import { CubeCommandsLayer, CubeWebApi } from './api.js'
 import { App } from './App.js'
+import { ScanCube } from './camera.js'
 
 const initialProps = Effect.gen(function* () {
   const now = yield* DateTime.now
@@ -31,7 +32,9 @@ const mountRoot = Effect.gen(function* () {
     yield* Effect.logError('Cube Coach root container #app not found')
     return
   }
-  return yield* Layer.launch(BrowserHost.mount(App, initialProps, container).pipe(Layer.provide(runtime)))
+  return yield* Layer.launch(
+    BrowserHost.mount(App, initialProps, container).pipe(Layer.provide([runtime, ScanCube.layer]))
+  )
 })
 
 // oxlint-disable-next-line enfect/effect-run-in-body -- Browser entry point owns the runtime.

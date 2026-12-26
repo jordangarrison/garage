@@ -10,6 +10,7 @@ import { describe } from 'vitest'
 
 import { SolveBookmark, LoadSyncSession, SyncCompleteLesson } from '../src/api.js'
 import { App } from '../src/App.js'
+import { ScanCube } from '../src/camera.js'
 
 describe('CubeCoachApp UI', () => {
   it.effect('renders the 3D cube, steps through lessons, switches to Guided Solve, and matches a real cube', () =>
@@ -322,5 +323,27 @@ it.effect('resumes incomplete sticker entry at the next sticker on another devic
     assert.equal(next.painting?.position, 2)
     assert.equal(next.painting?.stickers[0], 'G')
     assert.equal(next.painting?.stickers[1], 'B')
+  })
+)
+
+it.effect('keeps a guided solve until a valid scan is confirmed', () =>
+  Effect.gen(function* () {
+    const { scene, click, save } = yield* connectedCoach(19)
+    const before = yield* save()
+    click('Scan My Cube')
+    scene.resolve(ScanCube, null)
+    const afterCancel = yield* save()
+    assert.deepEqual(afterCancel, before)
+    click('Scan My Cube')
+    scene.resolve(ScanCube, solvedCube(5))
+    click('Cancel')
+    const afterReview = yield* save()
+    assert.deepEqual(afterReview.cube, before.cube)
+    click('Scan My Cube')
+    scene.resolve(ScanCube, solvedCube(5))
+    click('Solve My Cube →')
+    const confirmed = yield* save()
+    assert.deepEqual(confirmed.cube, solvedCube(5))
+    assert.deepEqual(confirmed.history, [])
   })
 )

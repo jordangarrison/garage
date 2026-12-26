@@ -39,6 +39,21 @@
   </head>
   <body>
     <div id="app"></div>
+    <dialog id="scan" aria-labelledby="scan-title">
+      <div class="row"><strong id="scan-title">Scan my cube</strong><button class="btn" id="scan-close">Cancel</button></div>
+      <p id="scan-hint"></p>
+      <div id="scan-frame">
+        <video id="scan-video" muted playsinline autoplay></video>
+        <div id="scan-grid"></div>
+      </div>
+      <p id="scan-status" role="status"></p>
+      <div class="row">
+        <button class="btn btn--primary" id="scan-next" disabled>Scan face</button>
+        <button class="btn" id="scan-skip">Fill face later</button>
+        <button class="btn" id="scan-retry" hidden>Retake</button>
+      </div>
+      <p class="muted">Fit one face inside the square. Rotate the whole cube between scans without twisting any layers. Video stays on this device.</p>
+    </dialog>
     <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>
