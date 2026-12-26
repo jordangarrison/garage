@@ -20,3 +20,15 @@ with Durable Objects via Alchemy.
 - **`@garage/cube-app`** (`apps/cube`): Alchemy stack (`alchemy.run.ts`)
   targeting `cube.jordangarrison.dev` in `prod` and `*.workers.dev` in
   non-prod stages, plus `wrangler.jsonc` for local Worker development.
+
+## Learning on a physical cube
+
+Learn, Guided Solve and Drills share a sticker guide for 2×2 through 5×5.
+The dot marks the same sticker on the cube, the net and the two diagrams.
+Predict first hides the destination until the learner chooses a face.
+A checkpoint compares an expected position with a learner's observations.
+Selecting Mine looks different opens the expected stickers in the editor.
+Only accepting a validated edit replaces the guided position.
+
+On phones the cube and current instruction stay together while the lesson
+scrolls. The scanner and sticker editor also support landscape orientation.

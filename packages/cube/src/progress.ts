@@ -29,6 +29,8 @@ export const DrillCounts = Schema.Struct({
   parity: Schema.optionalKey(Schema.Finite),
   'white-cross': Schema.optionalKey(Schema.Finite),
   'white-corners': Schema.optionalKey(Schema.Finite),
+  'left-middle': Schema.optionalKey(Schema.Finite),
+  'reverse-cycle': Schema.optionalKey(Schema.Finite),
   'middle-edges': Schema.optionalKey(Schema.Finite),
   'yellow-cross': Schema.optionalKey(Schema.Finite),
   'yellow-top': Schema.optionalKey(Schema.Finite),

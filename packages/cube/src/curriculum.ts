@@ -17,6 +17,8 @@ export type LessonId = typeof LessonId.Type
 export const DrillId = Schema.Literals([
   ...REDUCTION_STAGES,
   ...STAGES_3X3,
+  'left-middle',
+  'reverse-cycle',
   'right-trigger',
   'left-trigger',
   'sune',
@@ -128,6 +130,15 @@ export const DRILLS: ReadonlyArray<AlgorithmDrill> = [
     category: 'Step 3',
     description: 'Swaps the two top-right corners to finish the 2x2.',
     moves: T_PERM_MOVES,
+    targetReps: 5,
+  },
+  {
+    id: 'white-corners',
+    name: 'White corner insert',
+    category: 'Step 1',
+    description:
+      'Find the white corner above its slot. Lift the right side, turn the top, then lower the corner into its slot. Check both side colors.',
+    moves: WHITE_INSERT_DEMO,
     targetReps: 5,
   },
 ]
