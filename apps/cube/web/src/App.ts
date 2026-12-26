@@ -75,6 +75,7 @@ import {
   SyncRecordDrillRep,
   SyncRecordSolve,
 } from './api.js'
+import { ScanCube } from './camera.js'
 import { renderCube3D } from './components/Cube3D.js'
 
 const AppTab = Schema.Literals(['learn', 'coach', 'drills', 'timer'])
@@ -202,6 +203,8 @@ const Message = UiSchema.TaggedEnum({
   CoachApplyNextMove: {},
   CoachUndoMove: {},
   CoachApplyFullStep: {},
+  StartScan: {},
+  ScanResult: { cube: PaintColor.pipe(Schema.Array, Schema.NullOr), puzzleId: PuzzleId },
   OpenPaintMode: {},
   ClosePaintMode: {},
   PaintSelectSticker: { index: Schema.Finite },
@@ -755,6 +758,40 @@ export const App = Html.component({
         coachStep: puzzleFor($.model).coach.getStep(nextCube),
         coachCursor: 0,
         turnAnim: null,
+      })
+    },
+    StartScan: ($) => {
+      const { puzzleId } = $.model
+      return $.evolve({ bookmarkNotice: '' }).run(
+        ScanCube.make({ size: puzzleFor($.model).size }).pipe(
+          Command.map((cube) => Message.ScanResult({ cube, puzzleId }))
+        )
+      )
+    },
+    ScanResult: ($, { cube, puzzleId }) => {
+      const puzzle = puzzleFor($.model)
+      if (
+        cube === null ||
+        puzzleId !== $.model.puzzleId ||
+        $.model.tab !== 'coach' ||
+        cube.length !== 6 * puzzle.cells
+      ) {
+        return $.model
+      }
+      const paintPos = Option.getOrElse(
+        Arr.findFirstIndex(puzzle.order, (i) => cube[i] === '_'),
+        () => 0
+      )
+      const cam = paintCameraForSticker(puzzle.order[paintPos] ?? 0, puzzle.cells)
+      return $.evolve({
+        paintMode: true,
+        paintCube: cube,
+        paintPos,
+        turnAnim: null,
+        showNet: true,
+        rotX: cam.rotX,
+        rotY: cam.rotY,
+        bookmarkNotice: 'Review all six faces. Tap any editable sticker to correct it before solving.',
       })
     },
     OpenPaintMode: ($) => {
@@ -1768,6 +1805,11 @@ export const App = Html.component({
           }),
 
           Match.when('coach', () => {
+            const scanButton = h.button
+              .class('btn btn--primary')
+              .attr('type', 'button')
+              .on('click', () => Message.StartScan())
+              .children('Scan My Cube')
             const bookmarks = h.div.class('row').children(
               h.button
                 .class('btn')
@@ -1826,6 +1868,7 @@ export const App = Html.component({
                   .class('row')
                   .style({ justifyContent: 'space-between' })
                   .children(
+                    scanButton,
                     h.h2.class('section-title').children(`Match My Real Cube · ${faceInfo.label}`),
                     h.button
                       .class('btn')
@@ -1945,8 +1988,9 @@ export const App = Html.component({
                 .children(
                   h.h2.class('section-title').children(coachStep.title),
                   h.div.class('row').children(
+                    scanButton,
                     h.button
-                      .class('btn btn--primary')
+                      .class('btn')
                       .attr('type', 'button')
                       .on('click', () => Message.OpenPaintMode())
                       .children('Match My Cube (M)'),
