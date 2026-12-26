@@ -40,13 +40,14 @@
   <body>
     <div id="app"></div>
     <dialog id="scan" aria-labelledby="scan-title">
-      <div class="row"><strong id="scan-title">Scan my cube</strong><button class="btn" id="scan-close">Cancel</button></div>
+      <div class="row"><strong id="scan-title">Scan my cube</strong><button class="btn" id="scan-torch" aria-pressed="false" hidden>Light</button><button class="btn" id="scan-close">Cancel</button></div>
       <p id="scan-hint"></p>
       <div id="scan-frame">
         <video id="scan-video" muted playsinline autoplay></video>
         <div id="scan-grid"></div>
       </div>
       <p id="scan-status" role="status"></p>
+      <div id="scan-palette" class="row" hidden></div>
       <div class="row">
         <button class="btn btn--primary" id="scan-next" disabled>Scan face</button>
         <button class="btn" id="scan-skip">Fill face later</button>

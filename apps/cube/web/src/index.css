@@ -1163,7 +1163,7 @@ body,
   border:2px solid white;
   box-shadow:0 0 0 100vh #0007;
 }
-#scan-grid span {
+#scan-grid button {
   display:grid;
   place-items:center;
   border:1px solid #ffffff80;
@@ -1171,7 +1171,7 @@ body,
   font: bold 1rem var(--mono);
   text-shadow:0 1px 3px black;
 }
-#scan-grid span::after {
+#scan-grid button::after {
   content:attr(data-color);
   background:var(--sample,#0009);
   display:grid;
@@ -1182,5 +1182,11 @@ body,
   box-shadow:0 0 0 1px #fff;
 }
 #scan-grid[data-held="yes"] {border-color:var(--ok);}
-#scan-grid[data-held="yes"] span {background:var(--sample);}
+#scan-grid[data-held="yes"] button {background:var(--sample);}
 #scan-status {min-height:2.8em;}
+#scan-grid button {padding:0;background:transparent;min-width:0;min-height:0;}
+#scan-grid[data-held="yes"] button:not(:disabled) {cursor:pointer;}
+#scan-grid button[aria-pressed="true"] {outline:3px solid white;outline-offset:-4px;}
+#scan-palette {margin-bottom:.75rem;gap:.25rem;}
+#scan-palette button {border:1px solid var(--border);border-radius:.5rem;padding:.6rem;flex:1;cursor:pointer;color:#111;font-weight:800;}
+#scan-torch[aria-pressed="true"] {background:var(--accent);color:var(--accent-ink);}
