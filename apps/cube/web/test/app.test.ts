@@ -132,6 +132,13 @@ it.effect('changes cube size across all modes and keeps lesson progress separate
     const heading = (name: string) => scene.expect(HtmlLocator.role('heading', { name })).toHaveText(name)
     click('3×3')
     heading('White cross')
+    const move = 'F2 · Front (F) 180° half-turn'
+    scene.expect(Locator.attr('class', 'move-chip move-chip--accent')).toHaveText(move)
+    click('Next Move')
+    const finish = 'Sequence complete. Check your cube against the finish.'
+    scene.expect(Locator.inside(Locator.attr('class', 'turn-hint'), Locator.tag('p'))).toHaveText(finish)
+    click('Prev')
+    scene.expect(Locator.attr('class', 'move-chip move-chip--accent')).toHaveText(move)
     click('Mark Complete')
     click('2×2')
     click('Mark Complete')
