@@ -1234,3 +1234,42 @@ body,
   pointer-events:none;
 }
 .net-sticker.sticker--tracked {position:relative;}
+
+@media (width > 960px) {
+  .workspace:is([data-mode="learn"], [data-mode="coach"], [data-mode="drills"]) {
+    .stage-card {
+      --cube-size: clamp(128px, 29dvh, 228px);
+      align-self: start;
+      padding: 12px;
+      gap: 10px;
+    }
+
+    /* Let the expanded net scroll with the page. */
+    .stage-card:not(:has(.net-grid)) {
+      position: sticky;
+      top: 12px;
+    }
+
+    .cube-stage {
+      /* Allow for the rotated cube and the move banner. */
+      min-height: calc(var(--cube-size) * 1.85 + 44px);
+    }
+
+    .camera-bar .btn,
+    .lesson-controls .btn {
+      padding: 7px 8px;
+      font-size: 0.8rem;
+    }
+
+    .lesson-controls,
+    .turn-controls,
+    &[data-mode="drills"] .move-pad {
+      position: sticky;
+      bottom: 0;
+      z-index: 3;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 10px 0;
+    }
+  }
+}
