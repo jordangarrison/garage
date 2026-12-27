@@ -188,6 +188,7 @@ const Message = UiSchema.TaggedEnum({
   DragEnd: {},
   FinishTurnAnimation: { seq: Schema.Finite },
   ToggleNet: {},
+  ToggleSequence: {},
   SelectLesson: { lessonId: LessonId },
   LessonStepForward: {},
   LessonStepBack: {},
@@ -268,6 +269,7 @@ const Model = Schema.Struct({
   turnSeq: Schema.Finite,
   turnAnim: Schema.NullOr(TurnAnimSchema),
   showNet: Schema.Boolean,
+  sequenceOpen: Schema.Boolean,
   lessonId: LessonId,
   lessonCursor: Schema.Finite,
   lessonPlaying: Schema.Boolean,
@@ -407,6 +409,7 @@ const practice = (puzzleId: PuzzleId, seed: number) => {
     turnSeq: 0,
     turnAnim: null,
     showNet: false,
+    sequenceOpen: false,
     lessonId: puzzle.curriculum.lessons[0]?.id ?? 'notation',
     lessonCursor: 0,
     lessonPlaying: false,
@@ -484,6 +487,7 @@ export const App = Html.component({
     SelectTab: ($, { tab }) =>
       $.evolve({
         tab,
+        sequenceOpen: false,
         guess: -1,
         bookmarkNotice: '',
         paintMode: false,
@@ -535,6 +539,7 @@ export const App = Html.component({
     DragEnd: ($) => ($.model.dragging ? $.evolve({ dragging: false }) : $.model),
     FinishTurnAnimation: ($, { seq }) =>
       $.model.turnAnim !== null && $.model.turnAnim.seq === seq ? $.evolve({ turnAnim: null }) : $.model,
+    ToggleSequence: ($) => $.evolve({ sequenceOpen: !$.model.sequenceOpen }),
     ToggleNet: ($) => $.evolve({ showNet: !$.model.showNet }),
 
     SelectLesson: ($, { lessonId }) =>
@@ -1480,6 +1485,8 @@ export const App = Html.component({
     const sequence =
       model.tab === 'learn'
         ? {
+            name: activeLesson.algorithmName,
+            setupCount: 0,
             cube: lessonCube,
             moves: activeLesson.moves,
             cursor: model.lessonCursor,
@@ -1488,6 +1495,8 @@ export const App = Html.component({
           }
         : model.tab === 'coach' && !model.paintMode
           ? {
+              name: coachStep.algorithmName,
+              setupCount: coachStep.setupMoveCount,
               cube: model.coachCube,
               moves: coachStep.moves,
               cursor: model.coachCursor,
@@ -1495,8 +1504,10 @@ export const App = Html.component({
               setup: model.coachCursor < coachStep.setupMoveCount,
               highlights: coachStep.highlightIndices,
             }
-          : model.tab === 'drills' && !model.drillHalfPending
+          : model.tab === 'drills'
             ? {
+                name: activeDrill.name,
+                setupCount: model.variant === 0 ? 0 : 1,
                 cube: model.drillCube,
                 moves: activeDrill.moves,
                 cursor: model.drillJustCompleted ? activeDrill.moves.length : model.drillCursor,
@@ -1504,7 +1515,14 @@ export const App = Html.component({
                 setup: model.variant !== 0 && model.drillCursor === 0,
               }
             : undefined
-    const trace = sequence === undefined || sequence.moves.length === 0 ? undefined : traceSequence(sequence)
+    const trace =
+      sequence === undefined || sequence.moves.length === 0 || (model.tab === 'drills' && model.drillHalfPending)
+        ? undefined
+        : traceSequence(sequence)
+    const progression =
+      sequence !== undefined && sequence.moves.length > 0 && !(model.tab === 'drills' && model.recall)
+        ? sequence
+        : undefined
     const guide =
       trace === undefined || sequence === undefined
         ? undefined
@@ -1793,21 +1811,62 @@ export const App = Html.component({
               .on('click', () => Message.ToggleNet())
               .children(model.showNet ? 'Hide 2D Net' : '2D Net')
           ),
-          Option.match(visual.activeMove, {
-            onNone: () =>
-              h.p
-                .class('muted')
-                .children(
-                  model.tab === 'drills' && model.recall
-                    ? 'Recall the sequence. Tap a move below.'
-                    : model.tab === 'learn' || model.tab === 'drills'
-                      ? 'Sequence complete. Check your cube against the finish.'
-                      : model.tab === 'coach' && !model.paintMode
-                        ? 'Check all six faces against your cube.'
-                        : 'Use camera presets to peek at the bottom White layer anytime.'
-                ),
-            onSome: (move) => h.p.class('muted').children(describeMove(move).hint),
-          })
+          h.div.class('turn-hint').children(
+            progression === undefined
+              ? undefined
+              : h.button
+                  .class('progression-toggle')
+                  .attr('type', 'button')
+                  .attr('aria-expanded', String(model.sequenceOpen))
+                  .attr('aria-label', `${model.sequenceOpen ? 'Hide' : 'Show'} moves for ${progression.name}`)
+                  .on('click', () => Message.ToggleSequence())
+                  .children(
+                    h.strong.children(Str.replace(/ \(.*\)$/, '')(progression.name)),
+                    h.span.children(
+                      progression.cursor === progression.moves.length
+                        ? 'Complete'
+                        : `Move ${progression.cursor + 1} of ${progression.moves.length}`
+                    )
+                  ),
+            progression !== undefined && model.sequenceOpen
+              ? h.div
+                  .class('progression-moves')
+                  .attr('aria-label', progression.name)
+                  .attr('role', 'group')
+                  .children(
+                    ...Arr.flatMap(progression.moves, (move, i) => {
+                      const pill = h.span
+                        .class(
+                          i < progression.cursor
+                            ? 'turn-done'
+                            : i === progression.cursor
+                              ? 'turn-current'
+                              : 'turn-later'
+                        )
+                        .attr('aria-current', i === progression.cursor ? 'step' : 'false')
+                        .children(move)
+                      return progression.setupCount > 0 && i === progression.setupCount
+                        ? [h.span.class('turn-divider').attr('aria-label', 'End of setup').children('→'), pill]
+                        : [pill]
+                    })
+                  )
+              : undefined,
+            Option.match(visual.activeMove, {
+              onNone: () =>
+                h.p
+                  .class('muted')
+                  .children(
+                    model.tab === 'drills' && model.recall
+                      ? 'Recall the sequence. Tap a move below.'
+                      : model.tab === 'learn' || model.tab === 'drills'
+                        ? 'Sequence complete. Check your cube against the finish.'
+                        : model.tab === 'coach' && !model.paintMode
+                          ? 'Check all six faces against your cube.'
+                          : 'Use camera presets to peek at the bottom White layer anytime.'
+                  ),
+              onSome: (move) => h.p.class('muted').children(describeMove(move).hint),
+            })
+          )
         ),
 
         Match.value(model.tab).pipe(

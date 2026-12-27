@@ -32,3 +32,7 @@ Only accepting a validated edit replaces the guided position.
 
 On phones the cube and current instruction stay together while the lesson
 scrolls. The scanner and sticker editor also support landscape orientation.
+
+On mobile, tap the algorithm name beside the cube to switch between the
+turn hint and the complete move sequence. An arrow separates setup turns
+from the main sequence. Recall mode hides the sequence until hints resume.
