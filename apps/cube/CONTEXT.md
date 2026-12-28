@@ -36,3 +36,24 @@ scrolls. The scanner and sticker editor also support landscape orientation.
 On mobile, tap the algorithm name beside the cube to switch between the
 turn hint and the complete move sequence. An arrow separates setup turns
 from the main sequence. Recall mode hides the sequence until hints resume.
+
+## OpenTelemetry traces
+
+The Worker creates a `cube.api` span for each API request. The custom attributes
+are the normalized route (`/api/other` for unknown paths) and response status.
+Server failures mark the span as an error. The app adds no request bodies,
+cookies, sync identifiers, or camera data. Cloudflare also generates platform
+spans that can include URLs and network metadata. Review those fields and
+the receiver's retention and pricing before enabling export.
+
+Export is off by default and previews never export. To opt in, create a
+[Cloudflare OpenTelemetry trace destination](https://developers.cloudflare.com/workers/observability/opentelemetry-export/)
+and configure receiver credentials there. Set the GitHub environment variable
+`CUBE_OTEL_DESTINATION` in `cube-production` to the destination **name** and
+run Cube production from main. Verify a GET to `/api/health` produces a
+`cube.api` span at the receiver with status 200. Remove the variable and
+redeploy to stop exporting. The same variable works with Alchemy stage prod.
+
+When enabled, all traces are sampled and sent without Cloudflare trace
+persistence. Existing Worker logging settings stay unchanged. No browser
+engagement events are collected by this instrumentation.
