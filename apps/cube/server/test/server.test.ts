@@ -10,7 +10,7 @@ import { describe } from 'vitest'
 
 import { CubeRoutes } from '../src/routes.js'
 import { CubeProfileStore } from '../src/store.js'
-import { workerUrl } from '../src/worker.js'
+import { traceRoute, workerUrl } from '../src/worker.js'
 
 const AuthStatusResponse = Schema.Struct({
   syncCode: Schema.String,
@@ -116,4 +116,10 @@ describe('Cube Worker routes and auth', () => {
       yield* Effect.promise(() => app.dispose())
     })
   )
+})
+
+it('limits trace attributes to known routes and normalizes RPC paths', () => {
+  assert.equal(traceRoute(workerUrl('https://example.com/api/rpc/?x=unknown')), '/api/rpc')
+  assert.equal(traceRoute(workerUrl('https://example.com/api/auth/connect?x=unknown')), '/api/auth/connect')
+  assert.equal(traceRoute(workerUrl('https://example.com/api/unrecognized/123')), '/api/other')
 })
